@@ -17,6 +17,7 @@ import time
 from typing import Any, Callable, Optional
 
 from pipecat.frames.frames import (
+    CancelFrame,
     Frame,
     InterimTranscriptionFrame,
     InterruptionFrame,
@@ -104,6 +105,9 @@ class BridgeState:
         return int(delta_ms)
 
     def frame_to_inbound(self, frame: Frame) -> Optional[dict[str, Any]]:
+        if isinstance(frame, CancelFrame):
+            self.reset()
+            return None
         if isinstance(frame, InterruptionFrame):
             if _frame_metadata(frame).get("source") == "disconnect":
                 self.reset()
@@ -223,6 +227,10 @@ class SpeakStateBridge(FrameProcessor):
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
+        if isinstance(frame, CancelFrame):
+            self.state.reset()
+            await self.push_frame(frame, direction)
+            return
         if not self._announced:
             self.announce_mode()
         if isinstance(frame, InterruptionFrame):

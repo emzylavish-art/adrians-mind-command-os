@@ -333,6 +333,44 @@ def test_cycle582_stt_final_clears_speech_end_t():
     assert ev2 == {"type": "stt.partial", "text": "sec", "latency_ms": 0}
     assert ev3 == {"type": "stt.final", "text": "second", "latency_ms": 0}
 
+
+def test_cycle611_cancel_frame_resets_bridge_state_without_announcing():
+    import asyncio
+    from pipecat.frames.frames import CancelFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    t = [100.0]
+    st = BridgeState(clock=lambda: t[0])
+    st.mark_speech_end()
+    assert st.frame_to_inbound(TTSStartedFrame(context_id="utt-cancel")) == {
+        "type": "tts.start",
+        "utterance_id": "utt-cancel",
+    }
+    assert st.utterance_id == "utt-cancel"
+    assert st.speech_end_t == 100.0
+    assert st.frame_to_inbound(CancelFrame()) is None
+    assert st.utterance_id is None
+    assert st.speech_end_t is None
+
+    async def run():
+        emitted = []
+        pushed = []
+        b = SpeakStateBridge(emit=emitted.append, mode="whisper_loop", clock=lambda: t[0])
+
+        async def fake_push(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        b.push_frame = fake_push
+        b.state.mark_speech_end()
+        b.state.utterance_id = "utt-active"
+        await b.process_frame(CancelFrame(), FrameDirection.DOWNSTREAM)
+        assert b.state.utterance_id is None
+        assert b.state.speech_end_t is None
+        assert emitted == []  # CancelFrame must not spuriously announce pipeline.mode
+        assert any(isinstance(f, CancelFrame) for f in pushed)
+
+    asyncio.run(run())
+
 if __name__ == "__main__":
     import sys
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

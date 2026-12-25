@@ -285,7 +285,10 @@ class StubLLM(FrameProcessor):
             self.early_src_id = None  # turn ends at final
             return
         if isinstance(frame, TextFrame):
-            await self.push_frame(TextFrame(text=f"[whisper-llm] {frame.text}"), direction)
+            if fid is not None and fid < self.cut_below_id:
+                self.dropped_turns += 1
+                return
+            await self.push_frame(_reply(frame), direction)
             return
         await self.push_frame(frame, direction)
 
@@ -338,7 +341,9 @@ class StubTTS(FrameProcessor):
         ):
             meta = getattr(frame, "metadata", None)
             src = _valid_cut_id(meta.get(TURN_SRC_KEY)) if isinstance(meta, dict) else None
-            if src is not None and src < self.cut_below_id:
+            if (src is not None and src < self.cut_below_id) or (
+                src is None and fid is not None and fid < self.cut_below_id
+            ):
                 self.dropped_replies += 1
                 return
             self.speaking = True

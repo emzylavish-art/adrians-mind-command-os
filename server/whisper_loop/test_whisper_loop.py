@@ -302,6 +302,57 @@ def test_cycle585_stub_cancel_cleanup_and_fallbacks_clear(monkeypatch):
     assert "stt" not in wl.FALLBACKS
 
 
+
+def test_cycle611_stub_llm_and_tts_drop_stale_untagged_textframes():
+    import asyncio
+    import loop as wl
+    from pipecat.frames.frames import CancelFrame, TextFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def run():
+        llm = wl.StubLLM()
+        tts = wl.StubTTS()
+        llm_out, tts_out = [], []
+
+        async def push_llm(frame, direction=FrameDirection.DOWNSTREAM):
+            llm_out.append(frame)
+
+        async def push_tts(frame, direction=FrameDirection.DOWNSTREAM):
+            tts_out.append(frame)
+
+        llm.push_frame = push_llm
+        tts.push_frame = push_tts
+
+        cf = CancelFrame()
+        cf.id = 50
+        await llm.process_frame(cf, FrameDirection.DOWNSTREAM)
+        await tts.process_frame(cf, FrameDirection.DOWNSTREAM)
+        assert llm.cut_below_id == 50
+        assert tts.cut_below_id == 50
+
+        # Untagged stale TextFrame (id < cut_below_id) must be dropped by both StubLLM and StubTTS
+        stale = TextFrame(text="stale pre-cancel")
+        stale.id = 40
+        await llm.process_frame(stale, FrameDirection.DOWNSTREAM)
+        await tts.process_frame(stale, FrameDirection.DOWNSTREAM)
+        assert llm.dropped_turns == 1
+        assert tts.dropped_replies == 1
+        assert tts.speaking is False
+        assert not any(isinstance(f, TextFrame) for f in llm_out)
+        assert not any(isinstance(f, TextFrame) for f in tts_out)
+
+        # Fresh untagged TextFrame (id >= cut_below_id) passes and is tagged with TURN_SRC_KEY
+        fresh = TextFrame(text="fresh post-cancel")
+        fresh.id = 60
+        await llm.process_frame(fresh, FrameDirection.DOWNSTREAM)
+        replies = [f for f in llm_out if isinstance(f, TextFrame)]
+        assert len(replies) == 1
+        assert replies[0].metadata.get(wl.TURN_SRC_KEY) == 60
+        await tts.process_frame(replies[0], FrameDirection.DOWNSTREAM)
+        assert tts.speaking is True
+
+    asyncio.run(run())
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

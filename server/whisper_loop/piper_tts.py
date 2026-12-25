@@ -199,7 +199,8 @@ class PiperTTS(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if isinstance(frame, CancelFrame):
-            self.reset()
+            fid = _valid_cut_id(getattr(frame, "id", None))
+            self.reset(fid or 0)
             await self.push_frame(frame, direction)
             return
         if isinstance(frame, InterruptionFrame):
@@ -228,8 +229,11 @@ class PiperTTS(FrameProcessor):
             return
         if isinstance(frame, TextFrame) and not isinstance(frame, (InterimTranscriptionFrame, TranscriptionFrame)):
             raw_src = _meta_dict(frame).get(TURN_SRC_KEY)
-            src = raw_src if isinstance(raw_src, int) and not isinstance(raw_src, bool) else None
-            if src is not None and src < self.cut_below_id:
+            src = _valid_cut_id(raw_src)
+            fid = _valid_cut_id(getattr(frame, "id", None))
+            if (src is not None and src < self.cut_below_id) or (
+                src is None and fid is not None and fid < self.cut_below_id
+            ):
                 self.dropped_replies += 1
                 return
             raw_text = frame.text if isinstance(frame.text, str) else ""

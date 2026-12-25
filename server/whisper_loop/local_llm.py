@@ -237,7 +237,8 @@ class LocalLLM(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if isinstance(frame, CancelFrame):
-            self.reset()
+            fid = _valid_cut_id(getattr(frame, "id", None))
+            self.reset(fid or 0)
             await self.push_frame(frame, direction)
             return
         if isinstance(frame, InterruptionFrame):

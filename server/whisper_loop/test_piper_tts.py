@@ -384,3 +384,38 @@ def test_cycle583_bargein_during_text_push_aborts_speak_and_cancel_frame_resets(
         assert any(isinstance(f, CancelFrame) for f in pushed)
 
     asyncio.run(run())
+
+
+def test_cycle611_cancel_frame_advances_watermark_and_drops_untagged_stale_text():
+    from pipecat.frames.frames import CancelFrame, TTSStartedFrame
+
+    async def run():
+        tts = PiperTTS(pace=False)
+        pushed = []
+
+        async def fake_push(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        tts.push_frame = fake_push
+        cf = CancelFrame()
+        cf.id = 100
+        await tts.process_frame(cf, FrameDirection.DOWNSTREAM)
+        assert tts.cut_below_id == 100
+
+        # Stale untagged TextFrame (id < cut_below_id) must be dropped without speaking
+        stale_untagged = TextFrame(text="stale untagged")
+        stale_untagged.id = 90
+        await tts.process_frame(stale_untagged, FrameDirection.DOWNSTREAM)
+        assert tts.dropped_replies == 1
+        assert tts.speaking is False
+        assert not any(isinstance(f, (TextFrame, TTSStartedFrame)) for f in pushed)
+
+        # Stale tagged TextFrame (src < cut_below_id) also dropped
+        stale_tagged = TextFrame(text="stale tagged")
+        stale_tagged.id = 120
+        stale_tagged.metadata["vs_turn_src_id"] = 95
+        await tts.process_frame(stale_tagged, FrameDirection.DOWNSTREAM)
+        assert tts.dropped_replies == 2
+        assert not any(isinstance(f, (TextFrame, TTSStartedFrame)) for f in pushed)
+
+    asyncio.run(run())

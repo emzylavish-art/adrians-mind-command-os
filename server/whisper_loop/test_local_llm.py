@@ -444,3 +444,33 @@ def test_cycle583_cancel_frame_and_task_cancellation_set_stop_event():
         assert llm._stop is None
 
     asyncio.run(run())
+
+
+def test_cycle611_cancel_frame_advances_watermark_and_drops_stale_transcription():
+    from pipecat.frames.frames import CancelFrame, TranscriptionFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def run():
+        llm = LocalLLM()
+        pushed = []
+
+        async def fake_push(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        llm.push_frame = fake_push
+        cf = CancelFrame()
+        cf.id = 200
+        await llm.process_frame(cf, FrameDirection.DOWNSTREAM)
+        assert llm.cut_below_id == 200
+
+        stale_tr = TranscriptionFrame(text="pre-cancel speech", user_id="u", timestamp="")
+        stale_tr.id = 150
+        await llm.process_frame(stale_tr, FrameDirection.DOWNSTREAM)
+        assert llm.stale_transcripts_dropped == 1
+        # TranscriptionFrame passes through, but no LLM TextFrame reply is generated
+        assert not any(
+            isinstance(f, TextFrame) and not isinstance(f, TranscriptionFrame)
+            for f in pushed
+        )
+
+    asyncio.run(run())
