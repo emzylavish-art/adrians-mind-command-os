@@ -15,6 +15,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import {
+  MAX_PCM_BYTES,
   chunkBase64,
   isMainModule,
   loadVoiceKey,
@@ -40,6 +41,12 @@ const PROMPT_PCM = join(OUT_DIR, 'prompt.pcm');
 const METRICS_JSON = join(OUT_DIR, 'roundtrip-metrics.json');
 
 export async function synthesizePromptPcm(apiKey, text) {
+  if (typeof apiKey !== 'string' || !apiKey.trim()) {
+    throw new TypeError('synthesizePromptPcm requires a non-empty apiKey');
+  }
+  if (typeof text !== 'string' || !text.trim()) {
+    throw new TypeError('synthesizePromptPcm requires non-empty text');
+  }
   const ttsRes = await fetch('https://api.x.ai/v1/tts', {
     method: 'POST',
     headers: {
@@ -61,11 +68,19 @@ export async function synthesizePromptPcm(apiKey, text) {
   const contentType = ttsRes.headers.get('content-type') || '';
   let wavBytes;
   if (contentType.includes('application/json')) {
-    const j = await ttsRes.json();
+    let j;
+    try {
+      j = await ttsRes.json();
+    } catch {
+      throw new Error('TTS returned invalid JSON');
+    }
     if (typeof j?.audio !== 'string' || !j.audio) throw new Error('TTS JSON missing audio field');
     wavBytes = Buffer.from(j.audio, 'base64');
   } else {
     wavBytes = Buffer.from(await ttsRes.arrayBuffer());
+  }
+  if (wavBytes.length === 0) {
+    throw new Error('TTS returned empty audio payload');
   }
   mkdirSync(OUT_DIR, { recursive: true });
   const rawTts = join(OUT_DIR, 'prompt-tts.bin');
@@ -82,6 +97,12 @@ export async function synthesizePromptPcm(apiKey, text) {
     throw new Error(`ffmpeg decode failed: ${redactSecret((ff.stderr || '').slice(-400))}`);
   }
   const pcm = readFileSync(PROMPT_PCM);
+  if (pcm.length === 0) {
+    throw new Error('ffmpeg decoded empty PCM output');
+  }
+  if (pcm.length > MAX_PCM_BYTES) {
+    throw new RangeError(`decoded prompt PCM size ${pcm.length} exceeds cap ${MAX_PCM_BYTES}`);
+  }
   writeFileSync(PROMPT_WAV, pcm16ToWav(pcm, SAMPLE_RATE));
   return pcm;
 }
@@ -104,7 +125,21 @@ export async function run() {
   let tFirstAudioByte = null;
   let tResponseDone = null;
   const audioParts = [];
+  let audioBytes = 0;
   const eventTypes = [];
+  const pushEventType = (t) => {
+    if (typeof t === 'string' && t && eventTypes.length < 80) eventTypes.push(t);
+  };
+  const appendAudio = (buf) => {
+    if (!buf || buf.length === 0) return;
+    const remaining = MAX_PCM_BYTES - audioBytes;
+    if (remaining <= 0) return;
+    const slice = buf.length > remaining ? buf.subarray(0, remaining - (remaining % 2)) : buf;
+    if (slice.length === 0) return;
+    if (tFirstAudioByte == null) tFirstAudioByte = performance.now();
+    audioParts.push(slice);
+    audioBytes += slice.length;
+  };
   let errEvent = null;
   let outputTranscript = '';
   let sessionReady = false;
@@ -146,25 +181,21 @@ export async function run() {
       }
       if (!send({ type: 'input_audio_buffer.commit' })) return;
       if (!send({ type: 'response.create' })) return;
-      eventTypes.push('client.audio_committed');
+      pushEventType('client.audio_committed');
     };
 
     ws.on('open', () => {
-      eventTypes.push('ws.open');
+      pushEventType('ws.open');
     });
 
     ws.on('message', (data, isBinary) => {
       if (isBinary) {
-        const buf = Buffer.from(data);
-        if (buf.length > 0) {
-          if (tFirstAudioByte == null) tFirstAudioByte = performance.now();
-          audioParts.push(buf);
-        }
+        appendAudio(Buffer.from(data));
         return;
       }
       let event;
       try { event = JSON.parse(String(data)); } catch { return; }
-      eventTypes.push(event.type);
+      pushEventType(event?.type);
 
       if (event.type === 'error') {
         errEvent = {
@@ -194,12 +225,8 @@ export async function run() {
       }
 
       if (event.type === 'response.output_audio.delta' || event.type === 'response.audio.delta') {
-        if (event.delta) {
-          const decoded = Buffer.from(event.delta, 'base64');
-          if (decoded.length > 0) {
-            if (tFirstAudioByte == null) tFirstAudioByte = performance.now();
-            audioParts.push(decoded);
-          }
+        if (typeof event.delta === 'string' && event.delta) {
+          appendAudio(Buffer.from(event.delta, 'base64'));
         }
       }
       if (event.type === 'response.output_audio_transcript.delta' || event.type === 'response.audio_transcript.delta') {

@@ -14,7 +14,9 @@ import {
   safeWsSend,
   wavToPcm16,
 } from "./_harness_utils.mjs";
-import { captureOnlyRoundtrip } from "./verify-integration.mjs";
+import { mintClientSecret } from "./live-roundtrip.mjs";
+import { synthesizePromptPcm } from "./roundtrip.mjs";
+import { captureOnlyRoundtrip, mint, stt, tts } from "./verify-integration.mjs";
 
 const VOICE_DIR = fileURLToPath(new URL(".", import.meta.url));
 
@@ -196,5 +198,53 @@ describe("scripts/voice/_harness_utils bounds, WAV PCM16 & WS guards (Cycle 655)
       ),
       false,
     );
+  });
+});
+
+describe("scripts/voice live-roundtrip, roundtrip & verify-integration guards (Cycle 656)", () => {
+  it("mintClientSecret and synthesizePromptPcm reject blank or non-string inputs", async () => {
+    await assert.rejects(() => mintClientSecret(""), TypeError);
+    await assert.rejects(() => mintClientSecret("   "), TypeError);
+    await assert.rejects(() => mintClientSecret(null), TypeError);
+    await assert.rejects(() => synthesizePromptPcm("", "hello"), TypeError);
+    await assert.rejects(() => synthesizePromptPcm("key_123", "   "), TypeError);
+  });
+
+  it("verify-integration mint, tts, stt validate inputs and captureOnlyRoundtrip skips invalid PCM", async () => {
+    await assert.rejects(() => mint(""), TypeError);
+    await assert.rejects(() => tts("", "hi"), TypeError);
+    await assert.rejects(() => tts("key_123", "   "), TypeError);
+    await assert.rejects(() => stt("", "/tmp/a.wav"), TypeError);
+    await assert.rejects(() => stt("key_123", "   "), TypeError);
+
+    const blankSecret = await captureOnlyRoundtrip("   ", Buffer.alloc(16));
+    assert.equal(blankSecret.skipped, true);
+    assert.equal(blankSecret.reason, "client_secret_missing");
+
+    const emptyPcm = await captureOnlyRoundtrip("sec_123", Buffer.alloc(0));
+    assert.equal(emptyPcm.skipped, true);
+    assert.equal(emptyPcm.reason, "invalid_pcm");
+
+    const nonBufPcm = await captureOnlyRoundtrip("sec_123", "not-bytes");
+    assert.equal(nonBufPcm.skipped, true);
+    assert.equal(nonBufPcm.reason, "invalid_pcm");
+  });
+
+  it("harness scripts enforce binary-frame guards, event caps, audio byte caps, and responseDoneCount", () => {
+    const live = readFileSync(join(VOICE_DIR, "live-roundtrip.mjs"), "utf8");
+    assert.ok(live.includes("if (isBinary) return;"));
+    assert.ok(live.includes("metrics.imageInput.events.length < 80"));
+    assert.ok(live.includes("const cancelSent = safeWsSend("));
+
+    const rt = readFileSync(join(VOICE_DIR, "roundtrip.mjs"), "utf8");
+    assert.ok(rt.includes("MAX_PCM_BYTES"));
+    assert.ok(rt.includes("eventTypes.length < 80"));
+    assert.ok(rt.includes("appendAudio("));
+
+    const vi = readFileSync(join(VOICE_DIR, "verify-integration.mjs"), "utf8");
+    assert.ok(vi.includes("let responseDoneCount = 0;"));
+    assert.ok(vi.includes("responseDoneCount >= 2"));
+    assert.ok(vi.includes("events.length < 80"));
+    assert.ok(vi.includes("if (forceSent) forceAudioBytes"));
   });
 });

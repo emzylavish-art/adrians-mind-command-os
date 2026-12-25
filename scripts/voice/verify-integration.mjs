@@ -8,6 +8,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import {
+  MAX_PCM_BYTES,
   chunkBase64,
   isMainModule,
   loadVoiceKey,
@@ -25,6 +26,9 @@ const OUT = process.env.VOICE_TEST_DIR || '/workspace/voice-test';
 const SAMPLE_RATE = 24000;
 
 export async function mint(key) {
+  if (typeof key !== 'string' || !key.trim()) {
+    throw new TypeError('mint requires a non-empty API key');
+  }
   const res = await fetch('https://api.x.ai/v1/realtime/client_secrets', {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
@@ -32,10 +36,17 @@ export async function mint(key) {
     body: JSON.stringify({ expires_after: { seconds: 180 } }),
   });
   const json = await res.json().catch(() => ({}));
-  return { status: res.status, hasValue: Boolean(json.value), value: json.value ?? null, expires_at: json.expires_at ?? null };
+  const value = typeof json?.value === 'string' && json.value.length > 0 ? json.value : null;
+  return { status: res.status, hasValue: value !== null, value, expires_at: json?.expires_at ?? null };
 }
 
 export async function tts(key, text) {
+  if (typeof key !== 'string' || !key.trim()) {
+    throw new TypeError('tts requires a non-empty API key');
+  }
+  if (typeof text !== 'string' || !text.trim()) {
+    throw new TypeError('tts requires non-empty text');
+  }
   const res = await fetch('https://api.x.ai/v1/tts', {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
@@ -47,6 +58,12 @@ export async function tts(key, text) {
 }
 
 export async function stt(key, wavPath) {
+  if (typeof key !== 'string' || !key.trim()) {
+    throw new TypeError('stt requires a non-empty API key');
+  }
+  if (typeof wavPath !== 'string' || !wavPath.trim()) {
+    throw new TypeError('stt requires a non-empty wavPath');
+  }
   const wav = readFileSync(wavPath);
   const form = new FormData();
   form.append('file', new Blob([wav], { type: 'audio/wav' }), 'prompt.wav');
@@ -58,14 +75,21 @@ export async function stt(key, wavPath) {
     body: form,
   });
   const json = await res.json().catch(() => ({}));
-  return { status: res.status, text: json.text || null, duration: json.duration ?? null };
+  const text = typeof json?.text === 'string' && json.text.trim() ? json.text : null;
+  return { status: res.status, text, duration: json?.duration ?? null };
 }
 
 export async function captureOnlyRoundtrip(secret, pcm) {
-  if (!secret || typeof secret !== 'string') {
+  if (typeof secret !== 'string' || !secret.trim()) {
     return { skipped: true, reason: 'client_secret_missing', transcript: null, forceAudioBytes: 0, events: [] };
   }
+  if (!(pcm instanceof Uint8Array) || pcm.length === 0 || pcm.length > MAX_PCM_BYTES) {
+    return { skipped: true, reason: 'invalid_pcm', transcript: null, forceAudioBytes: 0, events: [] };
+  }
   const events = [];
+  const pushEvent = (ev) => {
+    if (typeof ev === 'string' && ev && events.length < 80) events.push(ev);
+  };
   let transcript = null;
   let forceAudioBytes = 0;
   await new Promise((resolve) => {
@@ -85,11 +109,16 @@ export async function captureOnlyRoundtrip(secret, pcm) {
     const send = (o) => safeWsSend(ws, o);
     let forceSent = false;
     let streamStarted = false;
+    let responseDoneCount = 0;
     ws.on('message', (data, isBinary) => {
-      if (isBinary) { forceAudioBytes += Buffer.from(data).length; return; }
+      if (isBinary) {
+        if (forceSent) forceAudioBytes += Buffer.from(data).length;
+        return;
+      }
       let msg;
       try { msg = JSON.parse(String(data)); } catch { return; }
-      events.push(msg.type);
+      pushEvent(msg?.type);
+      if (msg.type === 'response.done') responseDoneCount += 1;
       if (msg.type === 'session.created') {
         send({
           type: 'session.update',
@@ -112,20 +141,20 @@ export async function captureOnlyRoundtrip(secret, pcm) {
             if (cancelled || !send({ type: 'input_audio_buffer.append', audio: part })) return;
             await new Promise((r) => setTimeout(r, 95));
           }
-          if (!cancelled) events.push('client.streamed');
+          if (!cancelled) pushEvent('client.streamed');
         })();
       }
       if (msg.type === 'response.created' && !forceSent) {
-        send({ type: 'response.cancel' });
-        events.push('auto_cancelled');
+        if (send({ type: 'response.cancel' })) {
+          pushEvent('auto_cancelled');
+        }
       }
       if (msg.type === 'conversation.item.input_audio_transcription.completed') {
         transcript = (msg.transcript || '').trim();
-        events.push('TX:' + transcript);
+        pushEvent('TX:' + transcript);
       }
       if (msg.type === 'response.done' && transcript && !forceSent) {
-        forceSent = true;
-        send({
+        const sent = send({
           type: 'conversation.item.create',
           item: {
             type: 'force_message',
@@ -134,24 +163,27 @@ export async function captureOnlyRoundtrip(secret, pcm) {
             content: [{ type: 'output_text', text: 'Heard you.' }],
           },
         });
-        events.push('force_sent');
+        if (sent) {
+          forceSent = true;
+          pushEvent('force_sent');
+        }
       }
-      if (msg.type === 'response.output_audio.delta' && msg.delta) {
+      if (msg.type === 'response.output_audio.delta' && typeof msg.delta === 'string' && msg.delta && forceSent) {
         forceAudioBytes += Buffer.from(msg.delta, 'base64').length;
       }
-      if (msg.type === 'response.done' && forceSent && events.filter((e) => e === 'response.done').length >= 2) {
+      if (msg.type === 'response.done' && forceSent && responseDoneCount >= 2) {
         try { ws.close(); } catch { /* ignore */ }
         done();
       }
-      if (msg.type === 'error') events.push('ERR:' + redactSecret(msg.error?.message || ''));
+      if (msg.type === 'error') pushEvent('ERR:' + redactSecret(msg.error?.message || ''));
     });
     ws.on('close', () => { done(); });
     ws.on('error', (err) => {
-      events.push('ws_error:' + redactSecret(err?.message || ''));
+      pushEvent('ws_error:' + redactSecret(err?.message || ''));
       done();
     });
   });
-  return { transcript, forceAudioBytes, events: events.slice(0, 80) };
+  return { transcript, forceAudioBytes, events };
 }
 
 export async function main() {

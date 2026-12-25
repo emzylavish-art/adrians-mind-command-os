@@ -34,6 +34,9 @@ const METRICS = join(OUT_DIR, "live-roundtrip-metrics.json");
 const CLIENT_SECRETS_URL = "https://api.x.ai/v1/realtime/client_secrets";
 
 export async function mintClientSecret(apiKey) {
+  if (typeof apiKey !== "string" || !apiKey.trim()) {
+    throw new TypeError("mintClientSecret requires a non-empty apiKey");
+  }
   const res = await fetch(CLIENT_SECRETS_URL, {
     method: "POST",
     headers: {
@@ -50,7 +53,12 @@ export async function mintClientSecret(apiKey) {
     const body = redactSecret(await res.text());
     throw new Error(`client_secrets HTTP ${res.status}: ${body.slice(0, 200)}`);
   }
-  const json = await res.json();
+  let json;
+  try {
+    json = await res.json();
+  } catch {
+    throw new Error(`client_secrets HTTP ${res.status}: invalid JSON response`);
+  }
   if (typeof json?.value !== "string" || !json.value) throw new Error("client_secrets missing value");
   return { value: json.value, expiresAt: json.expires_at ?? 0 };
 }
@@ -172,7 +180,8 @@ export async function main() {
       pumpTimer = setTimeout(pump, 50);
     });
 
-    ws.on("message", (data) => {
+    ws.on("message", (data, isBinary) => {
+      if (isBinary) return;
       let msg;
       try {
         msg = JSON.parse(data.toString());
@@ -193,8 +202,9 @@ export async function main() {
           // Will also be used in barge phase
         }
         if (barging) {
-          safeWsSend(ws, { type: "response.cancel" });
-          metrics.bargeCancelSeen = true;
+          if (safeWsSend(ws, { type: "response.cancel" })) {
+            metrics.bargeCancelSeen = true;
+          }
         }
       }
       if (type === "conversation.item.input_audio_transcription.completed") {
@@ -211,9 +221,9 @@ export async function main() {
           // Barge-in mid-response: cancel immediately, then stream a second clip.
           if (!barging) {
             barging = true;
-            safeWsSend(ws, { type: "response.cancel" });
-            metrics.bargeCancelSent = true;
-            metrics.bargeCancelSeen = true;
+            const cancelSent = safeWsSend(ws, { type: "response.cancel" });
+            metrics.bargeCancelSent = cancelSent;
+            metrics.bargeCancelSeen = cancelSent;
             metrics.audioDeltasAfterCancel = 0;
             const bytesPerChunk = Math.floor(SAMPLE_RATE * 2 * 0.1);
             const chunks = chunkPcm(barge.pcm, bytesPerChunk).slice(0, 8);
@@ -333,11 +343,15 @@ export async function main() {
         });
         safeWsSend(ws, { type: "response.create" });
       });
-      ws.on("message", (data) => {
+      ws.on("message", (data, isBinary) => {
+        if (isBinary) return;
         let event;
         try { event = JSON.parse(String(data)); } catch { return; }
-        const type = event.type || "";
-        if (type.includes("error") || type === "error" || type === "response.done" || type === "response.output_audio.delta" || type.includes("transcript")) {
+        const type = typeof event?.type === "string" ? event.type : "";
+        if (
+          metrics.imageInput.events.length < 80 &&
+          (type.includes("error") || type === "error" || type === "response.done" || type === "response.output_audio.delta" || type.includes("transcript"))
+        ) {
           metrics.imageInput.events.push(type);
         }
         if (type === "error" || type === "response.error") {
