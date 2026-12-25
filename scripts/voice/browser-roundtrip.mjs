@@ -5,19 +5,22 @@
 import { chromium } from "playwright-core";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { isMainModule, redactSecret } from "./_harness_utils.mjs";
+import { isMainModule, normalizeHttpBaseUrl, redactSecret } from "./_harness_utils.mjs";
 
-const BASE = process.env.VOICE_BASE_URL || "http://127.0.0.1:8091";
-const URL = `${BASE}/?voiceTestAudio=hello`;
+const { baseUrl: BASE, origin: ORIGIN } = normalizeHttpBaseUrl(process.env.VOICE_BASE_URL);
+const TARGET_URL = `${BASE}/?voiceTestAudio=hello`;
 const OUT = process.env.VOICE_ROUNDTRIP_OUT || "/workspace/voice-test/browser-roundtrip.json";
 const CHROME =
   process.env.CHROME_PATH ||
   "/home/box/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome";
+const MAX_STAGES = 80;
+const MAX_ERRORS = 80;
+const MAX_CONSOLE = 200;
 
 export async function main() {
   const report = {
     at: new Date().toISOString(),
-    url: URL,
+    url: TARGET_URL,
     ok: false,
     stages: [],
     transcript: null,
@@ -30,10 +33,26 @@ export async function main() {
   };
 
   function pushStage(label, extra = {}) {
-    report.stages.push({ t: Date.now(), label, ...extra });
+    if (report.stages.length < MAX_STAGES) {
+      report.stages.push({ t: Date.now(), label, ...extra });
+    }
+  }
+
+  function pushError(msg) {
+    const clean = redactSecret(String(msg));
+    if (clean && !report.errors.includes(clean) && report.errors.length < MAX_ERRORS) {
+      report.errors.push(clean);
+    }
+  }
+
+  function pushConsole(type, text) {
+    if (report.console.length < MAX_CONSOLE) {
+      report.console.push({ type, text: redactSecret(text) });
+    }
   }
 
   let browser = null;
+  let context = null;
   try {
     browser = await chromium.launch({
       executablePath: CHROME,
@@ -46,20 +65,20 @@ export async function main() {
       ],
     });
 
-    const context = await browser.newContext({
+    context = await browser.newContext({
       permissions: ["microphone"],
     });
-    await context.grantPermissions(["microphone"], { origin: BASE });
+    await context.grantPermissions(["microphone"], { origin: ORIGIN });
     const page = await context.newPage();
     page.on("console", (msg) => {
-      report.console.push({ type: msg.type(), text: redactSecret(msg.text()) });
+      pushConsole(msg.type(), msg.text());
     });
     page.on("pageerror", (err) => {
-      report.errors.push(redactSecret(String(err)));
+      pushError(err);
     });
 
     pushStage("goto");
-    await page.goto(URL, { waitUntil: "networkidle", timeout: 60000 });
+    await page.goto(TARGET_URL, { waitUntil: "networkidle", timeout: 60000 });
     await page.waitForSelector('[data-testid="voice-overlay-open"]', { timeout: 30000 });
     pushStage("open_overlay_click");
     await page.click('[data-testid="voice-overlay-open"]');
@@ -68,6 +87,7 @@ export async function main() {
     // Poll status until listening / error / timeout
     const deadline = Date.now() + 45000;
     let lastStatus = "";
+    let failedEarly = false;
     while (Date.now() < deadline) {
       const status = await page.locator('[data-testid="voice-overlay-status"]').innerText().catch(() => "");
       const phase = await page.locator('[data-testid="voice-overlay"]').getAttribute("data-voice-phase").catch(() => null);
@@ -78,12 +98,13 @@ export async function main() {
         lastStatus = status;
       }
       if (err && (phase === "error" || /Connection failed/i.test(status))) {
-        report.errors.push(err);
+        pushError(err);
         report.finalStatus = status;
         report.finalPhase = phase;
+        failedEarly = true;
         break;
       }
-      if (err && !report.errors.includes(err)) report.errors.push(err);
+      if (err) pushError(err);
       if (/Listening/i.test(status)) {
         report.finalStatus = status;
         report.finalPhase = phase;
@@ -92,40 +113,42 @@ export async function main() {
       await page.waitForTimeout(250);
     }
 
-    // Wait for transcript from test WAV
-    const transcriptDeadline = Date.now() + 30000;
-    while (Date.now() < transcriptDeadline) {
-      const t = await page.locator('[data-testid="voice-overlay-transcript"]').innerText().catch(() => "");
-      if (t && t.trim()) {
-        report.transcript = t.trim();
-        pushStage("transcript", { text: report.transcript });
-        break;
+    // Wait for transcript from test WAV (skip if overlay already failed)
+    if (!failedEarly) {
+      const transcriptDeadline = Date.now() + 30000;
+      while (Date.now() < transcriptDeadline) {
+        const t = await page.locator('[data-testid="voice-overlay-transcript"]').innerText().catch(() => "");
+        if (t && t.trim()) {
+          report.transcript = redactSecret(t.trim());
+          pushStage("transcript", { text: report.transcript });
+          break;
+        }
+        const status = await page.locator('[data-testid="voice-overlay-status"]').innerText().catch(() => "");
+        if (/Speaking/i.test(status)) {
+          report.speakingSeen = true;
+          pushStage("speaking_before_transcript", { status });
+          break;
+        }
+        await page.waitForTimeout(300);
       }
-      const status = await page.locator('[data-testid="voice-overlay-status"]').innerText().catch(() => "");
-      if (/Speaking/i.test(status)) {
-        report.speakingSeen = true;
-        pushStage("speaking_before_transcript", { status });
-        break;
-      }
-      await page.waitForTimeout(300);
-    }
 
-    // Wait for Speaking
-    const speakDeadline = Date.now() + 25000;
-    while (Date.now() < speakDeadline && !report.speakingSeen) {
-      const status = await page.locator('[data-testid="voice-overlay-status"]').innerText().catch(() => "");
-      if (/Speaking/i.test(status)) {
-        report.speakingSeen = true;
-        pushStage("speaking", { status });
-        break;
+      // Wait for Speaking
+      const speakDeadline = Date.now() + 25000;
+      while (Date.now() < speakDeadline && !report.speakingSeen) {
+        const status = await page.locator('[data-testid="voice-overlay-status"]').innerText().catch(() => "");
+        if (/Speaking/i.test(status)) {
+          report.speakingSeen = true;
+          pushStage("speaking", { status });
+          break;
+        }
+        await page.waitForTimeout(250);
       }
-      await page.waitForTimeout(250);
     }
 
     if (report.speakingSeen) {
       const interruptVisible = await page.locator('[data-testid="voice-interrupt"]').isVisible().catch(() => false);
       if (interruptVisible) {
-        await page.click('[data-testid="voice-interrupt"]');
+        await page.click('[data-testid="voice-interrupt"]').catch(() => {});
         await page.waitForTimeout(500);
         const status = await page.locator('[data-testid="voice-overlay-status"]').innerText().catch(() => "");
         const phase = await page.locator('[data-testid="voice-overlay"]').getAttribute("data-voice-phase").catch(() => null);
@@ -144,15 +167,21 @@ export async function main() {
       (await page.locator('[data-testid="voice-overlay"]').getAttribute("data-voice-phase").catch(() => null));
 
     report.ok = Boolean(
-      report.stages.some((s) => /Listening/i.test(s.status || "")) &&
+      !failedEarly &&
+        report.stages.some((s) => /Listening/i.test(s.status || "")) &&
         (report.transcript || report.speakingSeen),
     );
   } catch (err) {
-    report.errors.push(redactSecret(String(err)));
+    pushError(err);
   } finally {
+    await context?.close().catch(() => {});
     await browser?.close().catch(() => {});
-    mkdirSync(dirname(OUT), { recursive: true });
-    writeFileSync(OUT, JSON.stringify(report, null, 2));
+    try {
+      mkdirSync(dirname(OUT), { recursive: true });
+      writeFileSync(OUT, JSON.stringify(report, null, 2));
+    } catch (ioErr) {
+      pushError(`write_report_failed: ${ioErr}`);
+    }
     console.log(JSON.stringify({ ok: report.ok, out: OUT, stages: report.stages.map((s) => s.label + (s.status ? `:${s.status}` : "")), transcript: report.transcript, speakingSeen: report.speakingSeen, interruptResult: report.interruptResult, errors: report.errors }, null, 2));
     process.exit(report.ok ? 0 : 1);
   }

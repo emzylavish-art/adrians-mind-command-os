@@ -8,6 +8,7 @@ import {
   chunkBase64,
   chunkPcm,
   loadVoiceKey,
+  normalizeHttpBaseUrl,
   parseEnvSecret,
   pcm16ToWav,
   redactSecret,
@@ -246,5 +247,48 @@ describe("scripts/voice live-roundtrip, roundtrip & verify-integration guards (C
     assert.ok(vi.includes("responseDoneCount >= 2"));
     assert.ok(vi.includes("events.length < 80"));
     assert.ok(vi.includes("if (forceSent) forceAudioBytes"));
+  });
+});
+
+describe("scripts/voice browser harness guards (Cycle 657)", () => {
+  it("normalizeHttpBaseUrl normalizes trailing slashes, extracts origin, and rejects unsafe URLs", () => {
+    assert.deepEqual(normalizeHttpBaseUrl(undefined), {
+      baseUrl: "http://127.0.0.1:8091",
+      origin: "http://127.0.0.1:8091",
+    });
+    assert.deepEqual(normalizeHttpBaseUrl("  https://voice.example.test/app///  "), {
+      baseUrl: "https://voice.example.test/app",
+      origin: "https://voice.example.test",
+    });
+    assert.throws(() => normalizeHttpBaseUrl("javascript:alert(1)"), TypeError);
+    assert.throws(() => normalizeHttpBaseUrl("file:///etc/passwd"), TypeError);
+    assert.throws(() => normalizeHttpBaseUrl("https://user:pass@example.test"), TypeError);
+    assert.throws(() => normalizeHttpBaseUrl("not a url"), TypeError);
+  });
+
+  it("browser-roundtrip.mjs enforces URL normalization, early-fail skip, bounded logs, and context cleanup", () => {
+    const src = readFileSync(join(VOICE_DIR, "browser-roundtrip.mjs"), "utf8");
+    assert.ok(src.includes("normalizeHttpBaseUrl(process.env.VOICE_BASE_URL)"));
+    assert.ok(src.includes("origin: ORIGIN"));
+    assert.ok(src.includes("MAX_STAGES = 80"));
+    assert.ok(src.includes("MAX_ERRORS = 80"));
+    assert.ok(src.includes("MAX_CONSOLE = 200"));
+    assert.ok(src.includes("let failedEarly = false;"));
+    assert.ok(src.includes("if (!failedEarly)"));
+    assert.ok(src.includes("redactSecret(t.trim())"));
+    assert.ok(src.includes("await context?.close().catch(() => {})"));
+  });
+
+  it("e2e-voice-clickthrough.mjs enforces URL normalization, bounded logs, non-empty check gate, and error-delta spam checks", () => {
+    const src = readFileSync(join(VOICE_DIR, "e2e-voice-clickthrough.mjs"), "utf8");
+    assert.ok(src.includes("normalizeHttpBaseUrl(process.env.VOICE_BASE_URL)"));
+    assert.ok(src.includes("origin: ORIGIN"));
+    assert.ok(src.includes("MAX_ERRORS = 80"));
+    assert.ok(src.includes("MAX_STAGES = 80"));
+    assert.ok(src.includes("let totalPageErrors = 0;"));
+    assert.ok(src.includes("muteErrors === 0"));
+    assert.ok(src.includes("dictationErrors === 0"));
+    assert.ok(src.includes("checkValues.length > 0 && checkValues.every"));
+    assert.ok(src.includes("await context?.close().catch(() => {})"));
   });
 });

@@ -210,3 +210,28 @@ export function isMainModule(metaUrl) {
     return false;
   }
 }
+
+export function normalizeHttpBaseUrl(rawUrl, fallback = "http://127.0.0.1:8091") {
+  const candidate =
+    typeof rawUrl === "string" && rawUrl.trim() ? rawUrl.trim() : fallback;
+  if (typeof candidate !== "string" || !candidate.trim()) {
+    throw new TypeError("baseUrl must be a non-empty HTTP(S) URL");
+  }
+  let parsed;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    throw new TypeError(`Invalid base URL: ${candidate}`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new TypeError(`Base URL must use http: or https:, got ${parsed.protocol}`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new TypeError("Base URL must not include embedded credentials");
+  }
+  const cleanPath = parsed.pathname.replace(/\/+$/, "");
+  return {
+    baseUrl: `${parsed.origin}${cleanPath}`,
+    origin: parsed.origin,
+  };
+}

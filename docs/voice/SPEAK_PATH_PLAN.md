@@ -5211,3 +5211,17 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test scripts/voice/voice-shell-scripts.test.mjs scripts/voice/voice-scripts.test.mjs`: **20 passed** (0 failures, 0 skips).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 617.9 ms, `pipecat_ws`: 16.9 ms, `whisper_loop`: 3.1 ms, `xai_realtime`: 0.8 ms, `whisper_loop_fast`: 101.5 ms).
 - **Honest scope note**: Cycle 656 verification ran locally on Node unit tests and `dry_construct_all.py` (no live network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 44% < 90%; not pushed).
+
+### Cycle 657 (2026-12-25) — Harden Browser Roundtrip & E2E Voice Clickthrough Harnesses
+- **Shared URL helper (`scripts/voice/_harness_utils.mjs`)**:
+  - Added `normalizeHttpBaseUrl(rawUrl, fallback)` to enforce `http:`/`https:` schemes, reject embedded URL credentials, strip trailing slashes, and return `{ baseUrl, origin }` cleanly for Playwright `grantPermissions`.
+- **Browser harness hardening**:
+  - `scripts/voice/browser-roundtrip.mjs`: adopted `normalizeHttpBaseUrl` (`ORIGIN` for `grantPermissions`, `TARGET_URL` without shadowing global `URL`), capped `stages` (80), `errors` (80), and `console` (200), redacted `report.transcript`, added `failedEarly` fast-fail so an overlay error skips the 30s transcript and 25s speaking wait loops, closed `context` before `browser`, and guarded report I/O in `finally`.
+  - `scripts/voice/e2e-voice-clickthrough.mjs`: adopted `normalizeHttpBaseUrl`, capped `errors` (80) and `stages` (80) with a monotonic `totalPageErrors` counter, closed `context` before `browser` in `withPage()`, added `.catch(() => "")` on the Session A reload badge read and `.catch(() => {})` on the interrupt click, redacted `draft` and `transcript`, enforced non-empty `report.checks` before marking `report.ok = true`, and switched `spam_mute_idempotent` and `spam_dictation_mash` from hardcoded `true` to real `totalPageErrors` delta checks.
+- **Tests**:
+  - Added 3 Cycle 657 Node unit tests in `scripts/voice/voice-scripts.test.mjs` covering `normalizeHttpBaseUrl` and the `browser-roundtrip.mjs` / `e2e-voice-clickthrough.mjs` hardening invariants.
+- **Verification**:
+  - `node --check` on `_harness_utils.mjs`, `browser-roundtrip.mjs`, and `e2e-voice-clickthrough.mjs`: **exit 0**.
+  - `node --test scripts/voice/voice-shell-scripts.test.mjs scripts/voice/voice-scripts.test.mjs`: **23 passed** (0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 482.2 ms, `pipecat_ws`: 13.3 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 70.2 ms).
+- **Honest scope note**: Cycle 657 verification ran locally on Node unit tests, syntax checks, and `dry_construct_all.py` (no live network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 44.1% < 90%; not pushed).
