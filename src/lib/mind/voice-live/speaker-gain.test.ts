@@ -248,4 +248,109 @@ describe("LiveSpeakerGain sample-rate propagation and barge-in hardening", () =>
       (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
     }
   });
+
+  it("schedules concurrent PCM16 deltas sequentially without overlap and resets schedule on interrupt()", async () => {
+    const origCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
+    const startTimes: Array<number | undefined> = [];
+    const activeSources: Array<{ onended: null | (() => void) }> = [];
+    let currentTime = 1.0;
+
+    class ScheduledAudioContext {
+      state: AudioContextState = "running";
+      destination = {};
+      get currentTime() {
+        return currentTime;
+      }
+      createGain() {
+        return { gain: { value: 1 }, connect() {}, disconnect() {} };
+      }
+      createBuffer(_ch: number, len: number, sr: number) {
+        const data = new Float32Array(len);
+        return { duration: len / sr, getChannelData: () => data };
+      }
+      createBufferSource() {
+        const src = {
+          buffer: null as unknown,
+          onended: null as null | (() => void),
+          connect() {},
+          disconnect() {},
+          start(when?: number) {
+            startTimes.push(when);
+            activeSources.push(src);
+          },
+          stop() {},
+        };
+        return src;
+      }
+      async close() {
+        this.state = "closed";
+      }
+    }
+
+    (globalThis as { AudioContext?: unknown }).AudioContext = ScheduledAudioContext;
+    try {
+      const sp = new LiveSpeakerGain(1);
+      // 2400 samples @ 24 kHz = 0.1 s per chunk
+      const pcm = Buffer.from(new Int16Array(2400).buffer).toString("base64");
+
+      const p1 = sp.playPcm16Base64(pcm, 24_000);
+      const p2 = sp.playPcm16Base64(pcm, 24_000);
+      await Promise.resolve();
+      assert.equal(startTimes.length, 2);
+      assert.ok(Math.abs(startTimes[0]! - 1.0) < 1e-6);
+      assert.ok(Math.abs(startTimes[1]! - 1.1) < 1e-6);
+
+      // Barge-in interrupt resets nextStartTime so next reply starts immediately at currentTime (1.05), not stale 1.2
+      sp.interrupt();
+      await Promise.all([p1, p2]);
+      currentTime = 1.05;
+      const p3 = sp.playPcm16Base64(pcm, 24_000);
+      await Promise.resolve();
+      assert.equal(startTimes.length, 3);
+      assert.ok(Math.abs(startTimes[2]! - 1.05) < 1e-6);
+
+      // Natural drain resets nextStartTime so a later chunk starts at new currentTime
+      activeSources[2]!.onended?.();
+      await p3;
+      currentTime = 2.5;
+      const p4 = sp.playPcm16Base64(pcm, 24_000);
+      await Promise.resolve();
+      assert.equal(startTimes.length, 4);
+      assert.ok(Math.abs(startTimes[3]! - 2.5) < 1e-6);
+      activeSources[3]!.onended?.();
+      await p4;
+
+      sp.dispose();
+    } finally {
+      (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
+    }
+  });
+
+  it("closes newly created AudioContext if createGain() throws during ensure()", async () => {
+    const origCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
+    let closedCount = 0;
+
+    class FailingGainContext {
+      state: AudioContextState = "running";
+      destination = {};
+      createGain() {
+        throw new Error("createGain failed");
+      }
+      async close() {
+        closedCount++;
+        this.state = "closed";
+      }
+    }
+
+    (globalThis as { AudioContext?: unknown }).AudioContext = FailingGainContext;
+    try {
+      const sp = new LiveSpeakerGain(1);
+      const pcm = Buffer.from(new Int16Array([100, -100]).buffer).toString("base64");
+      await assert.rejects(() => sp.playPcm16Base64(pcm), /createGain failed/);
+      assert.equal(closedCount, 1);
+      sp.dispose();
+    } finally {
+      (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
+    }
+  });
 });

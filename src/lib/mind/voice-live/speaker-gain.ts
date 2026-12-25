@@ -9,6 +9,7 @@ import { REALTIME_SAMPLE_RATE } from "../voice/realtime-session.ts";
 
 export const SPEAKER_VOLUME_KEY = "amcos.voice.output.volume.v1";
 export const MAX_SPEAKER_SAMPLE_RATE = 384_000;
+const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 
 export function readStoredVolume(storage?: Pick<Storage, "getItem"> | null): number {
   try {
@@ -32,14 +33,19 @@ export function writeStoredVolume(volume: number, storage?: Pick<Storage, "setIt
 }
 
 function decodeBase64(b64: string): Uint8Array | null {
+  if (typeof b64 !== "string") return null;
+  const cleaned = b64.replace(/\s+/g, "");
+  if (!cleaned || cleaned.length % 4 === 1 || !BASE64_RE.test(cleaned)) {
+    return null;
+  }
   try {
     if (typeof atob === "function") {
-      const bin = atob(b64);
+      const bin = atob(cleaned);
       const out = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
       return out;
     }
-    return Uint8Array.from(Buffer.from(b64, "base64"));
+    return Uint8Array.from(Buffer.from(cleaned, "base64"));
   } catch {
     return null;
   }
@@ -54,6 +60,7 @@ export class LiveSpeakerGain {
   private muted = false;
   private playing = false;
   private playGen = 0;
+  private nextStartTime = 0;
 
   constructor(initialVolume = 1) {
     this.volume = Math.max(0, Math.min(1, Number.isFinite(initialVolume) ? initialVolume : 1));
@@ -78,12 +85,19 @@ export class LiveSpeakerGain {
       (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctx) throw new Error("This browser has no audio output.");
     const ctx = new Ctx({ sampleRate: REALTIME_SAMPLE_RATE });
-    const gain = ctx.createGain();
-    gain.gain.value = this.muted ? 0 : this.volume;
-    gain.connect(ctx.destination);
-    this.ctx = ctx;
-    this.gain = gain;
-    return { ctx, gain };
+    try {
+      const gain = ctx.createGain();
+      gain.gain.value = this.muted ? 0 : this.volume;
+      gain.connect(ctx.destination);
+      this.ctx = ctx;
+      this.gain = gain;
+      return { ctx, gain };
+    } catch (err) {
+      if (ctx.state !== "closed") {
+        void ctx.close().catch(() => undefined);
+      }
+      throw err;
+    }
   }
 
   setMuted(next: boolean) {
@@ -105,6 +119,7 @@ export class LiveSpeakerGain {
 
   interrupt() {
     this.playGen++;
+    this.nextStartTime = 0;
     this.playing = false;
     const activeSources = this.sources;
     this.sources = [];
@@ -176,7 +191,10 @@ export class LiveSpeakerGain {
             /* ignore */
           }
         }
-        if (this.sources.length === 0) this.playing = false;
+        if (this.sources.length === 0) {
+          this.nextStartTime = 0;
+          this.playing = false;
+        }
         resolve();
       };
       this.pendingResolvers.add(finish);
@@ -186,7 +204,19 @@ export class LiveSpeakerGain {
         return;
       }
       try {
-        source.start();
+        const now = (ctx as { currentTime?: unknown }).currentTime;
+        if (typeof now === "number" && Number.isFinite(now)) {
+          const startAt = Math.max(now, this.nextStartTime);
+          const rawDur = (buffer as { duration?: unknown }).duration;
+          const duration =
+            typeof rawDur === "number" && Number.isFinite(rawDur) && rawDur >= 0
+              ? rawDur
+              : samples.length / rate;
+          source.start(startAt);
+          this.nextStartTime = startAt + duration;
+        } else {
+          source.start();
+        }
       } catch {
         finish();
       }

@@ -4333,3 +4333,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 381.9 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 48.0 ms).
 - **Honest scope note**: Cycle 601 verification ran locally on Node `--test` suites (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker; `typescript`/`tsc` is not installed in `node_modules` on this box); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 31.5% < 90%; not pushed).
+
+### Cycle 602 (20261225T010104Z) — Gapless Sequential PCM16 Scheduling & Cleanup Hardening in `LiveSpeakerGain`
+- **Gaps fixed**:
+  1. `LiveSpeakerGain.playPcm16Base64()` in `src/lib/mind/voice-live/speaker-gain.ts` called `source.start()` with no timestamp, causing concurrent streaming TTS PCM16 deltas (from both `PipecatVoiceSession` and `LiveVoiceSession`) to play on top of each other instead of gaplessly in sequence.
+  2. `LiveSpeakerGain.ensure()` did not close a newly created `AudioContext` if `createGain()` or `gain.connect()` threw, risking an `AudioContext` leak on partial setup failure.
+  3. `decodeBase64()` in `src/lib/mind/voice-live/speaker-gain.ts` now strips whitespace and validates strict base64 syntax (`/^[A-Za-z0-9+/]*={0,2}$/` and `length % 4 !== 1`), matching `SharedAudioOutput` consistently across browser and Node runtimes.
+- **Files changed**:
+  1. **`src/lib/mind/voice-live/speaker-gain.ts`**: added `nextStartTime` cursor for sequential gapless `source.start(startAt)` scheduling (resetting to `0` on `interrupt()` / `dispose()` and when the last queued source finishes), closed `AudioContext` on `ensure()` setup error, and hardened `decodeBase64()`.
+- **Tests**:
+  - Added 2 regression tests in `src/lib/mind/voice-live/speaker-gain.test.ts` covering sequential scheduling + `interrupt()` / natural-drain cursor resets and `AudioContext` cleanup when `createGain()` throws.
+  - `node --experimental-strip-types --test src/lib/mind/voice/*.test.ts`: **226/226 passed in 0.81 s** (38 suites, 0 failures, 0 skips).
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/*.test.ts src/components/mind/live-voice-bar/*.test.ts`: **174/174 passed in 91.58 s** (23 suites including local `ws_server.py` loopback; 0 failures, 0 skips).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 891.8 ms, `pipecat_ws`: 13.8 ms, `whisper_loop`: 4.4 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 52.0 ms).
+- **Honest scope note**: Cycle 602 verification ran locally on Node `--test` suites (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker; `typescript`/`tsc` is not installed in `node_modules` on this box); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 31.6% < 90%; not pushed).
