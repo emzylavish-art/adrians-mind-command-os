@@ -125,7 +125,7 @@ async def main(path: str, rate: int) -> dict:
         if spec:
             parts.append(await spec[2])
         elif tail and (not stt._jobs or stt._has_speech(tail)):
-            parts.append(await asyncio.to_thread(orig, to_16k(tail, rate)))
+            parts.append(await asyncio.to_thread(stt._transcribe, to_16k(tail, rate)))
         eos_ms = max(0.0, (time.perf_counter() - te) * 1000.0)
     finally:
         pending_jobs: list[asyncio.Future] = []

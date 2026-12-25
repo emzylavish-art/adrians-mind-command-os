@@ -92,20 +92,22 @@ def main() -> int:
         model = WhisperModel(model_name, device="cpu", compute_type="int8", cpu_threads=threads,
                              download_root=os.path.join(ROOT, ".models"))
         load_ms = max(0.0, (time.perf_counter() - t0) * 1000.0)
+        if not math.isfinite(load_ms):
+            return fail(PROBE, "non-finite model_load_ms")
         texts, lat = [], []
         for i in range(runs + 1):  # first run is warm-up, not counted
             t1 = time.perf_counter()
             segs, _ = model.transcribe(audio, language="en", beam_size=1, vad_filter=False,
                                        condition_on_previous_text=False)
-            text = " ".join(s.text.strip() for s in segs)
+            text = " ".join(t for s in segs if (t := (getattr(s, "text", "") or "").strip()))
             ms = max(0.0, (time.perf_counter() - t1) * 1000.0)
             if i and math.isfinite(ms):
                 lat.append(ms)
                 texts.append(text)
     except Exception as e:
         return fail(PROBE, f"{type(e).__name__}: {e}")
-    if not lat:
-        return fail(PROBE, "no measured runs completed")
+    if len(lat) != runs:
+        return fail(PROBE, f"incomplete measured runs ({len(lat)}/{runs})")
     lat.sort()
     return ok(PROBE, {
         "model_load_ms": round(load_ms, 1),
@@ -115,7 +117,7 @@ def main() -> int:
         "kind": "MEASURED LOCAL (faster-whisper on box CPU, recorded clip, no network)",
         "model": model_name, "compute_type": "int8", "cpu_threads": threads,
         "cpu": platform.processor() or platform.machine(),
-        "runs": runs, "warmup_runs": 1,
+        "runs": len(lat), "warmup_runs": 1,
         "audio_s": round(audio_s, 2),
         "rtf_p50": round(lat[len(lat) // 2] / 1000.0 / audio_s, 3) if audio_s > 0 else None,
         "transcript": texts[-1],

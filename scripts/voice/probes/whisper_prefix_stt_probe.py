@@ -67,7 +67,7 @@ def _stats(v):
         except OverflowError:
             continue
         if math.isfinite(fx):
-            clean.append(fx)
+            clean.append(max(0.0, fx))
     clean.sort()
     return {"n": len(clean), "p50_ms": round(clean[len(clean) // 2], 1), "max_ms": round(clean[-1], 1)} if clean else {"n": 0}
 

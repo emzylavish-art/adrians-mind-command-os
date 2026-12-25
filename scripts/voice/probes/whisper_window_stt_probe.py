@@ -72,13 +72,13 @@ def main() -> int:
                 t0 = time.perf_counter()
                 segs, _ = m.transcribe(audio, language="en", beam_size=1, vad_filter=False,
                                        condition_on_previous_text=False, chunk_length=cl)
-                text = " ".join(s.text.strip() for s in segs).strip()
+                text = " ".join(t for s in segs if (t := (getattr(s, "text", "") or "").strip()))
                 if i:
                     ms = max(0.0, (time.perf_counter() - t0) * 1000.0)
                     if math.isfinite(ms):
                         ts.append(ms)
-            if not ts:
-                return fail(PROBE, f"no measured runs completed for chunk_length={cl}")
+            if len(ts) != runs:
+                return fail(PROBE, f"incomplete measured runs for chunk_length={cl} ({len(ts)}/{runs})")
             ts.sort()
             out[f"chunk_{cl}s"] = {"n": len(ts), "p50_ms": round(ts[len(ts) // 2], 1),
                                    "max_ms": round(ts[-1], 1), "transcript": text}

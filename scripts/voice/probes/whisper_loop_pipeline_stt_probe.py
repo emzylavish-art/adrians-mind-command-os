@@ -110,8 +110,8 @@ def main() -> int:
                     texts.append((stt.transcripts or [""])[-1])
     except Exception as e:
         return fail(PROBE, f"{type(e).__name__}: {e}")
-    if not lat:
-        return fail(PROBE, "no transcript produced")
+    if len(lat) != runs:
+        return fail(PROBE, f"no transcript produced in some run ({len(lat)}/{runs} completed)")
     lat.sort()
     return ok(PROBE, {
         "end_of_speech_to_transcript_ms_p50": round(lat[len(lat) // 2], 1),

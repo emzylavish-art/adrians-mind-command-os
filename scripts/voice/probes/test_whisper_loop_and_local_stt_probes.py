@@ -474,3 +474,65 @@ def test_cycle_649_whisper_loop_ws_hands_free_and_v2v_guards():
 
     v2v_src = (PROBES / "whisper_loop_local_v2v_probe.py").read_text(encoding="utf-8")
     assert 'mark["chunks_after"] = max(0, tts.chunks_pushed - before)' in v2v_src
+
+def test_cycle_650_whisper_stt_probe_guards(tmp_path: Path, monkeypatch, capsys):
+    """Cycle 650: whisper STT probes clamp negative latencies in _stats, require all
+    measured runs to complete, strip empty segments when joining text, check model_load_ms
+    finiteness, and time end-of-speech tail fallback in whisper_spec_multipause_probe."""
+    # 1. whisper_prefix_stt_probe._stats clamps negative finite latencies to 0.0
+    pre_mod = _load("whisper_prefix_stt_probe")
+    assert pre_mod._stats([-5.0, 12.0]) == {"n": 2, "p50_ms": 12.0, "max_ms": 12.0}
+    assert pre_mod._stats([-3.5]) == {"n": 1, "p50_ms": 0.0, "max_ms": 0.0}
+
+    # 2. whisper_loop_pipeline_stt_probe fails if only partial measured runs produce transcripts
+    pipe_src = (PROBES / "whisper_loop_pipeline_stt_probe.py").read_text(encoding="utf-8")
+    assert "if len(lat) != runs:" in pipe_src
+
+    # 3. whisper_window_stt_probe strips empty segments and requires len(ts) == runs
+    win_src = (PROBES / "whisper_window_stt_probe.py").read_text(encoding="utf-8")
+    assert 'text = " ".join(t for s in segs if (t := (getattr(s, "text", "") or "").strip()))' in win_src
+    assert "if len(ts) != runs:" in win_src
+
+    # 4. local_whisper_stt_probe strips empty segments, checks load_ms finiteness, requires len(lat) == runs
+    loc_src = (PROBES / "local_whisper_stt_probe.py").read_text(encoding="utf-8")
+    assert 'text = " ".join(t for s in segs if (t := (getattr(s, "text", "") or "").strip()))' in loc_src
+    assert "if not math.isfinite(load_ms):" in loc_src
+    assert "if len(lat) != runs:" in loc_src
+    assert '"runs": len(lat)' in loc_src
+
+    # 5. whisper_spec_multipause_probe times end-of-speech tail fallback via stt._transcribe
+    sp_mod = _load("whisper_spec_multipause_probe")
+    clip = tmp_path / "tail_16k.pcm"
+    clip.write_bytes(b"\x00\x01" * 960)  # 60 ms at 16 kHz
+
+    class FakeTailSTT:
+        model_name = "tiny.en"
+        spec_ms = 120
+        pause_ms = 300
+        spec_misses = 0
+        spec_skipped = 0
+        spec_promoted = 0
+        prefix_commits = 0
+
+        def __init__(self, prefix=True):
+            self._rate = 16000
+            self._buf = bytearray()
+            self._commit = 0
+            self._jobs = []
+            self._stale = []
+            self._spec = None
+
+        def _track_pause(self, chunk):
+            pass
+
+        def _has_speech(self, data):
+            return True
+
+        def _transcribe(self, audio):
+            return "hello tail"
+
+    monkeypatch.setattr(sp_mod, "FasterWhisperSTT", FakeTailSTT)
+    monkeypatch.setattr(sp_mod, "load_model", lambda name: None)
+    result = asyncio.run(sp_mod.main(str(clip), 16000))
+    assert result["text"] == "hello tail"
+    assert len(result["stt_call_ms"]) == 1
