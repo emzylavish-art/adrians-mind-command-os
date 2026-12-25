@@ -325,3 +325,100 @@ def test_cycle590_live_xai_connection_closed_streamer_error_and_close_guard(monk
     with pytest.raises(ValueError, match="session boom"):
         asyncio.run(probe._live(b"\x00\x00" * 480, endpoint="wss://api.x.ai/v1/realtime"))
     assert fake_ws.closed is True
+
+def test_cycle626_adapter_v2v_list_post_audio_speech_stopped_closed_send_and_main_honesty(monkeypatch, tmp_path, capsys):
+    """Cycle 626:
+    1. adapter_v2v_ms preserves XaiRealtimeAdapter.v2v_ms as a rounded float list instead of None.
+    2. A post-audio input_audio_buffer.speech_stopped does not overwrite t['speech_stopped'] and clamp v2v_ms to 0.0.
+    3. ConnectionClosed during barge-in response.cancel send marks closed_early without recording fake cancel timing.
+    4. main() returns FAIL (not OK) when the session closes early or ends without a real v2v_ms measurement.
+    """
+    class ConnectionClosedError(Exception):
+        pass
+
+    # 1 & 2. adapter_v2v_ms list + post-audio speech_stopped preservation
+    clock = FakeClock()
+
+    class PostAudioSpeechStoppedWS:
+        def __init__(self):
+            self.sent = []
+            self.queue = [
+                (1.0, {"type": "input_audio_buffer.speech_stopped"}),
+                (1.4, {"type": "response.output_audio.delta", "delta": "AAA=", "response_id": "r1"}),
+                # Late speech_stopped during assistant playback must not corrupt v2v_ms
+                (1.5, {"type": "input_audio_buffer.speech_stopped"}),
+                (1.75, {"type": "response.output_audio.delta", "delta": "BBB=", "response_id": "r1"}),
+            ]
+
+        async def send(self, raw):
+            msg = json.loads(raw)
+            self.sent.append(msg)
+            if msg["type"] == "response.cancel":
+                self.queue.append((clock.t + 0.05, {"type": "response.done"}))
+
+        async def recv(self):
+            await asyncio.sleep(0)
+            self.queue.sort(key=lambda q: q[0])
+            at, msg = self.queue.pop(0)
+            clock.t = max(clock.t, at)
+            return json.dumps(msg)
+
+    m = asyncio.run(probe.run_session(PostAudioSpeechStoppedWS(), b"\x00" * 960, clock=clock, pace=False))
+    assert m["v2v_ms"] == 400.0
+    assert m["adapter_v2v_ms"] == [400.0]
+    assert m["cancel_to_done_ms"] == 50.0
+
+    # 3. ConnectionClosed while sending response.cancel sets closed_early and omits fake bargein_to_cancel_sent_ms
+    clock2 = FakeClock()
+
+    class ClosedOnCancelSendWS:
+        def __init__(self):
+            self.queue = [
+                (1.0, {"type": "input_audio_buffer.speech_stopped"}),
+                (1.4, {"type": "response.output_audio.delta", "delta": "AAA=", "response_id": "r1"}),
+                (1.75, {"type": "response.output_audio.delta", "delta": "BBB=", "response_id": "r1"}),
+            ]
+
+        async def send(self, raw):
+            msg = json.loads(raw)
+            if msg["type"] == "response.cancel":
+                raise ConnectionClosedError("closed during cancel send")
+
+        async def recv(self):
+            await asyncio.sleep(0)
+            self.queue.sort(key=lambda q: q[0])
+            at, msg = self.queue.pop(0)
+            clock2.t = max(clock2.t, at)
+            return json.dumps(msg)
+
+    m_cancel = asyncio.run(probe.run_session(ClosedOnCancelSendWS(), b"\x00" * 960, clock=clock2, pace=False))
+    assert m_cancel.get("closed_early") is True
+    assert "bargein_to_cancel_sent_ms" not in m_cancel
+    assert "cancel_to_done_ms" not in m_cancel
+    assert m_cancel["v2v_ms"] == 400.0
+    assert m_cancel["adapter_v2v_ms"] == [400.0]
+
+    # 4. main() fails honestly when _live() returns closed_early or empty timings without v2v_ms
+    clip = tmp_path / "ok.pcm"
+    clip.write_bytes(b"\x00\x00" * 480)
+    monkeypatch.setenv("XAI_VOICE_API_KEY", "test-placeholder-not-real")
+    monkeypatch.setenv("VS_PROBE_PCM", str(clip))
+    monkeypatch.delenv("XAI_REALTIME_URL", raising=False)
+
+    async def fake_live_closed(_pcm, endpoint=None):
+        return {"closed_early": True, "connect_ms": 12.3, "adapter_v2v_ms": []}
+
+    monkeypatch.setattr(probe, "_live", fake_live_closed)
+    assert probe.main() == 1
+    out1 = json.loads(capsys.readouterr().out)
+    assert out1["status"] == "FAIL"
+    assert "closed before voice-to-voice" in out1["error"]
+
+    async def fake_live_timeout(_pcm, endpoint=None):
+        return {"connect_ms": 15.0, "adapter_v2v_ms": []}
+
+    monkeypatch.setattr(probe, "_live", fake_live_timeout)
+    assert probe.main() == 1
+    out2 = json.loads(capsys.readouterr().out)
+    assert out2["status"] == "FAIL"
+    assert "ended before voice-to-voice" in out2["error"]

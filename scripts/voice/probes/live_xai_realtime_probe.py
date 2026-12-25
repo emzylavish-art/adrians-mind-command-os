@@ -71,6 +71,18 @@ def _safe_round(value: object, ndigits: int = 1) -> float | None:
     return round(f, ndigits)
 
 
+def _safe_round_list(values: object, ndigits: int = 1) -> list[float]:
+    if not isinstance(values, (list, tuple)):
+        single = _safe_round(values, ndigits)
+        return [single] if single is not None else []
+    out: list[float] = []
+    for v in values:
+        r = _safe_round(v, ndigits)
+        if r is not None:
+            out.append(r)
+    return out
+
+
 def _read_clock(clock) -> float:
     raw = clock()
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
@@ -151,7 +163,7 @@ async def run_session(ws, pcm: bytes, clock=time.perf_counter, pace: bool = True
 
     if not await send(SESSION_UPDATE):
         m["closed_early"] = True
-        m["adapter_v2v_ms"] = _safe_round(adapter.v2v_ms, 1)
+        m["adapter_v2v_ms"] = _safe_round_list(adapter.v2v_ms, 1)
         return m
     step = int(RATE * 2 * CHUNK_MS / 1000)
 
@@ -209,9 +221,15 @@ async def run_session(ws, pcm: bytes, clock=time.perf_counter, pace: bool = True
                 else:
                     m["error"] = "realtime error"
                 break
+            send_failed = False
             for out in adapter.on_server_message(msg):
-                await send(out)
-            if typ == "input_audio_buffer.speech_stopped":
+                if not await send(out):
+                    m["closed_early"] = True
+                    send_failed = True
+                    break
+            if send_failed:
+                break
+            if typ == "input_audio_buffer.speech_stopped" and "first_audio" not in t:
                 t["speech_stopped"] = now
             if typ in ("response.output_audio.delta", "response.audio.delta"):
                 t.setdefault("first_audio", now)
@@ -221,11 +239,17 @@ async def run_session(ws, pcm: bytes, clock=time.perf_counter, pace: bool = True
                     tb = _read_clock(clock)
                     outs = adapter.on_speak_event({"type": "bargein", "source": "probe"})
                     barge_ms = _safe_round(max(0.0, (_read_clock(clock) - tb) * 1000.0), 4)
-                    if barge_ms is not None:
-                        m["bargein_to_cancel_sent_ms"] = barge_ms
+                    sent_cancel = True
                     for out in outs:
-                        await send(out)
+                        if not await send(out):
+                            m["closed_early"] = True
+                            sent_cancel = False
+                            break
+                    if not sent_cancel:
+                        break
                     if outs:
+                        if barge_ms is not None:
+                            m["bargein_to_cancel_sent_ms"] = barge_ms
                         t["cancel_sent"] = _read_clock(clock)
             if typ in ("response.done", "response.cancelled") and "cancel_sent" in t:
                 cancel_ms = _safe_round(max(0.0, (now - t["cancel_sent"]) * 1000.0), 1)
@@ -254,7 +278,7 @@ async def run_session(ws, pcm: bytes, clock=time.perf_counter, pace: bool = True
         v2v_ms = _safe_round(max(0.0, (t["first_audio"] - t["speech_stopped"]) * 1000.0), 1)
         if v2v_ms is not None:
             m["v2v_ms"] = v2v_ms
-    m["adapter_v2v_ms"] = _safe_round(adapter.v2v_ms, 1)
+    m["adapter_v2v_ms"] = _safe_round_list(adapter.v2v_ms, 1)
     return m
 
 
@@ -306,6 +330,10 @@ def main() -> int:
         return fail(PROBE, f"{type(e).__name__}: {e}")
     if "error" in m:
         return fail(PROBE, m["error"])
+    if "v2v_ms" not in m:
+        if m.get("closed_early"):
+            return fail(PROBE, "websocket closed before voice-to-voice measurement completed")
+        return fail(PROBE, "session ended before voice-to-voice measurement completed")
     timings = {}
     for k in ("connect_ms", "v2v_ms", "bargein_to_cancel_sent_ms", "cancel_to_done_ms"):
         if k in m:

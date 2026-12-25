@@ -4698,3 +4698,19 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --experimental-strip-types --test src/lib/mind/voice-live/live-session.test.ts src/lib/mind/voice-live/pipecat-session.test.ts`: **53/53 passed in 40.33 s** (3 suites, including live WebSocket loopback against `server/pipecat/ws_server.py`, 0 failures, 0 skips).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 884.9 ms, `pipecat_ws`: 12.5 ms, `whisper_loop`: 5.9 ms, `xai_realtime`: 4.3 ms, `whisper_loop_fast`: 49.8 ms).
 - **Honest scope note**: Cycle 625 verification ran locally on Node `--test` suites (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 36.5% < 90%; not pushed).
+
+### Cycle 626 (20261225T065930Z) — `live_xai_realtime_probe.py` Adapter V2V List, Post-Audio `speech_stopped`, Closed-Socket Send & `main()` Honesty Guards
+- **Root-cause fixes**:
+  - `scripts/voice/probes/live_xai_realtime_probe.py`:
+    - Added `_safe_round_list` so `m["adapter_v2v_ms"]` preserves `XaiRealtimeAdapter.v2v_ms` as a rounded float list instead of returning `None` from scalar `_safe_round()`.
+    - Checked `await send(out)` return values in the `run_session` receive loop for both `adapter.on_server_message(msg)` outputs and barge-in `response.cancel` sends; on `ConnectionClosed`, marks `closed_early = True` and breaks without recording bogus `bargein_to_cancel_sent_ms` / `cancel_sent` timings.
+    - Guarded `t["speech_stopped"] = now` with `"first_audio" not in t` so a late `input_audio_buffer.speech_stopped` during assistant playback cannot overwrite the turn's start timestamp and clamp `v2v_ms` to `0.0`.
+    - Hardened `main()` to fail honestly (`exit 1`, `status: "FAIL"`) when a live session closes early or ends without a measured `v2v_ms`, rather than reporting `OK` with empty/connect-only timings.
+- **Tests & verification**:
+  - Added `test_cycle626_adapter_v2v_list_post_audio_speech_stopped_closed_send_and_main_honesty` in `scripts/voice/probes/test_live_xai_realtime_probe.py`.
+  - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_live_xai_realtime_probe.py`: **7 passed in 0.33s**.
+  - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_core_probes.py`: **17 passed in 0.78s**.
+  - `server/pipecat/.venv/bin/pytest -q server/xai_realtime/test_adapter.py`: **16 passed in 0.24s**.
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 477.1 ms, `pipecat_ws`: 12.5 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 62.3 ms).
+- **Honest scope note**: Cycle 626 verification ran locally on pytest suites (fake in-process WebSocket harness, no network) and `dry_construct_all.py`; live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 36.7% < 90%; not pushed).
+
