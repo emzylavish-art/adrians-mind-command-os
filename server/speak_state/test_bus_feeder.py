@@ -409,3 +409,57 @@ def test_cycle617_mid_handler_reset_skips_stale_interrupt_count():
         assert feeder.latencies_ms == []
 
     asyncio.run(main())
+
+def test_cycle637_bounded_queue_backpressure_preserves_stop_and_snapshots_t_enq():
+    import pytest
+
+    class MutatingBridge:
+        def __init__(self):
+            self.events = []
+
+        async def handle_speak_event(self, ev):
+            self.events.append(dict(ev))
+            ev["t_enq"] = "corrupted"
+            return ev.get("type") == "bargein"
+
+    # Invalid max_queue_size rejected
+    for bad in (-1, True, False, 1.5, "2", 10**40):
+        with pytest.raises(ValueError):
+            SpeakStateBusFeeder(MutatingBridge(), max_queue_size=bad)
+
+    async def main():
+        t = [10.0]
+
+        def clock():
+            v = t[0]
+            t[0] += 0.005
+            return v
+
+        b = MutatingBridge()
+        feeder = SpeakStateBusFeeder(b, clock=clock, max_queue_size=2)
+        assert feeder.publish({"type": "vad.speech_start", "tag": "e1"}) is True
+        assert feeder.publish({"type": "vad.speech_end", "tag": "e2"}) is True
+        # Third publish evicts oldest ("e1") instead of raising QueueFull
+        assert feeder.publish({"type": "bargein", "tag": "e3"}) is True
+        assert feeder.dropped_overflow == 1
+        # close() on full bounded queue evicts oldest non-STOP ("e2") and enqueues STOP
+        feeder.close()
+        assert feeder.dropped_overflow == 2
+        await asyncio.wait_for(feeder.run(), timeout=1.0)
+        assert [e["tag"] for e in b.events] == ["e3"]
+        assert feeder.handled == 1
+        assert feeder.interrupts == 1
+        # t_enq was snapshotted before bridge mutated ev["t_enq"]
+        assert len(feeder.latencies_ms) == 1
+        assert feeder.latencies_ms[0] >= 0.0
+
+        # When bounded queue (size=1) already holds STOP, publish() preserves STOP and returns False
+        b2 = MutatingBridge()
+        feeder2 = SpeakStateBusFeeder(b2, max_queue_size=1)
+        feeder2.close()
+        assert feeder2.publish({"type": "bargein", "tag": "after_stop"}) is False
+        assert feeder2.dropped_overflow == 1
+        await asyncio.wait_for(feeder2.run(), timeout=1.0)
+        assert b2.events == []
+
+    asyncio.run(main())

@@ -409,6 +409,63 @@ def test_cycle615_speak_state_bridge_end_frame_resets_without_announcing():
 
     asyncio.run(run())
 
+def test_cycle637_set_mode_emit_failure_retries_announce_and_reset_watermark():
+    import asyncio
+    import pytest
+    from pipecat.frames.frames import TTSStartedFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def run():
+        emitted = []
+        fail_next = [False]
+
+        def flaky_emit(ev):
+            if fail_next[0]:
+                fail_next[0] = False
+                raise RuntimeError("transient sink failure")
+            emitted.append(ev)
+
+        b = SpeakStateBridge(emit=flaky_emit, mode="pipecat")
+
+        async def fake_push(frame, direction=FrameDirection.DOWNSTREAM):
+            pass
+
+        b.push_frame = fake_push
+        b.announce_mode()
+        assert emitted == [{"type": "pipeline.mode", "mode": "pipecat"}]
+
+        # Emit fails during set_mode(): mode changes, _announced stays False, next frame retries
+        fail_next[0] = True
+        with pytest.raises(RuntimeError, match="transient sink failure"):
+            b.set_mode("whisper_loop")
+        assert b.mode == "whisper_loop"
+        assert b._announced is False
+
+        await b.process_frame(TTSStartedFrame(context_id="utt-retry"), FrameDirection.DOWNSTREAM)
+        assert emitted == [
+            {"type": "pipeline.mode", "mode": "pipecat"},
+            {"type": "pipeline.mode", "mode": "whisper_loop"},
+            {"type": "tts.start", "utterance_id": "utt-retry"},
+        ]
+
+        # Concurrent reset() during broadcast_interruption() causes handle_speak_event to return False
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def slow_broadcast():
+            started.set()
+            await release.wait()
+
+        b.broadcast_interruption = slow_broadcast
+        task = asyncio.create_task(b.handle_speak_event({"type": "bargein"}))
+        await asyncio.wait_for(started.wait(), timeout=1.0)
+        b.reset()
+        release.set()
+        res = await asyncio.wait_for(task, timeout=1.0)
+        assert res is False
+
+    asyncio.run(run())
+
 if __name__ == "__main__":
     import sys
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

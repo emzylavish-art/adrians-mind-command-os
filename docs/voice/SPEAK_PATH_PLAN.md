@@ -4903,3 +4903,22 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_echo_probes.py scripts/voice/probes/test_standalone_probes.py scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py scripts/voice/probes/test_dry_construct_and_ws_probes.py scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_live_xai_realtime_probe.py server/xai_realtime/test_adapter.py server/speak_state/`: **128 passed** (0 failures, 0 skips).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 410.7 ms, `pipecat_ws`: 13.3 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 60.7 ms).
 - **Honest scope note**: Cycle 636 verification ran locally on bash/Node tests (including local `ffmpeg` PCM conversion), pytest suites, and `dry_construct_all.py` (no live network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 39.1% < 90%; not pushed).
+
+### Cycle 637 (20261225T094150Z) — Harden `server/speak_state/` Backpressure, Reset Watermarks & Mode-Announce Retry
+- **Scope**: Audited and hardened all 3 modules under `server/speak_state/` (`bus_feeder.py`, `mode_router.py`, `speak_state_bridge.py`) and expanded their unit test suites:
+  - `server/speak_state/bus_feeder.py`:
+    - Added optional `max_queue_size: int = 0` (validated non-negative int <= `sys.maxsize`, bool rejected) with bounded `asyncio.Queue(maxsize=max_queue_size)` and `dropped_overflow` counter.
+    - When bounded queue is full, `publish()` evicts the oldest non-STOP event via `_evict_oldest_non_stop()` (preserving any queued `STOP` sentinel so shutdown is never lost; returns `False` instead of raising `QueueFull` if full solely of `STOP`), and `close()` evicts one item if full so shutdown never raises `QueueFull`.
+    - Snapshotted `t_enq = _to_finite_float(ev.get("t_enq"))` in `run()` before invoking `bridge.handle_speak_event(ev)` so bridge mutation of `ev` cannot corrupt or drop latency recording.
+  - `server/speak_state/mode_router.py`:
+    - In `_deliver()`'s `on_speak_event` async send loop, checked `self._reset_gen != gen` after `await r` before setting `cancelled = True` and returning, matching the `handle_speak_event` branch so a concurrent `reset()` during in-flight `response.cancel` returns `False`.
+    - Wrapped `msgs` iteration in `try ... finally` to call `msgs.close()` when callable, cleanly closing generator adapters on early exit/reset.
+  - `server/speak_state/speak_state_bridge.py`:
+    - Added `_reset_gen` watermark to `SpeakStateBridge` (bumped in `reset()`) so `handle_speak_event()` returns `False` if `reset()` fires during `await self.broadcast_interruption()`.
+    - Cleared `self._announced = False` before `self.announce_mode()` in `set_mode()` so if `emit()` raises transiently during a mode switch, the next `process_frame()` retries announcing the new `pipeline.mode`.
+- **Tests & verification**:
+  - Added 3 Cycle 637 tests across `server/speak_state/test_bus_feeder.py`, `test_mode_router.py`, and `test_speak_state_bridge.py`.
+  - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_echo_probes.py scripts/voice/probes/test_standalone_probes.py scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py scripts/voice/probes/test_dry_construct_and_ws_probes.py scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_live_xai_realtime_probe.py server/xai_realtime/test_adapter.py server/speak_state/`: **131 passed** (0 failures, 0 skips).
+  - `node --test scripts/voice/voice-shell-scripts.test.mjs scripts/voice/voice-scripts.test.mjs`: **13 passed** (0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 407.9 ms, `pipecat_ws`: 12.3 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 58.9 ms).
+- **Honest scope note**: Cycle 637 verification ran locally on pytest suites, Node tests, and `dry_construct_all.py` (no live network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 39.2% < 90%; not pushed).

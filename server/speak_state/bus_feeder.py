@@ -39,6 +39,10 @@ def _is_pos_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and 0 < value <= sys.maxsize
 
 
+def _is_nonneg_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= sys.maxsize
+
+
 def _safe_clock(clock: Callable[[], float]) -> Optional[float]:
     try:
         now = clock()
@@ -53,6 +57,7 @@ class SpeakStateBusFeeder:
         bridge,
         clock: Callable[[], float] = time.perf_counter,
         max_latency_samples: int = DEFAULT_MAX_LATENCY_SAMPLES,
+        max_queue_size: int = 0,
     ):
         if not callable(getattr(bridge, "handle_speak_event", None)):
             raise ValueError("bridge must provide a callable handle_speak_event")
@@ -62,15 +67,21 @@ class SpeakStateBusFeeder:
             raise ValueError(
                 f"max_latency_samples must be a positive int, got {max_latency_samples!r}"
             )
+        if not _is_nonneg_int(max_queue_size):
+            raise ValueError(
+                f"max_queue_size must be a non-negative int, got {max_queue_size!r}"
+            )
         self.bridge = bridge
         self.clock = clock
         self.max_latency_samples = max_latency_samples
-        self.queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self.max_queue_size = max_queue_size
+        self.queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=max_queue_size)
         self._requeued: deque[dict[str, Any]] = deque()
         self.handled = 0
         self.interrupts = 0
         self.dropped_on_reset = 0
         self.dropped_malformed = 0
+        self.dropped_overflow = 0
         self.latencies_ms: list[float] = []
         self._reset_gen = 0
 
@@ -89,10 +100,49 @@ class SpeakStateBusFeeder:
             now = _safe_clock(self.clock)
             if now is not None:
                 ev["t_enq"] = now
+        if self.max_queue_size > 0 and self.queue.full():
+            if not self._evict_oldest_non_stop():
+                self.dropped_overflow += 1
+                return False
         self.queue.put_nowait(ev)
         return True
 
+    def _evict_oldest_non_stop(self) -> bool:
+        """Drop the oldest non-STOP event from a full bounded queue, preserving STOP."""
+        preserved_stops: list[dict[str, Any]] = []
+        evicted = False
+        while True:
+            try:
+                item = self.queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            if isinstance(item, dict) and item.get("type") == STOP["type"]:
+                preserved_stops.append(item)
+            else:
+                self.dropped_overflow += 1
+                evicted = True
+                break
+        if preserved_stops:
+            rest: list[dict[str, Any]] = []
+            while True:
+                try:
+                    rest.append(self.queue.get_nowait())
+                except asyncio.QueueEmpty:
+                    break
+            for s in preserved_stops:
+                self.queue.put_nowait(s)
+            for r in rest:
+                self.queue.put_nowait(r)
+        return evicted
+
     def close(self) -> None:
+        if self.max_queue_size > 0 and self.queue.full():
+            try:
+                item = self.queue.get_nowait()
+            except asyncio.QueueEmpty:
+                item = None
+            if item is not None and not (isinstance(item, dict) and item.get("type") == STOP["type"]):
+                self.dropped_overflow += 1
         self.queue.put_nowait(dict(STOP))
 
     def reset(self, *, reset_bridge: bool = True) -> int:
@@ -177,13 +227,13 @@ class SpeakStateBusFeeder:
                 self.dropped_on_reset += 1
                 continue
             gen = self._reset_gen
+            t_enq = _to_finite_float(ev.get("t_enq"))
             res = self.bridge.handle_speak_event(ev)
             interrupted = bool(await res) if inspect.isawaitable(res) else bool(res)
             self.handled += 1
             if self._reset_gen == gen:
                 if interrupted:
                     self.interrupts += 1
-                t_enq = _to_finite_float(ev.get("t_enq"))
                 if t_enq is not None:
                     now = _safe_clock(self.clock)
                     if now is not None:

@@ -436,3 +436,42 @@ def test_cycle617_reset_watermark_returns_false_for_stale_handle_speak_event():
         assert res is False
 
     asyncio.run(go())
+
+def test_cycle637_async_send_reset_returns_false_and_closes_generator():
+    closed = []
+
+    class GenAdapter:
+        def on_speak_event(self, ev):
+            def gen():
+                try:
+                    yield {"type": "response.cancel"}
+                    yield {"type": "input_audio_buffer.clear"}
+                finally:
+                    closed.append(True)
+            return gen()
+
+        def reset(self):
+            pass
+
+    async def go():
+        sent = []
+        first_started = asyncio.Event()
+        release_first = asyncio.Event()
+
+        async def async_send(msg):
+            sent.append(msg)
+            if len(sent) == 1:
+                first_started.set()
+                await release_first.wait()
+
+        r = SpeakModeRouter({"xai_realtime": GenAdapter()}, "xai_realtime", send=async_send)
+        task = asyncio.create_task(r.handle({"type": "bargein"}))
+        await asyncio.wait_for(first_started.wait(), timeout=1.0)
+        r.reset()
+        release_first.set()
+        res = await asyncio.wait_for(task, timeout=1.0)
+        assert res is False
+        assert sent == [{"type": "response.cancel"}]
+        assert closed == [True]
+
+    asyncio.run(go())

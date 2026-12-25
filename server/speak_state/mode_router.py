@@ -113,15 +113,22 @@ class SpeakModeRouter:
                     f"on_speak_event for mode {mode!r} must return an iterable of messages, got {type(out).__name__}"
                 ) from exc
         cancelled = False
-        for msg in msgs:
-            if self._reset_gen != gen:
-                break
-            r = self.send(msg)
-            if inspect.isawaitable(r):
-                await r
-            if isinstance(msg, dict) and msg.get("type") == "response.cancel":
-                cancelled = True
-        return cancelled
+        try:
+            for msg in msgs:
+                if self._reset_gen != gen:
+                    return False
+                r = self.send(msg)
+                if inspect.isawaitable(r):
+                    await r
+                if self._reset_gen != gen:
+                    return False
+                if isinstance(msg, dict) and msg.get("type") == "response.cancel":
+                    cancelled = True
+        finally:
+            close_fn = getattr(msgs, "close", None)
+            if callable(close_fn):
+                close_fn()
+        return False if self._reset_gen != gen else cancelled
 
     async def handle(self, event: dict[str, Any]) -> bool:
         """Route one bus event to the active mode. Returns True if it interrupted."""

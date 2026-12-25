@@ -189,6 +189,7 @@ class SpeakStateBridge(FrameProcessor):
         self.state = BridgeState(clock=clock)
         self.mode = mode
         self._announced = False
+        self._reset_gen = 0
 
     def announce_mode(self) -> None:
         self.emit(mode_event(self.mode))
@@ -202,6 +203,7 @@ class SpeakStateBridge(FrameProcessor):
             return False
         self.state.reset()
         self.mode = mode
+        self._announced = False
         self.announce_mode()
         return True
 
@@ -212,6 +214,7 @@ class SpeakStateBridge(FrameProcessor):
         not duplicate server-side emit() callbacks; pass reannounce=True to emit
         pipeline.mode again on the next frame.
         """
+        self._reset_gen += 1
         self.state.reset()
         if reannounce:
             self._announced = False
@@ -220,10 +223,11 @@ class SpeakStateBridge(FrameProcessor):
         """Speak State bus -> running pipeline. A live bargein broadcasts an
         InterruptionFrame up and down the pipeline (reaches TTS upstream of this tap),
         where cancel-by-turn drops the interrupted reply. Returns True if it interrupted."""
+        gen = self._reset_gen
         frame = self.state.on_speak_event(event)
         if isinstance(frame, InterruptionFrame):
             await self.broadcast_interruption()
-            return True
+            return self._reset_gen == gen
         return False
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
