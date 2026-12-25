@@ -37,7 +37,11 @@ export function appendDictationText(current: string, transcript: string): string
 
 export async function blobToBase64(blob: Blob): Promise<string> {
   if (!blob || typeof blob.arrayBuffer !== "function") return "";
-  if (typeof blob.size === "number" && blob.size === 0) return "";
+  try {
+    if (typeof blob.size === "number" && blob.size === 0) return "";
+  } catch {
+    /* fall back to arrayBuffer() */
+  }
   const buffer = await blob.arrayBuffer();
   const bytes = new Uint8Array(buffer);
   if (bytes.length === 0) return "";
@@ -132,7 +136,13 @@ export async function createDictationRecorder(options?: {
         : (globalThis as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (typeof AudioCtxCtor === "function") {
       audioCtx = new AudioCtxCtor();
-      void Promise.resolve(audioCtx.resume()).catch(() => undefined);
+      if (typeof audioCtx.resume === "function") {
+        try {
+          void Promise.resolve(audioCtx.resume()).catch(() => undefined);
+        } catch {
+          /* ignore sync resume throw; keep analyser alive */
+        }
+      }
       source = audioCtx.createMediaStreamSource(stream);
       analyser = audioCtx.createAnalyser();
       analyser.fftSize = 512;
@@ -180,7 +190,15 @@ export async function createDictationRecorder(options?: {
   const detachRecorderHandlers = () => {
     try {
       recorder.ondataavailable = null;
+    } catch {
+      /* ignore */
+    }
+    try {
       recorder.onstop = null;
+    } catch {
+      /* ignore */
+    }
+    try {
       recorder.onerror = null;
     } catch {
       /* ignore */
@@ -205,9 +223,15 @@ export async function createDictationRecorder(options?: {
   };
 
   recorder.ondataavailable = (event) => {
-    if (cancelled || !event?.data) return;
-    if (typeof event.data.size === "number" && event.data.size > 0) {
-      chunks.push(event.data);
+    if (cancelled) return;
+    try {
+      const dataPart = event?.data;
+      if (!dataPart) return;
+      if (typeof dataPart.size === "number" && dataPart.size > 0) {
+        chunks.push(dataPart);
+      }
+    } catch {
+      /* ignore hostile BlobEvent getters */
     }
   };
 
@@ -248,6 +272,9 @@ export async function createDictationRecorder(options?: {
     start: async () => {
       if (cancelled || cleanedUp) {
         throw new Error("Dictation recorder has been stopped or cancelled.");
+      }
+      if (stopPromise) {
+        throw new Error("Dictation recorder is currently stopping.");
       }
       if (safeRecorderState() === "recording") return;
       chunks.length = 0;

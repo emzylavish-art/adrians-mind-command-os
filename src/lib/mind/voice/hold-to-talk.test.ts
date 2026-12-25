@@ -289,4 +289,53 @@ describe("hold-to-talk Space", () => {
     ctl.onBlurOrHide();
     assert.deepEqual(log, []);
   });
+
+  it("recovers from throwing now()/getDocument() in timer and isolates throwing stop()/preventDefault() (Cycle 664)", async () => {
+    let clockThrows = false;
+    let t = 1000;
+    let startCalls = 0;
+    const ctl = createHoldToTalkController({
+      start: () => { startCalls++; },
+      stop: () => { throw new Error("stop teardown boom"); },
+      isListening: () => false,
+      now: () => {
+        if (clockThrows) throw new Error("clock boom");
+        return t;
+      },
+      thresholdMs: 15,
+      getDocument: () => ({ querySelector: () => null }),
+    });
+    const target = el({ tagName: "DIV" });
+    const badPrevent = () => { throw new Error("preventDefault boom"); };
+
+    // First hold: clock throws when timer fires; controller must disarm rather than wedge permanently
+    ctl.onKeyDown({ key: " ", repeat: false, target, preventDefault: badPrevent } as unknown as KeyboardEvent);
+    clockThrows = true;
+    await new Promise((r) => setTimeout(r, 35));
+    assert.equal(ctl.isHolding(), false);
+    assert.equal(startCalls, 0);
+
+    // Second hold: clock recovers; controller must accept a fresh Space hold and isolate throwing stop()
+    clockThrows = false;
+    t = 2000;
+    ctl.onKeyDown({ key: " ", repeat: false, target, preventDefault: badPrevent } as unknown as KeyboardEvent);
+    t = 2050;
+    await new Promise((r) => setTimeout(r, 35));
+    assert.equal(ctl.isHolding(), true);
+    assert.equal(startCalls, 1);
+
+    assert.doesNotThrow(() => {
+      ctl.onKeyUp({ key: " ", preventDefault: badPrevent } as unknown as KeyboardEvent);
+    });
+    assert.equal(ctl.isHolding(), false);
+
+    // Also verify throwing stop() on dispose() is isolated
+    t = 3000;
+    ctl.onKeyDown({ key: " ", repeat: false, target, preventDefault: badPrevent } as unknown as KeyboardEvent);
+    t = 3050;
+    await new Promise((r) => setTimeout(r, 35));
+    assert.equal(ctl.isHolding(), true);
+    assert.doesNotThrow(() => ctl.dispose());
+    assert.equal(ctl.isHolding(), false);
+  });
 });

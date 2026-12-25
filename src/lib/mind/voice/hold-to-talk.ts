@@ -227,6 +227,40 @@ export function createHoldToTalkController(input: {
   let disposed = false;
   let thresholdTimer: ReturnType<typeof setTimeout> | null = null;
 
+  const safeNow = (): number => {
+    try {
+      return now();
+    } catch {
+      return Number.NaN;
+    }
+  };
+
+  const safeGetDocument = (): { querySelector?: (selectors: string) => unknown } | null => {
+    try {
+      return getDocument();
+    } catch {
+      return null;
+    }
+  };
+
+  const safeStop = () => {
+    try {
+      input.stop();
+    } catch {
+      /* ignore teardown throw */
+    }
+  };
+
+  const safePreventDefault = (event: KeyboardEvent) => {
+    if (typeof event.preventDefault === "function") {
+      try {
+        event.preventDefault();
+      } catch {
+        /* ignore synthetic event throw */
+      }
+    }
+  };
+
   const clearTimer = () => {
     if (thresholdTimer != null) {
       clearTimeout(thresholdTimer);
@@ -246,7 +280,7 @@ export function createHoldToTalkController(input: {
     downAt = null;
     armed = false;
     holdStarted = false;
-    if (wasHolding) input.stop();
+    if (wasHolding) safeStop();
   };
 
   const scheduleCheck = (delayMs: number, retriesLeft: number) => {
@@ -254,7 +288,7 @@ export function createHoldToTalkController(input: {
     thresholdTimer = setTimeout(() => {
       thresholdTimer = null;
       if (disposed || !armed || downAt == null) return;
-      const current = now();
+      const current = safeNow();
       if (!Number.isFinite(current)) {
         cancelPending();
         holdStarted = false;
@@ -272,7 +306,7 @@ export function createHoldToTalkController(input: {
         return;
       }
       // Modal may have opened after keydown (e.g. palette); re-check.
-      if (isVoiceModalOpen(getDocument())) {
+      if (isVoiceModalOpen(safeGetDocument())) {
         cancelPending();
         holdStarted = false;
         return;
@@ -296,11 +330,11 @@ export function createHoldToTalkController(input: {
   return {
     onKeyDown(event) {
       if (disposed) return;
-      if (!shouldBeginHoldToTalk(event, getDocument())) return;
+      if (!shouldBeginHoldToTalk(event, safeGetDocument())) return;
       if (downAt != null) return;
-      const startedAt = now();
+      const startedAt = safeNow();
       if (!Number.isFinite(startedAt)) return;
-      if (typeof event.preventDefault === "function") event.preventDefault();
+      safePreventDefault(event);
       downAt = startedAt;
       armed = true;
       holdStarted = false;
@@ -310,13 +344,13 @@ export function createHoldToTalkController(input: {
       if (disposed) return;
       if (!shouldEndHoldToTalk(event)) return;
       if (!armed) return;
-      if (typeof event.preventDefault === "function") event.preventDefault();
+      safePreventDefault(event);
       const started = holdStarted;
       cancelPending();
       holdStarted = false;
       if (started) {
         // Always stop/cancel on release after a real hold (including in-flight mint).
-        input.stop();
+        safeStop();
       }
     },
     onBlurOrHide() {

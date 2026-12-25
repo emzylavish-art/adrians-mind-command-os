@@ -30,11 +30,21 @@ export function buildVoiceChatTurn(input: {
   const at = cleanNowIso || new Date().toISOString();
   const cleanModel = cleanTurnText(input.model);
   const model = cleanModel || "voice-direct";
-  const id = typeof input.idFactory === "function" ? input.idFactory : () => crypto.randomUUID();
+  const nextId = (): string => {
+    if (typeof input.idFactory === "function") {
+      try {
+        const cleaned = cleanTurnText(input.idFactory());
+        if (cleaned) return cleaned;
+      } catch {
+        /* fall back to randomUUID */
+      }
+    }
+    return crypto.randomUUID();
+  };
   return {
-    user: { id: id(), role: "user", content: userText, at },
+    user: { id: nextId(), role: "user", content: userText, at },
     assistant: {
-      id: id(),
+      id: nextId(),
       role: "assistant",
       content: assistantText,
       at,

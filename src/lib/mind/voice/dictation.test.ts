@@ -357,4 +357,101 @@ describe("dictation helpers", () => {
       (globalThis as unknown as { AudioContext: unknown }).AudioContext = prevAC;
     }
   });
+
+  it("isolates sync audioCtx.resume throws, guards start() during in-flight stop(), detaches handlers individually, and tolerates hostile blob getters (Cycle 664)", async () => {
+    const prevMR = (globalThis as unknown as { MediaRecorder?: unknown }).MediaRecorder;
+    const prevAC = (globalThis as unknown as { AudioContext?: unknown }).AudioContext;
+    class SyncResumeThrowAC {
+      closed = false;
+      resume() {
+        throw new Error("sync resume boom");
+      }
+      createMediaStreamSource() {
+        return { connect() {}, disconnect() {} };
+      }
+      createAnalyser() {
+        return {
+          fftSize: 512,
+          getByteTimeDomainData(buf: Uint8Array) {
+            buf.fill(200);
+          },
+        };
+      }
+      close() {
+        this.closed = true;
+        return Promise.resolve();
+      }
+    }
+    let lastInstance: HostileDetachMR | null = null;
+    class HostileDetachMR {
+      static isTypeSupported() {
+        return true;
+      }
+      state: RecordingState = "inactive";
+      mimeType = "audio/webm";
+      _ondata: ((ev: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      onerror: ((ev: unknown) => void) | null = null;
+      constructor() {
+        lastInstance = this;
+      }
+      get ondataavailable() {
+        return this._ondata;
+      }
+      set ondataavailable(fn: ((ev: { data: Blob }) => void) | null) {
+        if (fn === null) throw new Error("read-only ondataavailable");
+        this._ondata = fn;
+      }
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+      }
+    }
+    (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = HostileDetachMR;
+    (globalThis as unknown as { AudioContext: unknown }).AudioContext = SyncResumeThrowAC;
+    try {
+      const s = makeFakeStream();
+      const rec = await createDictationRecorder({
+        getUserMedia: async () => s.stream,
+        stopTimeoutMs: 5_000,
+      });
+      // Level meter stays alive despite synchronous audioCtx.resume() throw
+      assert.ok(rec.getLevel() > 0, "analyser should remain active after sync resume throw");
+      await rec.start();
+      // Hostile BlobEvent getter must not throw out of ondataavailable
+      assert.doesNotThrow(() => {
+        lastInstance!._ondata?.({
+          get data(): Blob {
+            throw new Error("hostile blob getter");
+          },
+        });
+      });
+      lastInstance!._ondata?.({ data: new Blob(["ok"], { type: "audio/webm" }) });
+      const pendingStop = rec.stop();
+      // Calling start() while stop() is in flight rejects without wiping chunks
+      await assert.rejects(() => rec.start(), /currently stopping/);
+      lastInstance!.onstop?.();
+      const res = await pendingStop;
+      assert.equal(res.blob.size, 2);
+      // Even though ondataavailable = null threw, onstop & onerror were still detached
+      assert.equal(lastInstance!.onstop, null);
+      assert.equal(lastInstance!.onerror, null);
+
+      // blobToBase64 falls back to arrayBuffer() when blob.size throws
+      const hostileBlob = {
+        get size(): number {
+          throw new Error("size getter boom");
+        },
+        async arrayBuffer() {
+          return new Uint8Array([65, 66]).buffer;
+        },
+      } as unknown as Blob;
+      assert.equal(await blobToBase64(hostileBlob), "QUI=");
+    } finally {
+      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = prevMR;
+      (globalThis as unknown as { AudioContext: unknown }).AudioContext = prevAC;
+    }
+  });
 });
