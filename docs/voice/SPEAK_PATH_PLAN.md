@@ -5001,3 +5001,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test scripts/voice/voice-shell-scripts.test.mjs scripts/voice/voice-scripts.test.mjs`: **13 passed** (0 failures, 0 skips).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 398.1 ms, `pipecat_ws`: 10.3 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 49.7 ms).
 - **Honest scope note**: Cycle 642 verification ran locally on pytest suites (including local WebSocket loopback tests), Node tests, and `dry_construct_all.py` (no live network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 40.4% < 90%; not pushed).
+
+### Cycle 643 — Harden `bus_feeder.py`, `mode_router.py` & `xai_realtime/adapter.py` (2026-12-25)
+- **Changes**:
+  - `server/speak_state/bus_feeder.py`:
+    - Updated `SpeakStateBusFeeder.close()` on a full bounded queue to use `_evict_oldest_non_stop()` (returning cleanly if the queue is already full of `STOP` sentinels) so a second `close()` never pops a front `STOP` sentinel and re-appends it behind later events.
+  - `server/speak_state/mode_router.py`:
+    - Deduplicated target instances by `id(target)` in `SpeakModeRouter.reset()` so shared target instances registered under multiple modes are reset once per disconnect/reconnect.
+  - `server/xai_realtime/adapter.py`:
+    - Handled `vad.speech_start` in `XaiRealtimeAdapter.on_speak_event()` when idle (`utterance_id is None`) by clearing stale `speech_end_ms` and `_await_first_audio`, matching `input_audio_buffer.speech_started` in `on_server_message()` so a new user turn never inherits a prior aborted turn's STT latency clock.
+- **Tests & verification**:
+  - Added 3 Cycle 643 unit tests in `server/speak_state/test_bus_feeder.py`, `server/speak_state/test_mode_router.py`, and `server/xai_realtime/test_adapter.py`.
+  - `server/pipecat/.venv/bin/pytest -q server/whisper_loop/test_turn_gate.py server/whisper_loop/test_echo_guard.py server/whisper_loop/test_echo_cancel.py server/whisper_loop/test_local_llm.py server/whisper_loop/test_piper_tts.py server/whisper_loop/test_whisper_stt_guard.py server/whisper_loop/test_whisper_loop.py server/whisper_loop/test_run_file.py server/pipecat/test_pipecat_streaming.py server/pipecat/test_ws_server.py server/xai_realtime/test_adapter.py server/speak_state/ scripts/voice/probes/test_echo_probes.py scripts/voice/probes/test_standalone_probes.py scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py scripts/voice/probes/test_dry_construct_and_ws_probes.py scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_live_xai_realtime_probe.py`: **379 passed** (0 failures, 0 skips, 80.31s).
+  - `node --test scripts/voice/voice-shell-scripts.test.mjs scripts/voice/voice-scripts.test.mjs`: **13 passed** (0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 391.7 ms, `pipecat_ws`: 10.0 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 48.0 ms).
+- **Honest scope note**: Cycle 643 verification ran locally on pytest suites (including local WebSocket loopback tests), Node tests, and `dry_construct_all.py` (no live network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 40.8% < 90%; not pushed).

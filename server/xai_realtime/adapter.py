@@ -287,6 +287,11 @@ class XaiRealtimeAdapter:
         if not isinstance(event, dict):
             return []
         t = event.get("type")
+        if t == "vad.speech_start":
+            if self.utterance_id is None:
+                self.speech_end_ms = None
+                self._await_first_audio = False
+            return []
         if t == "vad.speech_end":
             self._cancelled_response_id = None
             self._mark_speech_end()

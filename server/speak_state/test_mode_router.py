@@ -475,3 +475,25 @@ def test_cycle637_async_send_reset_returns_false_and_closes_generator():
         assert closed == [True]
 
     asyncio.run(go())
+
+
+def test_cycle643_reset_deduplicates_shared_target_instances():
+    class SharedBridge:
+        def __init__(self):
+            self.resets = 0
+
+        async def handle_speak_event(self, ev):
+            return False
+
+        def reset(self):
+            self.resets += 1
+
+    shared = SharedBridge()
+    other = SharedBridge()
+    r = SpeakModeRouter(
+        {"pipecat": shared, "whisper_loop": shared, "xai_realtime": other},
+        "pipecat",
+    )
+    r.reset()
+    assert shared.resets == 1
+    assert other.resets == 1

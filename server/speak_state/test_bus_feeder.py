@@ -463,3 +463,36 @@ def test_cycle637_bounded_queue_backpressure_preserves_stop_and_snapshots_t_enq(
         assert b2.events == []
 
     asyncio.run(main())
+
+
+def test_cycle643_close_preserves_front_stop_and_handles_all_stop_queue():
+    class RecBridge:
+        def __init__(self):
+            self.events = []
+
+        async def handle_speak_event(self, ev):
+            self.events.append(dict(ev))
+            return False
+
+    async def main():
+        # Queue size=2: close(), then publish(ev1) -> [STOP, ev1]; second close()
+        # must preserve front STOP and evict ev1 rather than displacing STOP behind ev1.
+        b = RecBridge()
+        feeder = SpeakStateBusFeeder(b, max_queue_size=2)
+        feeder.close()
+        assert feeder.publish({"type": "bargein", "tag": "after_first_close"}) is True
+        feeder.close()
+        assert feeder.dropped_overflow == 1
+        await asyncio.wait_for(feeder.run(), timeout=1.0)
+        assert b.events == []
+
+        # Calling close() again when bounded queue is already full of STOP sentinels is a safe no-op
+        b2 = RecBridge()
+        feeder2 = SpeakStateBusFeeder(b2, max_queue_size=1)
+        feeder2.close()
+        feeder2.close()
+        assert feeder2.dropped_overflow == 0
+        await asyncio.wait_for(feeder2.run(), timeout=1.0)
+        assert b2.events == []
+
+    asyncio.run(main())

@@ -63,7 +63,12 @@ class SpeakModeRouter:
         """
         self._reset_gen += 1
         first_err: Optional[BaseException] = None
+        seen_ids: set[int] = set()
         for target in self.targets.values():
+            tid = id(target)
+            if tid in seen_ids:
+                continue
+            seen_ids.add(tid)
             reset_fn = getattr(target, "reset", None)
             if callable(reset_fn):
                 try:

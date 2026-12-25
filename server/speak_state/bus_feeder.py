@@ -137,12 +137,8 @@ class SpeakStateBusFeeder:
 
     def close(self) -> None:
         if self.max_queue_size > 0 and self.queue.full():
-            try:
-                item = self.queue.get_nowait()
-            except asyncio.QueueEmpty:
-                item = None
-            if item is not None and not (isinstance(item, dict) and item.get("type") == STOP["type"]):
-                self.dropped_overflow += 1
+            if not self._evict_oldest_non_stop():
+                return
         self.queue.put_nowait(dict(STOP))
 
     def reset(self, *, reset_bridge: bool = True) -> int:

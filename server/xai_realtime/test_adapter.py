@@ -515,3 +515,24 @@ def test_xai_adapter_out_of_order_cancelled_audio_and_emit_failure_reset():
     assert b._cancelled_response_id is None
     assert b._recent_cancelled_ids == []
     assert b.announced is False
+
+
+def test_cycle643_bus_vad_speech_start_clears_stale_turn_clock_when_idle():
+    a, ev, c = _mk()
+    # Prior turn ended speech at t=1000, no reply arrived
+    assert a.on_speak_event({"type": "vad.speech_end"}) == []
+    assert a.speech_end_ms == 1000.0
+    assert a._await_first_audio is True
+    # New user speech starts while idle: stale speech_end_ms / _await_first_audio cleared
+    c.t = 3500.0
+    assert a.on_speak_event({"type": "vad.speech_start"}) == []
+    assert a.speech_end_ms is None
+    assert a._await_first_audio is False
+    # Subsequent partial during new turn does not inherit bogus 2500ms latency from prior turn
+    a.on_server_message({"type": "conversation.item.input_audio_transcription.delta", "delta": "hey"})
+    assert ev[-1] == {"type": "stt.partial", "text": "hey", "latency_ms": 0}
+    # While assistant is actively playing, vad.speech_start does NOT clobber active utterance
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "AAA=", "response_id": "r1"})
+    assert a.utterance_id == "r1"
+    assert a.on_speak_event({"type": "vad.speech_start"}) == []
+    assert a.utterance_id == "r1"
