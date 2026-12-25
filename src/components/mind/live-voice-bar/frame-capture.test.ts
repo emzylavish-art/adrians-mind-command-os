@@ -453,4 +453,117 @@ describe("frame-capture resource & cleanup hardening", () => {
       else delete (globalThis as Record<string, unknown>).FileReader;
     }
   });
+
+  it("startMediaFrameStream handles sync/non-Promise video.play() and stops tracks on setup throw", async () => {
+    // 1) video.play() throws synchronously -> stream still starts and cleans up cleanly
+    const t1 = makeFakeTrack("live");
+    const throwingPlayVideo = makeFakeVideo({ duration: 1 });
+    (throwingPlayVideo as unknown as { play: () => unknown }).play = () => {
+      throw new Error("sync play error");
+    };
+    await withFakeBrowserEnv(
+      { video: throwingPlayVideo, canvas: makeFakeCanvas({ jpegBase64: "FRAME_SYNC_PLAY" }) },
+      async () => {
+        const frames: string[] = [];
+        const handle = await startMediaFrameStream(makeFakeStream([t1]), (b64) => {
+          frames.push(b64);
+        });
+        assert.equal(handle.active(), true);
+        assert.deepEqual(frames, ["FRAME_SYNC_PLAY"]);
+        handle.stop();
+        assert.equal(handle.active(), false);
+        assert.equal(t1.stoppedCount, 1);
+      },
+    );
+
+    // 2) video.srcObject setter throws synchronously -> stream tracks are still stopped
+    const t2 = makeFakeTrack("live");
+    const badSrcVideo = makeFakeVideo({ duration: 1 });
+    Object.defineProperty(badSrcVideo, "srcObject", {
+      configurable: true,
+      set() {
+        throw new Error("srcObject failed");
+      },
+    });
+    await withFakeBrowserEnv({ video: badSrcVideo, canvas: makeFakeCanvas({ jpegBase64: "X" }) }, async () => {
+      await assert.rejects(() => startMediaFrameStream(makeFakeStream([t2]), () => undefined), /srcObject failed/);
+      assert.equal(t2.stoppedCount, 1);
+    });
+  });
+
+  it("sampleVideoFrames clears load timer immediately when el.src setter throws synchronously", async () => {
+    const fakeFile = new File(["bad"], "bad.mp4", { type: "video/mp4" });
+    const badSrcVideo = makeFakeVideo({
+      duration: 2,
+      onSrcSet() {
+        throw new Error("sync src failure");
+      },
+    });
+
+    const origSetTimeout = globalThis.setTimeout;
+    const origClearTimeout = globalThis.clearTimeout;
+    const activeTimers = new Set<unknown>();
+    globalThis.setTimeout = ((...args: Parameters<typeof setTimeout>) => {
+      const id = origSetTimeout(...args);
+      activeTimers.add(id);
+      return id;
+    }) as typeof setTimeout;
+    globalThis.clearTimeout = ((id: Parameters<typeof clearTimeout>[0]) => {
+      activeTimers.delete(id);
+      return origClearTimeout(id);
+    }) as typeof clearTimeout;
+
+    try {
+      await withFakeBrowserEnv({ video: badSrcVideo, canvas: makeFakeCanvas({ jpegBase64: "X" }) }, async () => {
+        const res = await sampleVideoFrames(fakeFile, 2, { loadTimeoutMs: 60_000 });
+        assert.deepEqual(res, { ok: false, error: "Could not read that video file." });
+        assert.equal(activeTimers.size, 0, "load timeout must be cleared on sync el.src throw");
+      });
+    } finally {
+      globalThis.setTimeout = origSetTimeout;
+      globalThis.clearTimeout = origClearTimeout;
+    }
+  });
+
+  it("sampleVideoFrames clears seek timer and listeners when el.currentTime setter throws synchronously", async () => {
+    const fakeFile = new File(["bad"], "bad-seek.mp4", { type: "video/mp4" });
+    let seekTriggered = false;
+    const badSeekVideo = makeFakeVideo({
+      duration: 4,
+      onSrcSet(v) {
+        queueMicrotask(() => v.onloadeddata?.());
+      },
+      onCurrentTimeSet() {
+        seekTriggered = true;
+        throw new Error("sync seek failure");
+      },
+    });
+
+    const origSetTimeout = globalThis.setTimeout;
+    const origClearTimeout = globalThis.clearTimeout;
+    const activeTimers = new Set<unknown>();
+    globalThis.setTimeout = ((...args: Parameters<typeof setTimeout>) => {
+      const id = origSetTimeout(...args);
+      activeTimers.add(id);
+      return id;
+    }) as typeof setTimeout;
+    globalThis.clearTimeout = ((id: Parameters<typeof clearTimeout>[0]) => {
+      activeTimers.delete(id);
+      return origClearTimeout(id);
+    }) as typeof clearTimeout;
+
+    try {
+      await withFakeBrowserEnv({ video: badSeekVideo, canvas: makeFakeCanvas({ jpegBase64: "X" }) }, async () => {
+        const res = await sampleVideoFrames(fakeFile, 2, { loadTimeoutMs: 5_000, seekTimeoutMs: 60_000 });
+        assert.equal(seekTriggered, true);
+        assert.deepEqual(res, { ok: false, error: "Could not read that video file." });
+        assert.equal(activeTimers.size, 0, "seek timeout must be cleared on sync currentTime throw");
+        assert.equal(badSeekVideo.listenerCount("seeked"), 0, "seeked listener must be removed");
+        assert.equal(badSeekVideo.listenerCount("error"), 0, "error listener must be removed");
+      });
+    } finally {
+      globalThis.setTimeout = origSetTimeout;
+      globalThis.clearTimeout = origClearTimeout;
+    }
+  });
 });

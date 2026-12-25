@@ -4363,3 +4363,17 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 391.7 ms, `pipecat_ws`: 10.4 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 49.4 ms).
 - **Honest scope note**: Cycle 603 verification ran locally on Node `--test` suites (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker; `typescript`/`tsc` is not installed in `node_modules` on this box); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 31.8% < 90%; not pushed).
+
+### Cycle 604 (20261225T013727Z) — Sync Setup/Play & Timer/Listener Leak Hardening in `frame-capture.ts`
+- **Gaps fixed**:
+  1. `startMediaFrameStream` in `src/components/mind/live-voice-bar/frame-capture.ts` previously called `await video.play().catch(() => undefined)`, which crashed without calling `cleanup()` if `video.play()` threw synchronously or returned a non-Promise (`undefined`); furthermore, a synchronous throw during `document.createElement("video")` / `video.srcObject = stream` left live camera/screen tracks unstopped, and unguarded `stream.getVideoTracks()` / `stream.getTracks()` calls could throw before cleanup.
+  2. `sampleVideoFrames` in `src/components/mind/live-voice-bar/frame-capture.ts` scheduled `loadTimeoutMs` before `el.src = url` and scheduled `seekTimeoutMs` + attached `seeked`/`error` listeners before `el.currentTime = targetTime`, so a synchronous throw from either setter leaked an active timeout (and seek listeners) until timeout expiry.
+- **Files changed**:
+  1. **`src/components/mind/live-voice-bar/frame-capture.ts`**: added safe `getWatchedTracks()`, guarded video element creation/`srcObject` assignment so `stopStreamTracks(stream)` runs on setup throw, wrapped `Promise.resolve(video.play())` in `try/catch`, and wrapped `el.src = url` and `el.currentTime = targetTime` in `try/catch` invoking `finish()` / `done()` immediately to clear timers and listeners.
+- **Tests**:
+  - Added 3 regression tests in `src/components/mind/live-voice-bar/frame-capture.test.ts` covering sync-throwing `video.play()` + setup-throw track cleanup, immediate load-timer cleanup on sync `el.src` throw, and immediate seek-timer + `seeked`/`error` listener cleanup on sync `el.currentTime` throw.
+  - `node --experimental-strip-types --test src/lib/mind/voice/*.test.ts`: **226/226 passed in 0.83 s** (38 suites, 0 failures, 0 skips).
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/*.test.ts src/components/mind/live-voice-bar/*.test.ts`: **179/179 passed in 85.89 s** (23 suites including local `ws_server.py` loopback; 0 failures, 0 skips).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 571.7 ms, `pipecat_ws`: 19.4 ms, `whisper_loop`: 6.0 ms, `xai_realtime`: 0.9 ms, `whisper_loop_fast`: 56.0 ms).
+- **Honest scope note**: Cycle 604 verification ran locally on Node `--test` suites (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker; `typescript`/`tsc` is not installed in `node_modules` on this box); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 32% < 90%; not pushed).

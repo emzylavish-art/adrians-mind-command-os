@@ -122,6 +122,26 @@ function canvasJpeg(video: HTMLVideoElement, quality = 0.7): string | null {
   }
 }
 
+function getWatchedTracks(stream: MediaStream | null | undefined): MediaStreamTrack[] {
+  if (!stream) return [];
+  try {
+    if (typeof stream.getVideoTracks === "function") {
+      const videoTracks = stream.getVideoTracks() ?? [];
+      if (videoTracks.length > 0) return videoTracks;
+    }
+  } catch {
+    /* ignore and fall back to getTracks */
+  }
+  try {
+    if (typeof stream.getTracks === "function") {
+      return stream.getTracks() ?? [];
+    }
+  } catch {
+    /* ignore */
+  }
+  return [];
+}
+
 export async function startMediaFrameStream(
   stream: MediaStream,
   onFrame: FrameSink,
@@ -129,17 +149,20 @@ export async function startMediaFrameStream(
   options?: StartMediaFrameStreamOptions,
 ): Promise<FrameStreamHandle> {
   const gate = createFrameGate();
-  const video = document.createElement("video");
-  video.muted = true;
-  video.playsInline = true;
-  video.srcObject = stream;
+  let video: HTMLVideoElement;
+  try {
+    video = document.createElement("video");
+    video.muted = true;
+    video.playsInline = true;
+    video.srcObject = stream;
+  } catch (err) {
+    stopStreamTracks(stream);
+    throw err;
+  }
 
   let stopped = false;
   let timer: ReturnType<typeof setInterval> | null = null;
-  const watchedTracks =
-    typeof stream.getVideoTracks === "function" && stream.getVideoTracks().length > 0
-      ? stream.getVideoTracks()
-      : stream.getTracks();
+  const watchedTracks = getWatchedTracks(stream);
 
   const cleanup = () => {
     if (stopped) return;
@@ -175,7 +198,11 @@ export async function startMediaFrameStream(
     }
   }
 
-  await video.play().catch(() => undefined);
+  try {
+    await Promise.resolve(video.play());
+  } catch {
+    /* ignore autoplay / non-Promise / sync play failures */
+  }
 
   const allTracksEnded =
     watchedTracks.length > 0 && watchedTracks.every((track) => track.readyState === "ended");
@@ -339,7 +366,11 @@ export async function sampleVideoFrames(
       const timer = setTimeout(() => finish(new Error("video load timeout")), loadTimeoutMs);
       el.onloadeddata = () => finish();
       el.onerror = () => finish(new Error("bad video"));
-      el.src = url;
+      try {
+        el.src = url;
+      } catch (err) {
+        finish(err instanceof Error ? err : new Error("bad video"));
+      }
     });
 
     const duration = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 1;
@@ -366,7 +397,11 @@ export async function sampleVideoFrames(
           const timer = setTimeout(() => done(new Error("video seek timeout")), seekTimeoutMs);
           el.addEventListener("seeked", onSeeked);
           el.addEventListener("error", onError);
-          el.currentTime = targetTime;
+          try {
+            el.currentTime = targetTime;
+          } catch (err) {
+            done(err instanceof Error ? err : new Error("video seek error"));
+          }
         });
       }
       const b64 = canvasJpeg(el, 0.7);
