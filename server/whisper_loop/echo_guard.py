@@ -148,7 +148,7 @@ class NlmsEchoGuard:
         self.floor_rms = _finite_float(floor_rms, 100.0, lo=1e-3, hi=1e6)
         self.delta = self.L * self.floor_rms ** 2
         self.w = np.zeros(self.L, dtype=np.float64)
-        self.mu = _finite_float(mu, 0.5, lo=0.0)
+        self.mu = _finite_float(mu, 0.5, lo=0.0, hi=1e6)
         self.threshold = _finite_float(threshold, 0.5, lo=0.0, hi=1.0)
         self.buf = np.zeros(self.L, dtype=np.float64)   # newest reference sample at index 0
         self.win = max(1, int(SR * safe_win_ms / 1000))
@@ -240,13 +240,13 @@ class MdfEchoGuard:
         self.K = self.B + 1
         self.M = max(1, int(np.ceil(safe_taps_ms / safe_block_ms)))
         self.L = self.M * self.B
-        self.mu = _finite_float(mu, 1.5, lo=0.0)
+        self.mu = _finite_float(mu, 1.5, lo=0.0, hi=1e6)
         self.threshold = _finite_float(threshold, 0.5, lo=0.0, hi=1.0)
         self.dual = bool(dual)
         self.copy_ratio = _finite_float(copy_ratio, 0.85, lo=0.0)
         self.copy_erle = None if copy_erle is None else _finite_float(copy_erle, 0.5, lo=0.0)
         self.psd_beta = _finite_float(psd_beta, 0.65, lo=0.0, hi=1.0)
-        self.postfilter = _finite_float(postfilter, 0.0, lo=0.0)
+        self.postfilter = _finite_float(postfilter, 0.0, lo=0.0, hi=1e6)
         self.postfilter_floor = _finite_float(postfilter_floor, 0.01, lo=0.0, hi=1.0)
         self.floor_rms = _finite_float(floor_rms, 30.0, lo=1e-3, hi=1e6)
         self.delta = self.N * (self.floor_rms ** 2)
@@ -332,7 +332,7 @@ class MdfEchoGuard:
         out = ef
         if self.postfilter > 0.0:
             eff_pf = self.postfilter * postfilter_scale
-            if eff_pf > 0.0:
+            if math.isfinite(eff_pf) and eff_pf > 0.0:
                 Ef = np.fft.rfft(np.concatenate([self.e_prev, ef]), n=N)
                 self.e_prev = ef.copy()
                 ef_pow = Ef.real ** 2 + Ef.imag ** 2
@@ -354,7 +354,7 @@ class MdfEchoGuard:
         if n == 0:
             return np.zeros(0, dtype=np.float64)
         ref = _align_ref(_sanitize_1d(ref, np.float64), n)
-        safe_pf_scale = _finite_float(postfilter_scale, 0.0, lo=0.0)
+        safe_pf_scale = _finite_float(postfilter_scale, 0.0, lo=0.0, hi=1e6)
         if n % self.B == 0 and len(self._m_rem) == 0:
             out = np.empty(n, dtype=np.float64)
             ef = np.empty(n, dtype=np.float64)

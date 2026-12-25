@@ -2404,3 +2404,12 @@ def test_cycle616_echo_cancel_and_playback_tap_reset_on_end_frame():
         assert ref.segs == [] and ref.play_end == 0.0
 
     asyncio.run(_run())
+
+
+def test_cycle641_playback_ref_read_bounds_huge_n_and_postfilter_cap():
+    ref = PlaybackRef(clock=lambda: 0.0)
+    # Huge n must be clamped rather than attempting multi-GB allocation
+    buf = ref.read(1.0, 10**12)
+    assert len(buf) == SR * 600
+    ec = EchoCancelIn(ref, backend="mdf", postfilter=1e308)
+    assert ec.postfilter == 1e6 and ec.guard.postfilter == 1e6

@@ -170,27 +170,36 @@ class TurnGate(FrameProcessor):
             if not self._speaking:  # STT finishes after VAD start if speech already resumed
                 self._timer = asyncio.create_task(self._release_after(direction))
             return
-        if isinstance(frame, VADUserStartedSpeakingFrame):
+        if isinstance(frame, VADUserStartedSpeakingFrame) and direction == FrameDirection.DOWNSTREAM:
             self._speaking = True
             dt = asyncio.get_running_loop().time() - self._sent_t
-            if (self.mode == "cancel" and self._sent
-                    and math.isfinite(dt) and 0.0 <= dt <= self.revoke_ms / 1000.0):
-                # resumed right after a release: revoke that reply, merge its text forward
-                await self.push_frame(InterruptionFrame(), direction)
-                self.cancelled_replies += 1
-                self.merged_turns += 1
-                self._held = self._sent + self._held
-                if self._sent_src_id is not None:
-                    self._held_src_id = (
-                        self._sent_src_id
-                        if self._held_src_id is None
-                        else max(self._held_src_id, self._sent_src_id)
-                    )
+            revoke = (
+                self.mode == "cancel"
+                and bool(self._sent)
+                and math.isfinite(dt)
+                and 0.0 <= dt <= self.revoke_ms / 1000.0
+            )
+            sent = self._sent
+            sent_src_id = self._sent_src_id
             self._sent = []
             self._sent_src_id = None
-            if self._held:
+            if revoke:
+                # Commit revocation state before awaiting push_frame so concurrent
+                # disconnect/reset or interleaved frames cannot double-revoke or lose state.
+                self.cancelled_replies += 1
+                self.merged_turns += 1
+                self._held = sent + self._held
+                if sent_src_id is not None:
+                    self._held_src_id = (
+                        sent_src_id
+                        if self._held_src_id is None
+                        else max(self._held_src_id, sent_src_id)
+                    )
+                self._cancel_timer()
+                await self.push_frame(InterruptionFrame(), direction)
+            elif self._held:
                 self._cancel_timer()  # speech resumed: keep holding until the next final
-        elif isinstance(frame, VADUserStoppedSpeakingFrame):
+        elif isinstance(frame, VADUserStoppedSpeakingFrame) and direction == FrameDirection.DOWNSTREAM:
             self._speaking = False
             if self._held and self._timer is None:  # release even if this turn's STT is empty
                 self._timer = asyncio.create_task(self._release_after(direction))

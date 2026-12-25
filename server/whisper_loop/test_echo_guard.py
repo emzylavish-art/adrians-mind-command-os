@@ -324,3 +324,17 @@ def test_cycle568_echo_guard_memoryview_sanitize_and_released_playback():
     g.push_playback(rel_mv)
     assert float(np.max(np.abs(g.ref))) == 0.0
 
+
+
+def test_cycle641_echo_guard_bounds_mu_and_postfilter_overflow():
+    from echo_guard import MdfEchoGuard, NlmsEchoGuard
+
+    nlms = NlmsEchoGuard(mu=1e308)
+    assert nlms.mu == 1e6
+
+    mdf = MdfEchoGuard(mu=1e308, postfilter=1e308)
+    assert mdf.mu == 1e6 and mdf.postfilter == 1e6
+    mic = np.linspace(-2000.0, 2000.0, mdf.B, dtype=np.float64)
+    ref = np.linspace(-1000.0, 1000.0, mdf.B, dtype=np.float64)
+    out = mdf.process(mic, ref, postfilter_scale=1e308)
+    assert len(out) == mdf.B and np.all(np.isfinite(out))

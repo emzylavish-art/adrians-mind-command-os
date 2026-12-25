@@ -384,3 +384,43 @@ def test_cycle616_turn_gate_propagates_vs_turn_src_id_and_clears_on_reset(monkey
         assert g._held_src_id is None and g._sent_src_id is None
 
     asyncio.run(run())
+
+
+def test_cycle641_turn_gate_vad_direction_and_revoke_reentrancy(monkeypatch):
+    from pipecat.frames.frames import InterruptionFrame, VADUserStoppedSpeakingFrame
+
+    async def run():
+        monkeypatch.setattr(FrameProcessorBase, "process_frame", _noop)
+        g = TurnGate(grace_ms=50, mode="cancel", revoke_ms=500)
+        out = []
+        interleaved_done = False
+
+        async def push(frame, direction=D):
+            nonlocal interleaved_done
+            out.append(frame)
+            # Simulate a concurrent disconnect reset interleaving while InterruptionFrame is pushed
+            if isinstance(frame, InterruptionFrame) and not interleaved_done:
+                interleaved_done = True
+                assert g._sent == []
+                assert g._held == ["first part"]
+                g.reset()
+
+        g.push_frame = push
+
+        await g.process_frame(_tf("first part"), D)
+        assert g.released == 1 and g._sent == ["first part"]
+
+        # Upstream VAD frames must not flip _speaking or trigger revocation
+        await g.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.UPSTREAM)
+        assert g._speaking is False and g.cancelled_replies == 0 and g._sent == ["first part"]
+        await g.process_frame(VADUserStoppedSpeakingFrame(), FrameDirection.UPSTREAM)
+        assert g._timer is None
+
+        # Downstream VAD start revokes and commits state before awaiting push_frame;
+        # reset() during push_frame must leave _held/_sent clean (not resurrected).
+        await g.process_frame(VADUserStartedSpeakingFrame(), D)
+        assert interleaved_done is True
+        assert g.cancelled_replies == 1
+        assert g._held == [] and g._sent == []
+
+    asyncio.run(run())

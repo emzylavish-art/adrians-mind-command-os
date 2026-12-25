@@ -153,7 +153,7 @@ class PlaybackRef:
 
     def read(self, t_end: float, n: int) -> np.ndarray:
         """n samples of playback ending at wall time t_end (zeros where nothing played)."""
-        n_int = _finite_int(n, 0, lo=0)
+        n_int = _finite_int(n, 0, lo=0, hi=SR * 600)
         if n_int <= 0:
             return np.zeros(0, dtype=np.float64)
         t_end_f = _opt_finite_float(t_end)
@@ -198,7 +198,7 @@ class EchoCancelIn(FrameProcessor):
         super().__init__(**kwargs)
         self.ref = ref
         self.backend = "mdf" if (isinstance(backend, str) and backend.strip().lower() == "mdf") else "nlms"
-        self.postfilter = _finite_float(postfilter, 0.0, lo=0.0)
+        self.postfilter = _finite_float(postfilter, 0.0, lo=0.0, hi=1e6)
         if self.backend == "mdf":
             self.guard = MdfEchoGuard(taps_ms=taps_ms, mu=(1.5 if mu is None else mu),
                                       psd_beta=(0.65 if psd_beta is None else psd_beta),
