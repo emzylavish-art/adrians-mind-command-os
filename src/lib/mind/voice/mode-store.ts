@@ -22,6 +22,7 @@ function getSafeLocalStorage(): Pick<Storage, "getItem" | "setItem"> | null {
 
 function emit() {
   for (const listener of [...listeners]) {
+    if (!listeners.has(listener)) continue;
     try {
       listener();
     } catch {
@@ -35,14 +36,18 @@ function bindStorage() {
   try {
     if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
     window.addEventListener("storage", (event) => {
-      if (!event) return;
-      const local = getSafeLocalStorage();
-      if (local && event.storageArea != null && event.storageArea !== local) return;
-      if (event.key !== null && event.key !== VOICE_MODE_STORAGE_KEY) return;
-      const next = event.key === null ? "direct" : parseVoiceMode(event.newValue);
-      if (next === current) return;
-      current = next;
-      emit();
+      try {
+        if (!event || typeof event !== "object") return;
+        const local = getSafeLocalStorage();
+        if (local && event.storageArea != null && event.storageArea !== local) return;
+        if (event.key !== null && event.key !== VOICE_MODE_STORAGE_KEY) return;
+        const next = event.key === null ? "direct" : parseVoiceMode(event.newValue);
+        if (next === current) return;
+        current = next;
+        emit();
+      } catch {
+        /* ignore malformed or restricted StorageEvent getters */
+      }
     });
     storageBound = true;
   } catch {

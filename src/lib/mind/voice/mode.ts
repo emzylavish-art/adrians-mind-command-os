@@ -18,7 +18,7 @@ export function readStoredVoiceMode(storage?: Pick<Storage, "getItem" | "setItem
     const raw = storage.getItem(VOICE_MODE_STORAGE_KEY);
     const mode = parseVoiceMode(raw);
     // Rewrite corrupted / unexpected values to a clean canonical token.
-    if (raw != null && raw !== mode && typeof storage.setItem === "function") {
+    if (raw != null && (typeof raw !== "string" || raw !== mode) && typeof storage.setItem === "function") {
       try {
         storage.setItem(VOICE_MODE_STORAGE_KEY, mode);
       } catch {
@@ -71,23 +71,24 @@ export function commitVoiceMode(
  * then writing from an effect would wipe Orchestrator — commitVoiceMode does
  * not rely on that effect.
  */
-export function simulateVoiceModeReloadCycle(storage: VoiceModeStorage): {
+export function simulateVoiceModeReloadCycle(storage: VoiceModeStorage | null | undefined): {
   afterToggle: VoiceRoutingMode;
   afterHydrate: VoiceRoutingMode;
   afterReload: VoiceRoutingMode;
   stored: string | null;
 } {
+  const safeStorage = storage && typeof storage === "object" ? storage : null;
   // Fresh page: empty or prior value — start as if first visit then user toggles.
-  writeStoredVoiceMode("direct", storage); // clear to known baseline for the sim
+  writeStoredVoiceMode("direct", safeStorage); // clear to known baseline for the sim
   let uiMode: VoiceRoutingMode = "direct";
   let hydrated = false;
 
   // User clicks Switch before/without waiting for effects (or effect write was gated).
-  uiMode = commitVoiceMode(toggleVoiceMode(uiMode), storage);
+  uiMode = commitVoiceMode(toggleVoiceMode(uiMode), safeStorage);
   const afterToggle = uiMode;
 
   // Hydrate effect: read storage into state (must not write default).
-  uiMode = readStoredVoiceMode(storage);
+  uiMode = readStoredVoiceMode(safeStorage);
   hydrated = true;
   void hydrated;
   const afterHydrate = uiMode;
@@ -95,13 +96,13 @@ export function simulateVoiceModeReloadCycle(storage: VoiceModeStorage): {
   // Reload: new mount default Direct, then hydrate from storage.
   uiMode = "direct";
   hydrated = false;
-  uiMode = readStoredVoiceMode(storage);
+  uiMode = readStoredVoiceMode(safeStorage);
   hydrated = true;
   const afterReload = uiMode;
 
   let stored: string | null = null;
   try {
-    stored = typeof storage?.getItem === "function" ? storage.getItem(VOICE_MODE_STORAGE_KEY) : null;
+    stored = typeof safeStorage?.getItem === "function" ? safeStorage.getItem(VOICE_MODE_STORAGE_KEY) : null;
   } catch {
     stored = null;
   }

@@ -133,6 +133,17 @@ describe("voice mode store (single source of truth)", () => {
       for (const fn of listeners) fn({ key: null, newValue: null, storageArea: fakeSession });
       assert.equal(getVoiceMode(), "orchestrator");
       assert.deepEqual(seen, []);
+      // Hostile StorageEvent with throwing getters must not escape listener (cycle 669)
+      const hostileEvent = {
+        get storageArea() {
+          throw new Error("restricted storageArea");
+        },
+        get key() {
+          throw new Error("restricted key");
+        },
+      } as unknown as SyntheticStorageEvent;
+      for (const fn of listeners) assert.doesNotThrow(() => fn(hostileEvent));
+      assert.equal(getVoiceMode(), "orchestrator");
       // localStorage.clear() resets to direct
       for (const fn of listeners) fn({ key: null, newValue: null, storageArea: fakeLocal });
       assert.equal(getVoiceMode(), "direct");
@@ -149,6 +160,27 @@ describe("voice mode store (single source of truth)", () => {
       } else {
         delete (globalThis as { localStorage?: unknown }).localStorage;
       }
+    }
+  });
+
+  it("skips listeners unsubscribed mid-emit (cycle 669)", () => {
+    const storage = memoryStorage({ [VOICE_MODE_STORAGE_KEY]: "direct" });
+    hydrateVoiceModeStore(storage);
+    const seen: string[] = [];
+    let unsubB: (() => void) | undefined;
+    const unsubA = subscribeVoiceMode(() => {
+      seen.push("A");
+      unsubB?.();
+    });
+    unsubB = subscribeVoiceMode(() => {
+      seen.push("B");
+    });
+    try {
+      setVoiceModeStore("orchestrator", storage);
+      assert.deepEqual(seen, ["A"]);
+    } finally {
+      unsubA();
+      unsubB();
     }
   });
 });

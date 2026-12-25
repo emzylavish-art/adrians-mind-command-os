@@ -17,7 +17,7 @@ export const VOICE_SETTINGS_KEY = "amcos.voice.settings.v1";
 
 const MAX_SETTINGS_JSON_CHARS = 16_384;
 const MAX_DEVICE_FIELD_CHARS = 256;
-const CONTROL_AND_BIDI_RE = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+const CONTROL_AND_BIDI_RE = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
 export const DEFAULT_VOICE_SETTINGS: Readonly<VoiceSettings> = Object.freeze({
   personality: "adrian",
@@ -108,21 +108,21 @@ export function personalityPrompt(personality: VoicePersonality): string {
 }
 
 /** Fields stored for later live-voice wiring. Not consumed by browser speech. */
-export const VOICE_SETTINGS_UNUSED_UNTIL_LIVE = [
+export const VOICE_SETTINGS_UNUSED_UNTIL_LIVE = Object.freeze([
   "personality",
   "activation",
   "speed",
   "openInVoiceMode",
   "voiceId",
   "audioSource",
-] as const;
+] as const);
 
 export function unusedUntilLiveNotice(): string {
   return "Saved; not used until live voice is connected.";
 }
 
 export function liveVoiceMissingNotice(hasServerKey: boolean): string {
-  if (!hasServerKey) {
+  if (hasServerKey !== true) {
     return "No XAI_API_KEY is configured on the server. Live voice was not started. Nothing was invented.";
   }
   return "No live voice session is available. Live voice was not started.";

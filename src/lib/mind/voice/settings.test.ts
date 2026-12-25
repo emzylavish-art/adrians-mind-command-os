@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   DEFAULT_VOICE_SETTINGS,
   liveVoiceMissingNotice,
+  VOICE_SETTINGS_UNUSED_UNTIL_LIVE,
   loadVoiceSettings,
   normalizeVoiceSettings,
   personalityPrompt,
@@ -114,5 +115,17 @@ describe("voice settings", () => {
   it("refuses live voice without a provider key", () => {
     assert.match(liveVoiceMissingNotice(false), /XAI_API_KEY/);
     assert.match(liveVoiceMissingNotice(true), /No live voice session/);
+  });
+
+  it("freezes VOICE_SETTINGS_UNUSED_UNTIL_LIVE, strips ALM bidi mark, and enforces strict boolean in liveVoiceMissingNotice (cycle 669)", () => {
+    assert.equal(Object.isFrozen(VOICE_SETTINGS_UNUSED_UNTIL_LIVE), true);
+    const norm = normalizeVoiceSettings({
+      audioSource: "\u061Cusb-mic\u200F",
+      microphoneId: "\u061Cdev-9",
+    });
+    assert.equal(norm.audioSource, "usb-mic");
+    assert.equal(norm.microphoneId, "dev-9");
+    assert.match(liveVoiceMissingNotice("true" as unknown as boolean), /XAI_API_KEY/);
+    assert.match(liveVoiceMissingNotice(1 as unknown as boolean), /XAI_API_KEY/);
   });
 });

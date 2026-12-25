@@ -44,4 +44,12 @@ describe("live transcript harden", () => {
     assert.equal(shouldClearLiveTranscriptOnModeSwitch("   ", "orchestrator"), false);
     assert.equal(shouldClearLiveTranscriptOnModeSwitch(" direct ", " orchestrator "), true);
   });
+
+  it("strips LRM/RLM/ALM bidi marks, caps oversized max at 4000, and guards non-object display input (cycle 669)", () => {
+    assert.equal(clampLiveTranscript("\u061C\u200Ehello\u200F"), "hello");
+    assert.equal(clampLiveTranscript("x".repeat(5_000), 100_000).length, 4_000);
+    assert.equal(resolveLiveTranscriptDisplay("not-an-object" as unknown as { final?: string }), "");
+    assert.equal(shouldClearLiveTranscriptOnModeSwitch("direct\u200E", "direct"), false);
+    assert.equal(shouldClearLiveTranscriptOnModeSwitch("direct\u061C", "orchestrator"), true);
+  });
 });

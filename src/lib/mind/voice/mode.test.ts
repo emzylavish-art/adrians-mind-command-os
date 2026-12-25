@@ -116,4 +116,24 @@ describe("voice mode", () => {
     assert.equal(ui, "orchestrator");
     assert.equal(readStoredVoiceMode(storage), "orchestrator");
   });
+
+  it("handles non-string stored tokens, invalid toggleVoiceMode runtime values, and null storage in reload sim (cycle 669)", () => {
+    const rawMap = new Map<string, unknown>([[VOICE_MODE_STORAGE_KEY, 42]]);
+    const weirdStorage = {
+      getItem: (k: string) => (rawMap.has(k) ? (rawMap.get(k) as string) : null),
+      setItem: (k: string, v: string) => {
+        rawMap.set(k, v);
+      },
+    };
+    assert.equal(readStoredVoiceMode(weirdStorage), "direct");
+    assert.equal(rawMap.get(VOICE_MODE_STORAGE_KEY), "direct");
+
+    assert.equal(toggleVoiceMode("unknown" as unknown as VoiceRoutingMode), "direct");
+
+    const simNull = simulateVoiceModeReloadCycle(null);
+    assert.equal(simNull.afterToggle, "orchestrator");
+    assert.equal(simNull.afterHydrate, "direct");
+    assert.equal(simNull.afterReload, "direct");
+    assert.equal(simNull.stored, null);
+  });
 });
