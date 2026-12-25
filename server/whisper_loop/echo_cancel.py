@@ -542,7 +542,7 @@ class EchoCancelIn(FrameProcessor):
         if isinstance(frame, (CancelFrame, EndFrame)) or (
             isinstance(frame, InterruptionFrame)
             and isinstance(meta, dict)
-            and meta.get("source") == "disconnect"
+            and meta.get("source") in ("disconnect", "mode_switch")
         ):
             self.reset(clear_ref=True)
             await self.push_frame(frame, direction)
@@ -741,7 +741,7 @@ def playback_tap(ref: PlaybackRef, inner=None):
             ref.reset()
         elif isinstance(frame, InterruptionFrame):
             meta = getattr(frame, "metadata", None)
-            if isinstance(meta, dict) and meta.get("source") == "disconnect":
+            if isinstance(meta, dict) and meta.get("source") in ("disconnect", "mode_switch"):
                 ref.reset()
             else:
                 ref.cut()

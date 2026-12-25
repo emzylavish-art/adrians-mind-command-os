@@ -570,3 +570,70 @@ def test_cycle640_local_llm_rejects_negative_cut_id_and_wakes_superseded_queues(
         await llm.cleanup()
 
     asyncio.run(_run())
+
+
+def test_cycle680_local_llm_closes_stream_on_bargein_records_single_clause_and_guards_direction(monkeypatch):
+    """Cycle 680: close generator on barge-in, record first_clause_ms on short unpunctuated reply, ignore UPSTREAM transcripts."""
+    import threading
+    import local_llm
+    from pipecat.frames.frames import InterruptionFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    closed = threading.Event()
+    first_sent = threading.Event()
+
+    class _BargeInLLM:
+        def create_chat_completion(self, messages, max_tokens, stream, temperature):
+            def _gen():
+                try:
+                    yield {"choices": [{"delta": {"content": "hello"}}]}
+                    first_sent.set()
+                    for _ in range(50):
+                        yield {"choices": [{"delta": {"content": " word"}}]}
+                finally:
+                    closed.set()
+            return _gen()
+
+    class _ShortLLM:
+        def create_chat_completion(self, messages, max_tokens, stream, temperature):
+            yield {"choices": [{"delta": {"content": "Sure thing"}}]}
+
+    async def _run():
+        # 1. Upstream TranscriptionFrame must pass through without generating
+        monkeypatch.setattr(local_llm, "load_llm", lambda _p=None: _ShortLLM())
+        llm = LocalLLM()
+        out = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            out.append((frame, direction))
+
+        llm.push_frame = _capture
+        up_tf = TranscriptionFrame(text="ignored upstream", user_id="u", timestamp="0")
+        await llm.process_frame(up_tf, FrameDirection.UPSTREAM)
+        assert llm._task is None
+        assert len(out) == 1 and out[0] == (up_tf, FrameDirection.UPSTREAM)
+
+        # 2. Short unpunctuated reply (< CLAUSE_WORDS) still records first_clause_ms
+        out.clear()
+        dn_tf = TranscriptionFrame(text="short", user_id="u", timestamp="1")
+        await llm.process_frame(dn_tf, FrameDirection.DOWNSTREAM)
+        if llm._task is not None:
+            await llm._task
+        assert len(llm.first_clause_ms) == 1 and llm.first_clause_ms[0] >= 0.0
+        assert llm.replies == ["Sure thing"]
+        await llm.cleanup()
+
+        # 3. Barge-in closes the underlying stream generator deterministically
+        monkeypatch.setattr(local_llm, "load_llm", lambda _p=None: _BargeInLLM())
+        llm2 = LocalLLM()
+        llm2.push_frame = _capture
+        tf2 = TranscriptionFrame(text="long reply", user_id="u", timestamp="2")
+        await llm2.process_frame(tf2, FrameDirection.DOWNSTREAM)
+        await asyncio.to_thread(first_sent.wait, 2.0)
+        await llm2.process_frame(InterruptionFrame(), FrameDirection.UPSTREAM)
+        if llm2._task is not None:
+            await llm2._task
+        assert await asyncio.to_thread(closed.wait, 2.0)
+        await llm2.cleanup()
+
+    asyncio.run(_run())

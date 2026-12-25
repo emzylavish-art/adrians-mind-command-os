@@ -2413,3 +2413,48 @@ def test_cycle641_playback_ref_read_bounds_huge_n_and_postfilter_cap():
     assert len(buf) == SR * 600
     ec = EchoCancelIn(ref, backend="mdf", postfilter=1e308)
     assert ec.postfilter == 1e6 and ec.guard.postfilter == 1e6
+
+
+def test_cycle680_echo_cancel_and_playback_tap_reset_on_mode_switch():
+    import asyncio
+    from echo_cancel import playback_tap
+    from pipecat.frames.frames import InputAudioRawFrame, InterruptionFrame, TTSAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    ref = PlaybackRef()
+    ec = EchoCancelIn(ref)
+    tap = playback_tap(ref)
+
+    async def _run():
+        pushed = []
+
+        async def capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        ec.push_frame = capture
+
+        # Seed PlaybackRef and EchoCancelIn state
+        tap(TTSAudioRawFrame(audio=b"\x10\x00" * 320, sample_rate=SR, num_channels=1))
+        assert len(ref.segs) == 1
+        await ec.process_frame(
+            InputAudioRawFrame(audio=b"\x10\x00" * 320, sample_rate=SR, num_channels=1),
+            FrameDirection.DOWNSTREAM,
+        )
+        assert float(ec.guard.mic_hist @ ec.guard.mic_hist) > 0.0
+
+        # mode_switch InterruptionFrame resets EchoCancelIn + PlaybackRef and forwards frame
+        sw = InterruptionFrame()
+        sw.metadata["source"] = "mode_switch"
+        await ec.process_frame(sw, FrameDirection.DOWNSTREAM)
+        assert ref.segs == []
+        assert ref.play_end == 0.0
+        assert float(ec.guard.mic_hist @ ec.guard.mic_hist) == 0.0
+        assert any(f is sw for f in pushed)
+
+        # playback_tap resets PlaybackRef on mode_switch InterruptionFrame (not just cut)
+        tap(TTSAudioRawFrame(audio=b"\x10\x00" * 320, sample_rate=SR, num_channels=1))
+        assert len(ref.segs) == 1
+        tap(sw)
+        assert ref.segs == [] and ref.play_end == 0.0 and ref.cut_active is True
+
+    asyncio.run(_run())

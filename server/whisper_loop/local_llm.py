@@ -194,18 +194,23 @@ class LocalLLM(FrameProcessor):
                         llm.reset()
                         llm.set_cache(None)
                     msgs = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user_text}]
-                    for ch in llm.create_chat_completion(messages=msgs, max_tokens=self.max_tokens, stream=True, temperature=0):
-                        if stop.is_set():
-                            break
-                        choices = ch.get("choices") if isinstance(ch, dict) else None
-                        delta = (
-                            choices[0].get("delta")
-                            if isinstance(choices, (list, tuple)) and choices and isinstance(choices[0], dict)
-                            else None
-                        )
-                        d = delta.get("content") if isinstance(delta, dict) else None
-                        if isinstance(d, str) and d:
-                            _put(d)
+                    stream = llm.create_chat_completion(messages=msgs, max_tokens=self.max_tokens, stream=True, temperature=0)
+                    try:
+                        for ch in stream:
+                            if stop.is_set():
+                                break
+                            choices = ch.get("choices") if isinstance(ch, dict) else None
+                            delta = (
+                                choices[0].get("delta")
+                                if isinstance(choices, (list, tuple)) and choices and isinstance(choices[0], dict)
+                                else None
+                            )
+                            d = delta.get("content") if isinstance(delta, dict) else None
+                            if isinstance(d, str) and d:
+                                _put(d)
+                    finally:
+                        if hasattr(stream, "close"):
+                            stream.close()
             except Exception:
                 self.errors += 1
             finally:
@@ -238,6 +243,9 @@ class LocalLLM(FrameProcessor):
                 self.interrupted_replies.append(full.strip())
                 return
             if buf.strip():
+                if first_clause:
+                    self.first_clause_ms.append(max(0.0, (time.perf_counter() - t0) * 1000.0))
+                    first_clause = False
                 await self.push_frame(self._reply(buf.strip(), src_id), direction)
             if gen == self._gen and full.strip():
                 self.replies.append(full.strip())
@@ -278,6 +286,9 @@ class LocalLLM(FrameProcessor):
             fid = _valid_cut_id(getattr(frame, "id", None))
             if fid is not None and fid > self.cut_below_id:
                 self.cut_below_id = fid
+            await self.push_frame(frame, direction)
+            return
+        if direction != FrameDirection.DOWNSTREAM:
             await self.push_frame(frame, direction)
             return
         if isinstance(frame, InterimTranscriptionFrame):

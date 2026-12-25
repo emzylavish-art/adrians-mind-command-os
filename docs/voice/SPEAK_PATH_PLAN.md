@@ -5181,3 +5181,17 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python -m pytest -q server/whisper_loop/test_turn_gate.py server/whisper_loop/test_piper_tts.py server/whisper_loop/test_local_llm.py server/whisper_loop/test_whisper_stt_guard.py`: **70 passed** (0 failures, 17.51 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 390.3 ms, `pipecat_ws`: 10 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 46.3 ms).
 - **Honest scope note**: Cycle 679 verification ran locally on Python/pytest unit suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 48.4% < 90%; not pushed).
+
+### Cycle 680 — Harden EchoCancelIn/playback_tap Mode-Switch Reset & LocalLLM Stream Cleanup, Single-Clause Telemetry & Direction Guard (2026-12-25)
+- **Changes**:
+  - **Echo cancel (`server/whisper_loop/echo_cancel.py`)**:
+    - Extended `InterruptionFrame` reset handling in `EchoCancelIn.process_frame()` and `playback_tap()` to `source in ("disconnect", "mode_switch")` so switching pipeline modes cleanly resets the adaptive filter, ERL/lag trackers, and `PlaybackRef` (rather than leaking stale playback segments or filter state across modes).
+  - **Local LLM (`server/whisper_loop/local_llm.py`)**:
+    - Closed the `llm.create_chat_completion(..., stream=True)` generator deterministically in a `finally` block under `_lock_for(self.model_path)` on barge-in or error so interrupted turns never leak an open C++ streaming generator into the next turn.
+    - Recorded `first_clause_ms` when flushing a short unpunctuated single-clause reply (`buf.strip()` at stream end) so latency telemetry matches every pushed reply.
+    - Added a `direction != FrameDirection.DOWNSTREAM` pass-through guard before handling `TranscriptionFrame` so upstream transcript frames never trigger generation.
+- **Tests & verification**:
+  - Added `test_cycle680_echo_cancel_and_playback_tap_reset_on_mode_switch` in `server/whisper_loop/test_echo_cancel.py` and `test_cycle680_local_llm_closes_stream_on_bargein_records_single_clause_and_guards_direction` in `server/whisper_loop/test_local_llm.py`.
+  - `server/pipecat/.venv/bin/python -m pytest -q server/whisper_loop/test_echo_cancel.py server/whisper_loop/test_echo_guard.py server/whisper_loop/test_local_llm.py server/pipecat/test_pipecat_streaming.py server/pipecat/test_bus_bargein.py`: **113 passed** (0 failures, 17.72 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 429.8 ms, `pipecat_ws`: 12.1 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 97.8 ms).
+- **Honest scope note**: Cycle 680 verification ran locally on Python/pytest unit suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 48.7% < 90%; not pushed).
