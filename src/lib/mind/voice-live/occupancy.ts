@@ -25,15 +25,17 @@ export function getLiveVoiceOccupancyOwner(): string | null {
 }
 
 export function setLiveVoiceOccupied(next: boolean): void {
-  if (!next) {
+  const occupied = next === true;
+  if (!occupied) {
     activeOwner = null;
   }
-  if (liveActive === next) return;
-  liveActive = next;
+  if (liveActive === occupied) return;
+  liveActive = occupied;
   emit();
 }
 
 export function acquireLiveVoiceOccupancy(owner: string): boolean {
+  if (typeof owner !== "string") return false;
   const normalized = owner.trim();
   if (!normalized) return false;
   if (liveActive && activeOwner !== normalized) {
@@ -48,6 +50,7 @@ export function acquireLiveVoiceOccupancy(owner: string): boolean {
 }
 
 export function releaseLiveVoiceOccupancy(owner: string): boolean {
+  if (typeof owner !== "string") return false;
   const normalized = owner.trim();
   if (!normalized || !liveActive || activeOwner !== normalized) {
     return false;

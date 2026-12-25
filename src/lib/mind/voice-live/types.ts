@@ -47,7 +47,7 @@ export type LiveVoicePublicState = {
 export function phaseToUiAttr(phase: LiveVoicePhase, muted: boolean): LiveVoiceUiAttr {
   if (phase === "off") return "off";
   if (phase === "error") return "error";
-  if (muted) return "muted";
+  if (muted === true) return "muted";
   switch (phase) {
     case "connecting":
     case "reconnecting":
@@ -71,7 +71,7 @@ export function phaseToUiAttr(phase: LiveVoicePhase, muted: boolean): LiveVoiceU
 export function phaseToLabel(phase: LiveVoicePhase, muted: boolean): LiveVoiceLabel {
   if (phase === "off") return "Off";
   if (phase === "error") return "Error";
-  if (muted && phase !== "connecting" && phase !== "reconnecting") return "Muted";
+  if (muted === true && phase !== "connecting" && phase !== "reconnecting") return "Muted";
   switch (phase) {
     case "connecting":
     case "reconnecting":
@@ -97,15 +97,18 @@ export const LIVE_LEVEL_THROTTLE_MS = 66; // ~15 Hz
 
 export function throttleLiveLevel(prevMs: number, nowMs: number, level: number): { emit: boolean; value: number; at: number } {
   const safeLevel = typeof level === "number" && Number.isFinite(level) ? level : 0;
-  const value = Math.round(Math.max(0, Math.min(1, safeLevel)) * 100) / 100;
-  const safePrev = typeof prevMs === "number" && Number.isFinite(prevMs) ? prevMs : 0;
+  const rounded = Math.round(Math.max(0, Math.min(1, safeLevel)) * 100) / 100;
+  const value = rounded === 0 ? 0 : rounded;
+  const rawPrev = typeof prevMs === "number" && Number.isFinite(prevMs) ? prevMs : 0;
+  const safePrev = rawPrev === 0 ? 0 : rawPrev;
   if (typeof nowMs !== "number" || !Number.isFinite(nowMs)) {
     return { emit: false, value, at: safePrev };
   }
+  const safeNow = nowMs === 0 ? 0 : nowMs;
   // safePrev <= 0 means "never emitted yet" — always publish the first sample.
-  // Backwards clock jumps (nowMs < safePrev) also publish and resync the cursor.
-  if (safePrev > 0 && nowMs >= safePrev && nowMs - safePrev < LIVE_LEVEL_THROTTLE_MS) {
+  // Backwards clock jumps (safeNow < safePrev) also publish and resync the cursor.
+  if (safePrev > 0 && safeNow >= safePrev && safeNow - safePrev < LIVE_LEVEL_THROTTLE_MS) {
     return { emit: false, value, at: safePrev };
   }
-  return { emit: true, value, at: nowMs };
+  return { emit: true, value, at: safeNow };
 }

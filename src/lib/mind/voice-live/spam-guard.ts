@@ -3,6 +3,10 @@
  * Ideas ported from Voice Integration Bot spam-guard.ts (voice-integration lane).
  */
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
 export type FlightGate = { inflight: boolean; generation: number };
 
 export function createFlightGate(): FlightGate {
@@ -11,17 +15,26 @@ export function createFlightGate(): FlightGate {
 
 /** Begin a single-flight operation. Returns null if already inflight. */
 export function beginFlight(gate: FlightGate): { generation: number } | null {
-  if (gate.inflight) return null;
+  if (!isPlainRecord(gate)) return null;
+  if (gate.inflight === true) return null;
+  const prevGen =
+    Number.isSafeInteger(gate.generation) &&
+    gate.generation >= 0 &&
+    gate.generation < Number.MAX_SAFE_INTEGER
+      ? gate.generation
+      : 0;
   gate.inflight = true;
-  gate.generation += 1;
+  gate.generation = prevGen + 1;
   return { generation: gate.generation };
 }
 
 export function endFlight(gate: FlightGate, generation: number): void {
+  if (!isPlainRecord(gate) || !Number.isSafeInteger(generation)) return;
   if (gate.generation === generation) gate.inflight = false;
 }
 
 export function isCurrentFlight(gate: FlightGate, generation: number): boolean {
+  if (!isPlainRecord(gate) || !Number.isSafeInteger(generation)) return false;
   return gate.generation === generation;
 }
 
@@ -36,9 +49,13 @@ export function createCancelBudget(now = Date.now()): CancelBudget {
 
 /** Returns whether another cancel/barge-in is allowed in the window. */
 export function allowCancel(budget: CancelBudget, now = Date.now()): boolean {
+  if (!isPlainRecord(budget)) return false;
   if (typeof now !== "number" || !Number.isFinite(now)) return false;
   if (
+    typeof budget.windowStartMs !== "number" ||
     !Number.isFinite(budget.windowStartMs) ||
+    !Number.isSafeInteger(budget.count) ||
+    budget.count < 0 ||
     now < budget.windowStartMs ||
     now - budget.windowStartMs > CANCEL_BUDGET_WINDOW_MS
   ) {
@@ -63,17 +80,20 @@ export function shouldAcceptTranscript(
   now = Date.now(),
   ttlMs = TRANSCRIPT_DEDUPE_TTL_MS,
 ): boolean {
+  if (!isPlainRecord(dedupe) || typeof text !== "string") return false;
   const trimmed = text.trim();
   if (!trimmed) return false;
+  const prevLast = typeof dedupe.last === "string" ? dedupe.last : "";
   const safeTtl =
     typeof ttlMs === "number" && Number.isFinite(ttlMs) ? Math.max(0, ttlMs) : TRANSCRIPT_DEDUPE_TTL_MS;
   if (typeof now !== "number" || !Number.isFinite(now)) {
-    if (trimmed === dedupe.last && safeTtl > 0) return false;
+    if (trimmed === prevLast && safeTtl > 0) return false;
     dedupe.last = trimmed;
     return true;
   }
   if (
-    trimmed === dedupe.last &&
+    trimmed === prevLast &&
+    typeof dedupe.atMs === "number" &&
     Number.isFinite(dedupe.atMs) &&
     now >= dedupe.atMs &&
     now - dedupe.atMs < safeTtl
@@ -100,7 +120,8 @@ export const MAX_RECONNECT_ATTEMPTS = 3;
 
 export function nextReconnectDelayMs(attempt: number): number {
   // attempt 1 → 400, 2 → 800, 3 → 1600
-  const safeAttempt = Number.isFinite(attempt) ? attempt : 1;
+  const safeAttempt =
+    typeof attempt === "number" && Number.isFinite(attempt) ? Math.trunc(attempt) : 1;
   const n = Math.max(1, Math.min(MAX_RECONNECT_ATTEMPTS, safeAttempt));
   return 200 * 2 ** n;
 }

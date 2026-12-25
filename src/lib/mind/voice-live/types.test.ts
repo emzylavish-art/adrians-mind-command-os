@@ -51,4 +51,13 @@ describe("voice-live state mapping", () => {
     assert.equal(backwardsClock.value, 0.42);
     assert.equal(backwardsClock.at, 100);
   });
+
+it("enforces strict boolean muted and normalizes -0 in throttleLiveLevel (Cycle 673)", () => {
+    assert.equal(phaseToUiAttr("listening", "yes" as unknown as boolean), "listening");
+    assert.equal(phaseToLabel("listening", 1 as unknown as boolean), "Listening");
+    const negZero = throttleLiveLevel(-0, -0, -0);
+    assert.equal(negZero.emit, true);
+    assert.equal(Object.is(negZero.value, 0), true);
+    assert.equal(Object.is(negZero.at, 0), true);
+  });
 });

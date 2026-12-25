@@ -195,4 +195,47 @@ describe("voice-live mic-probe", () => {
     const res3 = mapGetUserMediaError(symObj);
     assert.equal(res3.ok, false);
   });
+
+it("isolates hostile device getters, Error subclasses, AbortSignal getters, and stream.getTracks (Cycle 673)", async () => {
+    const hostileDevice = {
+      get kind() {
+        throw new Error("device getter boom");
+      },
+    } as unknown as MediaDeviceInfo;
+    const goodDevice = { kind: "audioinput" } as MediaDeviceInfo;
+    assert.equal(await hasAudioInputDevice(async () => [hostileDevice, goodDevice]), true);
+    assert.equal(await hasAudioInputDevice("not-a-fn" as unknown as () => Promise<MediaDeviceInfo[]>), false);
+
+    class HostileError extends Error {
+      override get name(): string {
+        throw new Error("hostile name");
+      }
+      override get message(): string {
+        throw new Error("hostile message");
+      }
+    }
+    const mapped = mapGetUserMediaError(new HostileError());
+    assert.equal(mapped.ok, false);
+    if (!mapped.ok) {
+      assert.equal(mapped.code, "other");
+      assert.equal(mapped.error, "Microphone could not be opened.");
+    }
+
+    const hostileSignal = {
+      get aborted(): boolean {
+        throw new Error("signal boom");
+      },
+    } as unknown as AbortSignal;
+    const hostileStream = {
+      get getTracks() {
+        throw new Error("getTracks getter boom");
+      },
+    } as unknown as MediaStream;
+    const res = await probeMicrophone({
+      signal: hostileSignal,
+      enumerateDevices: async () => [goodDevice],
+      getUserMedia: async () => hostileStream,
+    });
+    assert.deepEqual(res, { ok: true });
+  });
 });

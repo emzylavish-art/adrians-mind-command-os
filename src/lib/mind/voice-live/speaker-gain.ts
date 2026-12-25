@@ -11,20 +11,36 @@ export const SPEAKER_VOLUME_KEY = "amcos.voice.output.volume.v1";
 export const MAX_SPEAKER_SAMPLE_RATE = 384_000;
 const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 
+function clampVolume(value: number): number {
+  const clamped = Math.max(0, Math.min(1, typeof value === "number" && Number.isFinite(value) ? value : 1));
+  return clamped === 0 ? 0 : clamped;
+}
+
+function safeCloseContext(ctx: AudioContext | null): void {
+  if (!ctx) return;
+  try {
+    if (ctx.state !== "closed" && typeof ctx.close === "function") {
+      void Promise.resolve(ctx.close()).catch(() => undefined);
+    }
+  } catch {
+    /* ignore hostile/closed AudioContext */
+  }
+}
+
 export function readStoredVolume(storage?: Pick<Storage, "getItem"> | null): number {
   try {
     const raw = storage?.getItem(SPEAKER_VOLUME_KEY);
-    if (raw == null || raw.trim() === "") return 1;
+    if (typeof raw !== "string" || raw.trim() === "") return 1;
     const n = Number(raw);
     if (!Number.isFinite(n)) return 1;
-    return Math.max(0, Math.min(1, n));
+    return clampVolume(n);
   } catch {
     return 1;
   }
 }
 
 export function writeStoredVolume(volume: number, storage?: Pick<Storage, "setItem"> | null): number {
-  const v = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 1));
+  const v = clampVolume(volume);
   try {
     storage?.setItem(SPEAKER_VOLUME_KEY, String(v));
   } catch {
@@ -64,7 +80,7 @@ export class LiveSpeakerGain {
   private nextStartTime = 0;
 
   constructor(initialVolume = 1) {
-    this.volume = Math.max(0, Math.min(1, Number.isFinite(initialVolume) ? initialVolume : 1));
+    this.volume = clampVolume(initialVolume);
   }
 
   get isPlaying() {
@@ -120,7 +136,15 @@ export class LiveSpeakerGain {
   }
 
   private ensure() {
-    if (this.ctx && this.ctx.state !== "closed" && this.gain) return { ctx: this.ctx, gain: this.gain };
+    let ctxOpen = false;
+    if (this.ctx && this.gain) {
+      try {
+        ctxOpen = this.ctx.state !== "closed";
+      } catch {
+        ctxOpen = false;
+      }
+    }
+    if (ctxOpen && this.ctx && this.gain) return { ctx: this.ctx, gain: this.gain };
     if (
       this.ctx ||
       this.gain ||
@@ -143,9 +167,7 @@ export class LiveSpeakerGain {
       this.gain = gain;
       return { ctx, gain };
     } catch (err) {
-      if (ctx.state !== "closed") {
-        void ctx.close().catch(() => undefined);
-      }
+      safeCloseContext(ctx);
       throw err;
     }
   }
@@ -153,7 +175,13 @@ export class LiveSpeakerGain {
   setMuted(next: boolean) {
     const muted = Boolean(next);
     this.muted = muted;
-    if (this.gain) this.gain.gain.value = muted ? 0 : this.volume;
+    if (this.gain) {
+      try {
+        this.gain.gain.value = muted ? 0 : this.volume;
+      } catch {
+        /* ignore closed/hostile GainNode */
+      }
+    }
   }
 
   toggleMute() {
@@ -163,7 +191,13 @@ export class LiveSpeakerGain {
 
   setVolume(next: number, storage?: Pick<Storage, "setItem"> | null) {
     this.volume = writeStoredVolume(next, storage);
-    if (this.gain && !this.muted) this.gain.gain.value = this.volume;
+    if (this.gain && !this.muted) {
+      try {
+        this.gain.gain.value = this.volume;
+      } catch {
+        /* ignore closed/hostile GainNode */
+      }
+    }
     return this.volume;
   }
 
@@ -294,8 +328,6 @@ export class LiveSpeakerGain {
         /* ignore */
       }
     }
-    if (ctx && ctx.state !== "closed") {
-      void ctx.close().catch(() => undefined);
-    }
+    safeCloseContext(ctx);
   }
 }

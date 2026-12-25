@@ -86,4 +86,18 @@ describe("voice-live occupancy", () => {
 
     unsub();
   });
+
+it("enforces strict boolean occupancy and rejects non-string owners (Cycle 673)", () => {
+    setLiveVoiceOccupied(false);
+    setLiveVoiceOccupied("yes" as unknown as boolean);
+    assert.equal(isLiveVoiceOccupied(), false);
+    assert.equal(acquireLiveVoiceOccupancy(null as unknown as string), false);
+    assert.equal(acquireLiveVoiceOccupancy(123 as unknown as string), false);
+    assert.equal(acquireLiveVoiceOccupancy("owner-a"), true);
+    assert.equal(releaseLiveVoiceOccupancy(null as unknown as string), false);
+    assert.equal(releaseLiveVoiceOccupancy({} as unknown as string), false);
+    assert.equal(isLiveVoiceOccupied(), true);
+    assert.equal(releaseLiveVoiceOccupancy("owner-a"), true);
+    assert.equal(isLiveVoiceOccupied(), false);
+  });
 });

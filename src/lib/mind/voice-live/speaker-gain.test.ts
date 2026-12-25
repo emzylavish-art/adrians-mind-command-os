@@ -512,4 +512,69 @@ describe("LiveSpeakerGain sample-rate propagation and barge-in hardening", () =>
       (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
     }
   });
+
+it("normalizes -0 volumes and isolates hostile GainNode setters and sync/non-Promise close() (Cycle 673)", async () => {
+    assert.equal(Object.is(writeStoredVolume(-0, null), 0), true);
+    assert.equal(
+      Object.is(readStoredVolume({ getItem: () => "-0" }), 0),
+      true,
+    );
+    assert.equal(
+      readStoredVolume({ getItem: () => 123 as unknown as string }),
+      1,
+    );
+
+    const origCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
+    class HostileGainAndCloseCtx {
+      state: AudioContextState = "running";
+      destination = {};
+      createGain() {
+        let ready = false;
+        return {
+          gain: {
+            set value(_v: number) {
+              if (ready) throw new Error("gain setter boom");
+              ready = true;
+            },
+          },
+          connect() {},
+          disconnect() {},
+        };
+      }
+      createBuffer(_ch: number, len: number) {
+        const data = new Float32Array(len);
+        return { getChannelData: () => data };
+      }
+      createBufferSource() {
+        return {
+          buffer: null as unknown,
+          onended: null as null | (() => void),
+          connect() {},
+          disconnect() {},
+          start() {
+            this.onended?.();
+          },
+          stop() {},
+        };
+      }
+      close() {
+        this.state = "closed";
+        return undefined as unknown as Promise<void>;
+      }
+    }
+
+    (globalThis as { AudioContext?: unknown }).AudioContext = HostileGainAndCloseCtx;
+    try {
+      const sp = new LiveSpeakerGain(-0);
+      assert.equal(Object.is(sp.volumeLevel, 0), true);
+      const pcm = Buffer.from(new Int16Array([100, -100]).buffer).toString("base64");
+      await sp.playPcm16Base64(pcm);
+      assert.doesNotThrow(() => sp.setMuted(true));
+      assert.doesNotThrow(() => sp.setMuted(false));
+      assert.doesNotThrow(() => sp.setVolume(0.5));
+      assert.doesNotThrow(() => sp.dispose());
+    } finally {
+      (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
+    }
+  });
 });

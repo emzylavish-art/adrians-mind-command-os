@@ -7,6 +7,7 @@ import {
   createFlightGate,
   createTranscriptDedupe,
   endFlight,
+  isCurrentFlight,
   MAX_RECONNECT_ATTEMPTS,
   nextReconnectDelayMs,
   secretNeedsRemint,
@@ -80,5 +81,37 @@ describe("voice-live spam-guard", () => {
     assert.equal(secretNeedsRemint(100_000, Number.NaN), true);
     assert.equal(secretNeedsRemint(100_000, 50_000, Number.NaN), false);
     assert.equal(secretNeedsRemint(100_000, 90_000, Number.NaN), true);
+  });
+
+it("guards nullish/array state, corrupted counts/generations, non-string text, and fractional backoff (Cycle 673)", () => {
+    assert.equal(beginFlight(null as unknown as ReturnType<typeof createFlightGate>), null);
+    assert.equal(beginFlight([] as unknown as ReturnType<typeof createFlightGate>), null);
+    assert.equal(isCurrentFlight(null as unknown as ReturnType<typeof createFlightGate>, 1), false);
+    assert.doesNotThrow(() => endFlight([] as unknown as ReturnType<typeof createFlightGate>, 1));
+
+    const corruptedGate = { inflight: false, generation: Number.NaN };
+    const started = beginFlight(corruptedGate);
+    assert.deepEqual(started, { generation: 1 });
+    assert.equal(isCurrentFlight(corruptedGate, 1), true);
+    assert.equal(isCurrentFlight(corruptedGate, 1.5), false);
+    endFlight(corruptedGate, 1.5);
+    assert.equal(corruptedGate.inflight, true);
+    endFlight(corruptedGate, 1);
+    assert.equal(corruptedGate.inflight, false);
+
+    // Corrupted NaN count must not bypass the cancel budget
+    const corruptedBudget = { windowStartMs: 1000, count: Number.NaN };
+    assert.equal(allowCancel(corruptedBudget, 1050), true);
+    assert.equal(corruptedBudget.count, 1);
+    assert.equal(allowCancel(null as unknown as ReturnType<typeof createCancelBudget>, 1050), false);
+    assert.equal(allowCancel([] as unknown as ReturnType<typeof createCancelBudget>, 1050), false);
+
+    const dedupe = createTranscriptDedupe();
+    assert.equal(shouldAcceptTranscript(null as unknown as ReturnType<typeof createTranscriptDedupe>, "hi", 1000), false);
+    assert.equal(shouldAcceptTranscript(dedupe, 123 as unknown as string, 1000), false);
+
+    assert.equal(nextReconnectDelayMs(1.9), 400);
+    assert.equal(nextReconnectDelayMs(2.7), 800);
+    assert.equal(nextReconnectDelayMs("2" as unknown as number), 400);
   });
 });
