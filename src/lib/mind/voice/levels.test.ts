@@ -51,4 +51,21 @@ describe("voice levels", () => {
     assert.equal(levelToBarPercents(0.5, Number.POSITIVE_INFINITY).length, 7);
     assert.equal(levelToBarPercents(0.5, 500).length, 128);
   });
+
+  it("guards extreme finite float overflow and hostile getters (Cycle 670)", () => {
+    assert.equal(rmsLevel([1e200, -1e200]), 1);
+    const hostileLen = {
+      get length(): number {
+        throw new Error("boom");
+      },
+    } as unknown as ArrayLike<number>;
+    assert.equal(rmsLevel(hostileLen), 0);
+    const hostileIdx = {
+      length: 2,
+      get 0(): number {
+        throw new Error("boom");
+      },
+    } as unknown as ArrayLike<number>;
+    assert.equal(rmsLevel(hostileIdx), 0);
+  });
 });

@@ -93,4 +93,37 @@ describe("voice toggle shortcut", () => {
     assert.equal(voiceMicShortcutHint(null as unknown as string), "Ctrl+Shift+V");
     assert.equal(voiceMicShortcutHint(42 as unknown as string), "Ctrl+Shift+V");
   });
+
+  it("guards hostile event getters, case-insensitive contentEditable, and non-boolean flags (Cycle 670)", () => {
+    assert.equal(
+      isEditableKeyboardTarget({ tagName: "DIV", contentEditable: "TRUE" } as unknown as EventTarget),
+      true,
+    );
+    assert.equal(
+      isEditableKeyboardTarget({ tagName: "DIV", contentEditable: "PlainText-Only" } as unknown as EventTarget),
+      true,
+    );
+    const hostileEvent = {
+      get key(): string {
+        throw new Error("boom");
+      },
+      shiftKey: true,
+      ctrlKey: true,
+      metaKey: false,
+    };
+    assert.equal(
+      matchesVoiceToggleShortcut(hostileEvent as unknown as Parameters<typeof matchesVoiceToggleShortcut>[0]),
+      false,
+    );
+    assert.equal(
+      matchesVoiceToggleShortcut({
+        key: "v",
+        shiftKey: "yes" as unknown as boolean,
+        ctrlKey: true,
+        metaKey: false,
+      }),
+      false,
+    );
+    assert.match(voiceMicAriaLabel("true" as unknown as boolean, "Win"), /Start voice/);
+  });
 });

@@ -33,12 +33,11 @@ export function isEditableKeyboardTarget(target: EventTarget | null): boolean {
   };
   try {
     if (el.isContentEditable === true) return true;
-    if (
-      el.contentEditable === "true" ||
-      el.contentEditable === "" ||
-      el.contentEditable === "plaintext-only"
-    ) {
-      return true;
+    if (typeof el.contentEditable === "string") {
+      const normalized = el.contentEditable.toLowerCase();
+      if (normalized === "true" || normalized === "" || normalized === "plaintext-only") {
+        return true;
+      }
     }
   } catch {
     /* ignore hostile property getters */
@@ -63,12 +62,16 @@ export function matchesVoiceToggleShortcut(event: {
   isComposing?: boolean;
 }): boolean {
   if (!event || typeof event !== "object") return false;
-  if (event.repeat || event.isComposing) return false;
-  if (event.altKey) return false;
-  if (!event.shiftKey) return false;
-  if (!(event.ctrlKey || event.metaKey)) return false;
-  if (typeof event.key !== "string") return false;
-  return event.key.toLowerCase() === VOICE_TOGGLE_SHORTCUT.key;
+  try {
+    if (event.repeat === true || event.isComposing === true) return false;
+    if (event.altKey === true) return false;
+    if (event.shiftKey !== true) return false;
+    if (!(event.ctrlKey === true || event.metaKey === true)) return false;
+    if (typeof event.key !== "string") return false;
+    return event.key.toLowerCase() === VOICE_TOGGLE_SHORTCUT.key;
+  } catch {
+    return false;
+  }
 }
 
 export function voiceMicShortcutHint(platform?: string): string {
@@ -77,6 +80,6 @@ export function voiceMicShortcutHint(platform?: string): string {
 }
 
 export function voiceMicAriaLabel(listening: boolean, platform?: string): string {
-  const action = listening ? "Stop voice" : "Start voice";
+  const action = listening === true ? "Stop voice" : "Start voice";
   return `${action} (${voiceMicShortcutHint(platform)})`;
 }

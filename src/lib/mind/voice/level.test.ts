@@ -47,4 +47,24 @@ describe("voice level meter math", () => {
     assert.equal(levelToBarPercents(0.5, 999).length, 128);
     assert.equal(levelToBarPercents(0.5, 3.9).length, 3);
   });
+
+  it("guards extreme finite float overflow, hostile array getters, and non-boolean listening (Cycle 670)", () => {
+    assert.equal(rmsFromFloatSamples([1e200, -1e200]), 1);
+    const hostileLen = {
+      get length(): number {
+        throw new Error("boom");
+      },
+    } as unknown as ArrayLike<number>;
+    assert.equal(rmsFromTimeDomain(hostileLen), 0);
+    assert.equal(rmsFromFloatSamples(hostileLen), 0);
+    const hostileIdx = {
+      length: 2,
+      get 0(): number {
+        throw new Error("boom");
+      },
+    } as unknown as ArrayLike<number>;
+    assert.equal(rmsFromTimeDomain(hostileIdx), 0);
+    assert.equal(rmsFromFloatSamples(hostileIdx), 0);
+    assert.equal(meterValue("yes" as unknown as boolean, 0.8), 0);
+  });
 });

@@ -108,4 +108,42 @@ describe("mic probe", () => {
     await new Promise((r) => setTimeout(r, 10));
     assert.equal(lateStopped, true);
   });
+
+  it("guards hostile error/device getters, malformed signals, and nullish streams (Cycle 670)", async () => {
+    const hostileErr = {
+      get name(): string {
+        throw new Error("boom");
+      },
+      get message(): string {
+        throw new Error("boom");
+      },
+    };
+    const mapped = mapGetUserMediaError(hostileErr);
+    assert.equal(mapped.ok, false);
+    if (!mapped.ok) {
+      assert.equal(mapped.code, "other");
+      assert.equal(mapped.error, "Microphone could not be opened.");
+    }
+
+    const hostileDev = {
+      get kind(): string {
+        throw new Error("boom");
+      },
+    } as unknown as MediaDeviceInfo;
+    assert.equal(
+      await hasAudioInputDevice(async () => [hostileDev, { kind: "audioinput" } as MediaDeviceInfo]),
+      true,
+    );
+
+    const nullStream = await probeMicrophone({
+      enumerateDevices: async () => [{ kind: "audioinput" } as MediaDeviceInfo],
+      getUserMedia: async () => null as unknown as MediaStream,
+      signal: { aborted: false } as unknown as AbortSignal,
+    });
+    assert.equal(nullStream.ok, false);
+    if (!nullStream.ok) {
+      assert.equal(nullStream.code, "other");
+      assert.match(nullStream.error, /no audio stream/i);
+    }
+  });
 });

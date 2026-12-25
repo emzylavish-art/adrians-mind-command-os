@@ -1,12 +1,19 @@
 /** Convert PCM float samples to a 0..1 RMS level for waveform bars. */
 
 const MAX_BARS = 128;
+const MAX_SAMPLES = 1_048_576;
+const MAX_FLOAT_SAMPLE = 1e6;
 
 function safeLength(arr: ArrayLike<number> | null | undefined): number {
   if (!arr || typeof arr !== "object") return 0;
-  const raw = arr.length;
+  let raw: unknown;
+  try {
+    raw = arr.length;
+  } catch {
+    return 0;
+  }
   if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) return 0;
-  return Math.floor(raw);
+  return Math.min(MAX_SAMPLES, Math.floor(raw));
 }
 
 function normalizeBarCount(bars: number, fallback: number): number {
@@ -19,10 +26,17 @@ export function rmsLevel(samples: ArrayLike<number>): number {
   const n = safeLength(samples);
   if (!n) return 0;
   let sum = 0;
-  for (let i = 0; i < n; i++) {
-    const raw = samples[i];
-    const v = typeof raw === "number" && Number.isFinite(raw) ? raw : 0;
-    sum += v * v;
+  try {
+    for (let i = 0; i < n; i++) {
+      const raw = samples[i];
+      const v =
+        typeof raw === "number" && Number.isFinite(raw)
+          ? Math.max(-MAX_FLOAT_SAMPLE, Math.min(MAX_FLOAT_SAMPLE, raw))
+          : 0;
+      sum += v * v;
+    }
+  } catch {
+    return 0;
   }
   const rms = Math.sqrt(sum / n) * 2.2;
   return Number.isFinite(rms) ? Math.min(1, rms) : 0;
