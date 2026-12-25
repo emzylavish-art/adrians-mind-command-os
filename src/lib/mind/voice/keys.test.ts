@@ -69,4 +69,34 @@ describe("voice keys", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("rejects NUL paths, oversized secret files, non-ASCII/spaced keys, and throwing env getters (cycle 667)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "voice-keys-"));
+    const inlineCommentPath = join(dir, "inline.env");
+    const hugePath = join(dir, "huge.env");
+    writeFileSync(
+      inlineCommentPath,
+      "XAI_VOICE_API_KEY=xai-bad space\nVOICE_API_KEY=xai-nonascii-é\nXAI_VOICE_API_KEY=xai-clean-key # inline comment\n",
+    );
+    writeFileSync(hugePath, "XAI_VOICE_API_KEY=" + "a".repeat(70 * 1024) + "\n");
+    try {
+      assert.equal(readVoiceSecretsFile("/tmp/bad\0path.env"), undefined);
+      assert.equal(readVoiceSecretsFile(hugePath), undefined);
+      assert.equal(readVoiceSecretsFile(inlineCommentPath), "xai-clean-key");
+
+      const hostileEnv = {} as Record<string, string | undefined>;
+      Object.defineProperty(hostileEnv, "XAI_VOICE_API_KEY", {
+        get() {
+          throw new Error("getter exploded");
+        },
+      });
+      assert.equal(resolveVoiceApiKey(hostileEnv, inlineCommentPath), "xai-clean-key");
+      assert.equal(
+        resolveVoiceApiKey({ XAI_VOICE_API_KEY: "xai-has space", VOICE_API_KEY: "xai-emoji-😀" }, inlineCommentPath),
+        "xai-clean-key",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

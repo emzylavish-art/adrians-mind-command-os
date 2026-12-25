@@ -3,7 +3,9 @@ import { describe, it } from "node:test";
 import {
   clampOllamaTranscript,
   clampSpeakText,
+  clampWithoutSplitSurrogate,
   MAX_OLLAMA_TRANSCRIPT_CHARS,
+  MAX_RAW_VOICE_TRANSCRIPT_CHARS,
   MAX_SPEAK_CHARS,
   MAX_VOICE_TRANSCRIPT_CHARS,
   sanitizeVoiceTranscript,
@@ -50,5 +52,17 @@ describe("voice limits", () => {
     const ollamaOut = clampOllamaTranscript(ollamaInput);
     assert.equal(ollamaOut.length, MAX_OLLAMA_TRANSCRIPT_CHARS - 1);
     assert.equal(ollamaOut.charCodeAt(ollamaOut.length - 1), "b".charCodeAt(0));
+  });
+
+  it("rejects massive raw control-stuffed transcripts and guards invalid clamp limits (cycle 667)", () => {
+    const rawBomb = "\u0000".repeat(MAX_RAW_VOICE_TRANSCRIPT_CHARS + 1) + "hi";
+    const bad = sanitizeVoiceTranscript(rawBomb);
+    assert.equal(bad.ok, false);
+    if (!bad.ok) assert.match(bad.error, /too long/);
+
+    assert.equal(clampWithoutSplitSurrogate("hello", 0), "");
+    assert.equal(clampWithoutSplitSurrogate("hello", -5), "");
+    assert.equal(clampWithoutSplitSurrogate("hello", Number.NaN), "");
+    assert.equal(clampWithoutSplitSurrogate(null as unknown as string, 10), "");
   });
 });

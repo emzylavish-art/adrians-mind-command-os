@@ -1,18 +1,32 @@
 /**
  * Server-only voice key resolution. Never log or return the raw key to clients.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 
 export const XAI_VOICE_SECRETS_PATH = "/home/box/.secrets/xai_voice.env";
-const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const MAX_SECRETS_FILE_BYTES = 64 * 1024;
+/** Reject controls, whitespace, C1/BiDi, and non-ASCII so Bearer headers never fail ByteString validation. */
+const INVALID_KEY_CHAR_RE = /[^\u0021-\u007e]/;
+
+function safeReadEnvString(env: Record<string, string | undefined> | undefined, key: string): string {
+  if (!env) return "";
+  try {
+    const val = env[key];
+    return typeof val === "string" ? val.trim() : "";
+  } catch {
+    return "";
+  }
+}
 
 /** Read `XAI_VOICE_API_KEY=...` from the box secrets file. */
 export function readVoiceSecretsFile(path: string = XAI_VOICE_SECRETS_PATH): string | undefined {
   if (typeof path !== "string") return undefined;
   const trimmedPath = path.trim();
-  if (!trimmedPath || !existsSync(trimmedPath)) return undefined;
+  if (!trimmedPath || trimmedPath.includes("\0")) return undefined;
   let body: string;
   try {
+    const st = statSync(trimmedPath);
+    if (!st.isFile() || st.size > MAX_SECRETS_FILE_BYTES) return undefined;
     body = readFileSync(trimmedPath, "utf8");
   } catch {
     return undefined;
@@ -24,13 +38,15 @@ export function readVoiceSecretsFile(path: string = XAI_VOICE_SECRETS_PATH): str
     const match = trimmed.match(/^(?:export\s+)?(?:XAI_VOICE_API_KEY|VOICE_API_KEY)=(.*)$/);
     if (!match) continue;
     let value = match[1]!.trim();
-    if (
+    const quoted =
       value.length >= 2 &&
-      ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))
-    ) {
+      ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")));
+    if (quoted) {
       value = value.slice(1, -1).trim();
+    } else {
+      value = value.replace(/\s+#.*$/, "").trim();
     }
-    if (!value || CONTROL_CHAR_RE.test(value)) continue;
+    if (!value || INVALID_KEY_CHAR_RE.test(value)) continue;
     return value;
   }
   return undefined;
@@ -44,10 +60,10 @@ export function resolveVoiceApiKey(
   secretsPath: string = XAI_VOICE_SECRETS_PATH,
 ): string | undefined {
   const safeEnv = env && typeof env === "object" ? env : undefined;
-  const primary = typeof safeEnv?.XAI_VOICE_API_KEY === "string" ? safeEnv.XAI_VOICE_API_KEY.trim() : "";
-  if (primary && !CONTROL_CHAR_RE.test(primary)) return primary;
-  const legacy = typeof safeEnv?.VOICE_API_KEY === "string" ? safeEnv.VOICE_API_KEY.trim() : "";
-  if (legacy && !CONTROL_CHAR_RE.test(legacy)) return legacy;
+  const primary = safeReadEnvString(safeEnv, "XAI_VOICE_API_KEY");
+  if (primary && !INVALID_KEY_CHAR_RE.test(primary)) return primary;
+  const legacy = safeReadEnvString(safeEnv, "VOICE_API_KEY");
+  if (legacy && !INVALID_KEY_CHAR_RE.test(legacy)) return legacy;
   const fromFile = readVoiceSecretsFile(secretsPath);
   if (fromFile) {
     if (safeEnv) {

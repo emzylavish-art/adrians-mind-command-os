@@ -17,24 +17,32 @@ export function isLoopbackHostname(hostname: string): boolean {
  */
 export function resolveSafeOllamaBase(
   raw: string | null | undefined,
-  options: { allowRemote?: boolean; fallback?: string } = {},
+  options?: { allowRemote?: boolean; fallback?: string } | null,
 ): { ok: true; base: string } | { ok: false; error: string } {
-  const fallback =
-    typeof options.fallback === "string" && options.fallback.trim()
-      ? options.fallback.trim()
-      : "http://127.0.0.1:11434";
+  const safeOptions = options && typeof options === "object" ? options : {};
+  const allowRemote = safeOptions.allowRemote === true;
+  let fallback = "http://127.0.0.1:11434";
+  if (typeof safeOptions.fallback === "string") {
+    if (URL_CONTROL_RE.test(safeOptions.fallback)) {
+      return { ok: false, error: OLLAMA_BASE_REJECTED };
+    }
+    const trimmedFallback = safeOptions.fallback.trim();
+    if (trimmedFallback) fallback = trimmedFallback;
+  }
+
   let candidate: string;
   if (raw === undefined || raw === null) {
     candidate = fallback;
   } else if (typeof raw !== "string") {
     return { ok: false, error: OLLAMA_BASE_REJECTED };
   } else {
+    if (URL_CONTROL_RE.test(raw)) {
+      return { ok: false, error: OLLAMA_BASE_REJECTED };
+    }
     const trimmed = raw.trim();
     candidate = trimmed || fallback;
   }
-  if (URL_CONTROL_RE.test(candidate)) {
-    return { ok: false, error: OLLAMA_BASE_REJECTED };
-  }
+
   let url: URL;
   try {
     url = new URL(candidate);
@@ -47,7 +55,7 @@ export function resolveSafeOllamaBase(
   if (url.username || url.password) {
     return { ok: false, error: OLLAMA_BASE_REJECTED };
   }
-  if (!options.allowRemote && !isLoopbackHostname(url.hostname)) {
+  if (!allowRemote && !isLoopbackHostname(url.hostname)) {
     return { ok: false, error: OLLAMA_BASE_REJECTED };
   }
   // Strip path/query/hash — conductor appends /api/chat|/api/tags
@@ -59,7 +67,12 @@ export function ollamaAllowRemoteFromEnv(
   env: Record<string, string | undefined> | undefined = typeof process !== "undefined" ? process.env : undefined,
 ): boolean {
   if (!env || typeof env !== "object") return false;
-  const raw = env.MIND_OLLAMA_ALLOW_REMOTE;
+  let raw: unknown;
+  try {
+    raw = env.MIND_OLLAMA_ALLOW_REMOTE;
+  } catch {
+    return false;
+  }
   if (typeof raw !== "string") return false;
   const v = raw.trim().toLowerCase();
   return v === "1" || v === "true" || v === "yes";

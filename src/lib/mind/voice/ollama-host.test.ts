@@ -42,4 +42,26 @@ describe("ollama host SSRF guard", () => {
     assert.equal(ollamaAllowRemoteFromEnv({ MIND_OLLAMA_ALLOW_REMOTE: " TRUE " }), true);
     assert.equal(ollamaAllowRemoteFromEnv({ MIND_OLLAMA_ALLOW_REMOTE: "yes" }), true);
   });
+
+  it("handles null options, trailing CRLF/control chars, non-boolean allowRemote, and throwing env getters (cycle 667)", () => {
+    const nullOpts = resolveSafeOllamaBase("http://127.0.0.1:11434", null);
+    assert.equal(nullOpts.ok, true);
+    if (nullOpts.ok) assert.equal(nullOpts.base, "http://127.0.0.1:11434");
+
+    assert.equal(resolveSafeOllamaBase("http://127.0.0.1:11434\r\n").ok, false);
+    assert.equal(resolveSafeOllamaBase("\nhttp://127.0.0.1:11434").ok, false);
+    assert.equal(resolveSafeOllamaBase(undefined, { fallback: "http://127.0.0.1:11434\r\n" }).ok, false);
+    assert.equal(
+      resolveSafeOllamaBase("http://10.0.0.5:11434", { allowRemote: "false" as unknown as boolean }).ok,
+      false,
+    );
+
+    const hostileEnv = {} as Record<string, string | undefined>;
+    Object.defineProperty(hostileEnv, "MIND_OLLAMA_ALLOW_REMOTE", {
+      get() {
+        throw new Error("boom");
+      },
+    });
+    assert.equal(ollamaAllowRemoteFromEnv(hostileEnv), false);
+  });
 });

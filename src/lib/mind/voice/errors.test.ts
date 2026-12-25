@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  MAX_VOICE_ERROR_CHARS,
   VOICE_MIC_DENIED,
   VOICE_MIC_MISSING,
   VOICE_SIGN_IN_REQUIRED,
@@ -37,6 +38,24 @@ describe("formatVoiceClientError", () => {
 
   it("strips control and BiDi characters from user-visible error messages", () => {
     assert.equal(formatVoiceClientError(new Error("bad\u0007\u202e state")), "bad state");
+  });
+
+  it("handles throwing getters, control-wrapped error names, oversized errors, and strict hydrate flag (cycle 667)", () => {
+    const hostile = {};
+    Object.defineProperty(hostile, "ok", { get() { throw new Error("boom"); } });
+    Object.defineProperty(hostile, "name", { get() { throw new Error("boom"); } });
+    Object.defineProperty(hostile, "message", { get() { throw new Error("boom"); } });
+    assert.equal(formatMicCaptureError(hostile), null);
+    assert.equal(formatVoiceClientError(hostile), VOICE_START_FAILED);
+
+    assert.equal(formatMicCaptureError({ name: "\u202eNotAllowedError\u0000" }), VOICE_MIC_DENIED);
+
+    const huge = "e".repeat(MAX_VOICE_ERROR_CHARS - 1) + "😀overflow";
+    const formatted = formatVoiceClientError(new Error(huge));
+    assert.equal(formatted.length, MAX_VOICE_ERROR_CHARS - 1);
+
+    assert.equal(shouldPersistVoiceMode("true" as unknown as boolean), false);
+    assert.equal(shouldPersistVoiceMode(true), true);
   });
 });
 
