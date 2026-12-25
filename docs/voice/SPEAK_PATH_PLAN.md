@@ -5305,3 +5305,16 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - Added Cycle 688 unit test in `src/lib/mind/voice-live/pipecat-session.test.ts` and ran `node --test src/lib/mind/voice-live/pipecat-session.test.ts`: **37 passed** (2 suites including live `ws_server.py` loopback, 0 failures, 12.91 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 404.6 ms, `pipecat_ws`: 10.2 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 47.3 ms).
 - **Honest scope note**: Cycle 688 verification ran locally on Node test suites (including live `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 50.2% < 90%; not pushed).
+
+### Cycle 689 — Harden LiveVoiceSession Re-entrant End, Clock, PCM16 Alignment, Playback & Orchestrator Audio Guards (2026-12-25)
+- **Changes**:
+  - **xAI Realtime live session (`src/lib/mind/voice-live/live-session.ts`)**:
+    - Added `safeNow()` guarding custom `deps.now()` against thrown errors and non-finite values (falling back to `Date.now()`) and used it across `onLevel`, `bargeIn`, `response.output_audio.delta`, and `handleUserTranscript`.
+    - In `LiveMicStream` `onPcm16()`, rejected non-`ArrayBuffer` / `< 2`-byte chunks and trimmed odd-byte payloads to even 2-byte PCM16 sample boundaries (`byteLength & ~1`) before base64 encoding.
+    - Added re-entrant `end()` guards after user-supplied callbacks in `sendText()` (`onUserTranscript`), `handleUserTranscript()` (`onUserTranscript`, `onNotice`, `onAssistantTranscript`), `onMessage()` audio delta (`onState`), `bargeIn()` (`onState`), and `onSocketClose()` (`onState` / `onNotice`) so teardown inside a callback cannot resurrect phase, re-acquire occupancy, invoke playback, or schedule zombie reconnect/interrupt timers.
+    - Wrapped `playback.playDeltaBase64()` in `try { void Promise.resolve(...).catch(() => undefined); } catch {}` so synchronous throws or non-Promise returns cannot crash `onMessage`.
+    - In orchestrator mode `handleUserTranscript()`, reset `assistantPlaying`, `speakingStartedAtMs`, `pendingAssistantText`, and set `dropCancelledResponseOutput = true` when cancelling native realtime audio so stale native audio deltas arriving while Ollama is running are dropped until `speakForce()`.
+- **Tests & verification**:
+  - Added Cycle 689 unit test in `src/lib/mind/voice-live/live-session.test.ts` and ran `node --test src/lib/mind/voice-live/live-session.test.ts src/lib/mind/voice-live/use-live-voice-session.test.ts`: **30 passed** (2 suites, 0 failures, 0.41 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 705.3 ms, `pipecat_ws`: 19.0 ms, `whisper_loop`: 3.3 ms, `xai_realtime`: 0.9 ms, `whisper_loop_fast`: 214.2 ms).
+- **Honest scope note**: Cycle 689 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 50.6% < 90%; not pushed).

@@ -180,6 +180,18 @@ export class LiveVoiceSession {
     return getVoiceMode();
   }
 
+  private safeNow(): number {
+    if (typeof this.deps.now === "function") {
+      try {
+        const value = this.deps.now();
+        if (typeof value === "number" && Number.isFinite(value)) return value;
+      } catch {
+        /* fall back to Date.now() */
+      }
+    }
+    return Date.now();
+  }
+
   private buildState(): LiveVoicePublicState {
     const mode = this.safeGetMode();
     return {
@@ -357,6 +369,9 @@ export class LiveVoiceSession {
     this.send({ type: "response.create" });
     this.lastUserTranscript = trimmed;
     this.handlers.onUserTranscript?.(trimmed);
+    if (this.intentionalClose || !this.open || this.phase === "off" || this.phase === "error") {
+      return true;
+    }
     this.setPhase("thinking");
     return true;
   }
@@ -686,10 +701,12 @@ export class LiveVoiceSession {
         {
           onPcm16: (pcm) => {
             if (!this.open || this.muted) return;
-            this.send({ type: "input_audio_buffer.append", audio: bufferToBase64(pcm) });
+            if (!(pcm instanceof ArrayBuffer) || pcm.byteLength < 2) return;
+            const aligned = (pcm.byteLength & 1) === 0 ? pcm : pcm.slice(0, pcm.byteLength & ~1);
+            this.send({ type: "input_audio_buffer.append", audio: bufferToBase64(aligned) });
           },
           onLevel: (level) => {
-            const now = this.deps.now?.() ?? Date.now();
+            const now = this.safeNow();
             const t = throttleLiveLevel(this.levelAt, now, level);
             if (t.emit) {
               this.level = t.value;
@@ -782,9 +799,11 @@ export class LiveVoiceSession {
     this.reconnectAttempt += 1;
     const delay = nextReconnectDelayMs(this.reconnectAttempt);
     this.setPhase("reconnecting");
+    if (this.intentionalClose || this.phase === "off" || this.phase === "error") return;
     this.handlers.onNotice?.(
       `Live voice connection dropped. Reconnecting (${this.reconnectAttempt}/${MAX_RECONNECT_ATTEMPTS})…`,
     );
+    if (this.intentionalClose || this.phase === "off" || this.phase === "error") return;
     this.clearReconnect();
     this.reconnectTimer = setTimeout(() => {
       void this.reconnectNow();
@@ -815,7 +834,7 @@ export class LiveVoiceSession {
   }
 
   private bargeIn() {
-    const now = this.deps.now?.() ?? Date.now();
+    const now = this.safeNow();
     const decision = decideBargeInCutoff({
       assistantPlaying: this.assistantPlaying || this.playback.isPlaying,
       speakingStartedAtMs: this.speakingStartedAtMs,
@@ -831,6 +850,7 @@ export class LiveVoiceSession {
     this.speakingStartedAtMs = null;
     this.pendingAssistantText = "";
     this.setPhase("interrupted");
+    if (this.intentionalClose || this.phase !== "interrupted") return;
     if (this.interruptTimer) clearTimeout(this.interruptTimer);
     this.interruptTimer = setTimeout(() => {
       if (this.phase === "interrupted") this.setPhase(this.muted ? "muted" : "user_speaking");
@@ -895,9 +915,16 @@ export class LiveVoiceSession {
       if (this.dropCancelledResponseOutput) return;
       if (typeof msg.delta === "string" && msg.delta) {
         this.assistantPlaying = true;
-        if (this.speakingStartedAtMs == null) this.speakingStartedAtMs = this.deps.now?.() ?? Date.now();
+        if (this.speakingStartedAtMs == null) this.speakingStartedAtMs = this.safeNow();
         this.setPhase("assistant_speaking");
-        void this.playback.playDeltaBase64(msg.delta).catch(() => undefined);
+        if (this.intentionalClose || !this.open || this.phase === "off" || this.phase === "error") {
+          return;
+        }
+        try {
+          void Promise.resolve(this.playback.playDeltaBase64(msg.delta)).catch(() => undefined);
+        } catch {
+          /* ignore synchronous playback errors */
+        }
       }
       return;
     }
@@ -956,13 +983,16 @@ export class LiveVoiceSession {
   }
 
   private async handleUserTranscript(text: string) {
-    const now = this.deps.now?.() ?? Date.now();
+    const now = this.safeNow();
     if (!shouldAcceptTranscript(this.dedupe, text, now)) return;
     const sanitized = sanitizeVoiceTranscript(text);
     if (!sanitized.ok) return;
     const clean = sanitized.text;
     this.lastUserTranscript = clean;
     this.handlers.onUserTranscript?.(clean);
+    if (this.intentionalClose || !this.open || this.phase === "off" || this.phase === "error") {
+      return;
+    }
 
     const mode = this.safeGetMode();
     if (mode !== "orchestrator") {
@@ -975,6 +1005,10 @@ export class LiveVoiceSession {
     const seq = ++this.conductorSeq;
     const gen = this.generation;
     this.playback.interrupt();
+    this.assistantPlaying = false;
+    this.speakingStartedAtMs = null;
+    this.pendingAssistantText = "";
+    this.dropCancelledResponseOutput = true;
     this.send({ type: "response.cancel" });
     this.setPhase("thinking");
     const conduct = this.deps.runConductor ?? runOllamaConductor;
@@ -1006,6 +1040,9 @@ export class LiveVoiceSession {
         return;
       }
       this.handlers.onNotice?.(formatVoiceClientError(caught) || OLLAMA_UNREACHABLE);
+      if (this.intentionalClose || !this.open || this.phase === "off" || this.phase === "error") {
+        return;
+      }
       this.setPhase(this.muted ? "muted" : "listening");
       return;
     }
@@ -1022,11 +1059,17 @@ export class LiveVoiceSession {
     }
     if (!result.ok) {
       this.handlers.onNotice?.(result.error || OLLAMA_UNREACHABLE);
+      if (this.intentionalClose || !this.open || this.phase === "off" || this.phase === "error") {
+        return;
+      }
       // Keep session alive; send nothing to a cloud model.
       this.setPhase(this.muted ? "muted" : "listening");
       return;
     }
     this.handlers.onAssistantTranscript?.(result.text);
+    if (this.intentionalClose || !this.open || this.phase === "off" || this.phase === "error") {
+      return;
+    }
     this.speakForce(result.text);
   }
 

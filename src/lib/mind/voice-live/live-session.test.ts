@@ -1156,4 +1156,159 @@ describe("LiveVoiceSession", () => {
     assert.doesNotThrow(() => nullDepsSession.end());
     setLiveVoiceOccupied(false);
   });
+
+  it("guards re-entrant end(), throwing/non-finite now(), sync playback throws, and orchestrator stale audio (cycle 689)", async () => {
+    setLiveVoiceOccupied(false);
+
+    // 1. Re-entrant end() inside onUserTranscript (sendText & inbound transcript) must not resurrect phase or occupancy.
+    let ws1: FakeSocket | undefined;
+    const s1 = new LiveVoiceSession(
+      {
+        onUserTranscript: () => {
+          s1.end();
+        },
+      },
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_689_1", expiresAt: Date.now() + 60_000 }),
+        probeMic: okProbe,
+        skipMic: true,
+        socketFactory: () => {
+          ws1 = new FakeSocket();
+          queueMicrotask(() => ws1?.openNow());
+          return ws1;
+        },
+      },
+    );
+    await s1.start();
+    assert.equal(s1.sendText("stop right now"), true);
+    assert.equal(s1.state.phase, "off", "sendText must not resurrect phase after re-entrant end()");
+    assert.equal(isLiveVoiceOccupied(), false, "occupancy must remain released after re-entrant end()");
+
+    // Re-entrant end() during audio delta onState must not invoke playback.playDeltaBase64 after teardown.
+    let ws2: FakeSocket | undefined;
+    let playCalls = 0;
+    const s2 = new LiveVoiceSession(
+      {
+        onState: (st) => {
+          if (st.phase === "assistant_speaking") s2.end();
+        },
+      },
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_689_2", expiresAt: Date.now() + 60_000 }),
+        probeMic: okProbe,
+        skipMic: true,
+        socketFactory: () => {
+          ws2 = new FakeSocket();
+          queueMicrotask(() => ws2?.openNow());
+          return ws2;
+        },
+      },
+    );
+    await s2.start();
+    (s2 as unknown as { playback: { playDeltaBase64: (b: string) => Promise<void>; interrupt: () => void; isPlaying: boolean; speaker: { dispose: () => void } } }).playback.playDeltaBase64 = () => {
+      playCalls += 1;
+      return Promise.resolve();
+    };
+    ws2!.emitMessage({ type: "response.output_audio.delta", delta: "AAAA" });
+    assert.equal(s2.state.phase, "off");
+    assert.equal(playCalls, 0, "playback must not run after re-entrant end() in onState");
+
+    // 2. Throwing and non-finite deps.now() + synchronous throw from playback.playDeltaBase64 must not crash onMessage.
+    let ws3: FakeSocket | undefined;
+    let nowCalls = 0;
+    const s3 = new LiveVoiceSession(
+      {},
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_689_3", expiresAt: Date.now() + 60_000 }),
+        probeMic: okProbe,
+        skipMic: true,
+        now: () => {
+          nowCalls += 1;
+          if (nowCalls === 1) throw new Error("clock broken");
+          return Number.NaN;
+        },
+        socketFactory: () => {
+          ws3 = new FakeSocket();
+          queueMicrotask(() => ws3?.openNow());
+          return ws3;
+        },
+      },
+    );
+    await s3.start();
+    (s3 as unknown as { playback: { playDeltaBase64: () => Promise<void> } }).playback.playDeltaBase64 = () => {
+      throw new Error("sync audio decode error");
+    };
+    assert.doesNotThrow(() => {
+      ws3!.emitMessage({ type: "response.output_audio.delta", delta: "AAAA" });
+    });
+    const startedAt = (s3 as unknown as { speakingStartedAtMs: number | null }).speakingStartedAtMs;
+    assert.ok(typeof startedAt === "number" && Number.isFinite(startedAt), "speakingStartedAtMs must fall back to finite Date.now()");
+    (s3 as unknown as { speakingStartedAtMs: number }).speakingStartedAtMs = startedAt - 500;
+    assert.doesNotThrow(() => {
+      ws3!.emitMessage({ type: "input_audio_buffer.speech_started" });
+    });
+    assert.equal(s3.state.phase, "interrupted");
+    s3.end();
+
+    // 3. Re-entrant end() during onSocketClose onNotice must not schedule a zombie reconnectTimer.
+    let ws4: FakeSocket | undefined;
+    const s4 = new LiveVoiceSession(
+      {
+        onNotice: () => s4.end(),
+      },
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_689_4", expiresAt: Date.now() + 60_000 }),
+        probeMic: okProbe,
+        skipMic: true,
+        socketFactory: () => {
+          ws4 = new FakeSocket();
+          queueMicrotask(() => ws4?.openNow());
+          return ws4;
+        },
+      },
+    );
+    await s4.start();
+    ws4!.close();
+    assert.equal(s4.state.phase, "off");
+    assert.equal((s4 as unknown as { reconnectTimer: unknown }).reconnectTimer, null, "reconnectTimer must not be scheduled after re-entrant end()");
+
+    // 4. Orchestrator mode must drop stale native realtime audio deltas arriving while Ollama is running.
+    let ws5: FakeSocket | undefined;
+    let resolveConductor!: (v: { ok: true; text: string }) => void;
+    let orchPlayCalls = 0;
+    const s5 = new LiveVoiceSession(
+      {},
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_689_5", expiresAt: Date.now() + 60_000 }),
+        getMode: () => "orchestrator",
+        probeMic: okProbe,
+        skipMic: true,
+        runConductor: () => new Promise((r) => { resolveConductor = r; }),
+        socketFactory: () => {
+          ws5 = new FakeSocket();
+          queueMicrotask(() => ws5?.openNow());
+          return ws5;
+        },
+      },
+    );
+    await s5.start();
+    (s5 as unknown as { playback: { playDeltaBase64: () => Promise<void> } }).playback.playDeltaBase64 = () => {
+      orchPlayCalls += 1;
+      return Promise.resolve();
+    };
+    ws5!.emitMessage({
+      type: "conversation.item.input_audio_transcription.completed",
+      transcript: "check lights",
+    });
+    // Native realtime audio delta arriving while Ollama is thinking must be dropped.
+    ws5!.emitMessage({ type: "response.output_audio.delta", delta: "AAAA" });
+    assert.equal(orchPlayCalls, 0, "stale native realtime audio must be dropped while orchestrator runs");
+    resolveConductor({ ok: true, text: "Lights are on." });
+    await new Promise((r) => setTimeout(r, 15));
+    // After speakForce(), forced audio deltas must play.
+    ws5!.emitMessage({ type: "response.output_audio.delta", delta: "BBBB" });
+    assert.equal(orchPlayCalls, 1, "forced orchestrator audio must play after speakForce()");
+    s5.end();
+    setLiveVoiceOccupied(false);
+  });
 });
