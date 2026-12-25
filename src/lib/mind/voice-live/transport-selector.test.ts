@@ -8467,3 +8467,182 @@ describe("VoiceTransportController hardening (cycle 508)", () => {
     assert.ok(thirdStopped >= 2);
   });
 });
+
+describe("VoiceTransportController fallback & occupancy hygiene (cycle 620)", () => {
+  it("releases occupancy and negotiatedWireSampleRate on onTryAgainExhausted fallback and cancels in-flight fallback xAI start on setPipelineMode", async () => {
+    setLiveVoiceOccupied(false);
+    let capturedPipecatHandlers: PipecatSessionHandlers | null = null;
+    let pipecatStopCount = 0;
+    let resolveFallbackXai!: () => void;
+    let xaiEndedCount = 0;
+    let xaiActive = false;
+    let pipecatStartCount = 0;
+
+    const ctrl = new VoiceTransportController(
+      {},
+      {
+        pipelineMode: "pipecat",
+        allowFallback: true,
+        mintSecret: async () => ({ ok: true, value: "ek_test", expiresAt: Date.now() + 60_000 }),
+        createPipecatSession: (handlers) => {
+          capturedPipecatHandlers = handlers;
+          let active = false;
+          return {
+            get isActive() { return active; },
+            mode: "pipecat",
+            currentPhase: "listening",
+            async start() {
+              pipecatStartCount += 1;
+              active = true;
+              handlers.onState?.({
+                phase: "listening",
+                uiAttr: "listening",
+                label: "Listening",
+                level: 0,
+                muted: false,
+                error: null,
+                active: true,
+                modeBadge: "Pipecat",
+              });
+              handlers.onWireConfig?.(16_000);
+              return true;
+            },
+            stop() {
+              pipecatStopCount += 1;
+              active = false;
+            },
+            setMuted() {},
+            sendText() { return false; },
+            setPipelineMode() { return true; },
+            sendBargeIn() { return null; },
+          };
+        },
+        createXaiSession: () => ({
+          speaker: new LiveSpeakerGain(1),
+          get isActive() { return xaiActive; },
+          lastTranscript: "",
+          async pressMic() {},
+          start() {
+            return new Promise<void>((resolve) => {
+              resolveFallbackXai = () => {
+                xaiActive = true;
+                resolve();
+              };
+            });
+          },
+          end() {
+            xaiEndedCount += 1;
+            xaiActive = false;
+          },
+          toggleMute() {},
+          sendText() { return false; },
+          attachImageContext() { return { native: false, note: "" }; },
+        }),
+      },
+    );
+
+    await ctrl.start();
+    assert.equal(isLiveVoiceOccupied(), true);
+    assert.equal(ctrl.negotiatedWireSampleRate, 16_000);
+
+    // Server signals try_again exhausted -> fallback to xAI starts asynchronously
+    capturedPipecatHandlers!.onTryAgainExhausted?.("server overloaded");
+    assert.equal(isLiveVoiceOccupied(), false, "Pipecat occupancy must be released before switching transport");
+    assert.equal(ctrl.negotiatedWireSampleRate, null, "negotiatedWireSampleRate must reset on fallback");
+    assert.equal(pipecatStopCount, 1, "Pipecat session must be stopped on fallback");
+    assert.equal(ctrl.transport, "xai_realtime");
+
+    // Let the microtask queue invoke xai.start()
+    await Promise.resolve();
+
+    // While fallback xai.start() is still in-flight, user switches back to pipecat
+    await ctrl.setPipelineMode("pipecat");
+    assert.equal(ctrl.transport, "pipecat");
+    assert.equal(pipecatStartCount, 2, "setPipelineMode during in-flight fallback must reconnect Pipecat");
+
+    // Now the stale fallback xai.start() resolves late -> must immediately tear down xAI
+    resolveFallbackXai();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(xaiActive, false, "stale fallback xAI session must not remain active after mode switch");
+    assert.ok(xaiEndedCount >= 1, "stale fallback xAI session must be ended");
+
+    ctrl.dispose();
+    assert.equal(isLiveVoiceOccupied(), false);
+  });
+
+  it("releases occupancy when setPipecatWsUrl or setWireSampleRate detaches an active Pipecat session and reconnect fails", async () => {
+    setLiveVoiceOccupied(false);
+    let startCalls = 0;
+
+    const ctrl = new VoiceTransportController(
+      {},
+      {
+        pipelineMode: "pipecat",
+        wireSampleRate: 16_000,
+        allowFallback: false,
+        mintSecret: async () => ({ ok: true, value: "ek_test", expiresAt: Date.now() + 60_000 }),
+        createPipecatSession: (handlers) => {
+          let active = false;
+          return {
+            get isActive() { return active; },
+            mode: "pipecat",
+            currentPhase: "listening",
+            async start() {
+              const call = startCalls++;
+              if (call === 0 || call === 2) {
+                active = true;
+                handlers.onState?.({
+                  phase: "listening",
+                  uiAttr: "listening",
+                  label: "Listening",
+                  level: 0,
+                  muted: false,
+                  error: null,
+                  active: true,
+                  modeBadge: "Pipecat",
+                });
+                return true;
+              }
+              return false;
+            },
+            stop() {
+              active = false;
+              handlers.onState?.({
+                phase: "off",
+                uiAttr: "off",
+                label: "Off",
+                level: 0,
+                muted: false,
+                error: null,
+                active: false,
+                modeBadge: "Pipecat",
+              });
+            },
+            setMuted() {},
+            sendText() { return false; },
+            setPipelineMode() { return true; },
+            sendBargeIn() { return null; },
+          };
+        },
+      },
+    );
+
+    await ctrl.start();
+    assert.equal(isLiveVoiceOccupied(), true);
+
+    // Switching URL detaches oldSession before stop() and new start() fails -> occupancy must be released
+    await ctrl.setPipecatWsUrl("ws://127.0.0.1:9999/ws");
+    assert.equal(ctrl.isActive, false);
+    assert.equal(isLiveVoiceOccupied(), false, "occupancy must not leak after setPipecatWsUrl reconnect failure");
+
+    // Re-start (myIdx === 2 succeeds), then switch wireSampleRate (no setWireSampleRate -> detaches & reconnect fails)
+    await ctrl.start();
+    assert.equal(isLiveVoiceOccupied(), true);
+    await ctrl.setWireSampleRate(8_000);
+    assert.equal(ctrl.isActive, false);
+    assert.equal(isLiveVoiceOccupied(), false, "occupancy must not leak after setWireSampleRate reconnect failure");
+
+    ctrl.dispose();
+  });
+});

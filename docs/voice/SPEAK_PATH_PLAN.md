@@ -4606,3 +4606,17 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --experimental-strip-types --test src/lib/mind/voice/*.test.ts`: **226/226 passed in 0.77 s** (38 suites, 0 failures, 0 skips).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 389.7 ms, `pipecat_ws`: 10.2 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 49.7 ms).
 - **Honest scope note**: Cycle 619 verification ran locally on Node `--test` suites (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 35.3% < 90%; not pushed).
+
+### Cycle 620 — `transport-selector.ts` Fallback Cancellation, Occupancy & `negotiatedWireSampleRate` Hygiene (2026-12-25)
+- **Changes**:
+  - `src/lib/mind/voice-live/transport-selector.ts`:
+    - Hardened `onTryAgainExhausted` in `ensurePipecatSession()`: releases `occupancyOwner`, resets `negotiatedWireSampleRate(null)`, stops the exhausted Pipecat session before switching to `xai_realtime`, bumps `startGeneration` and tracks `startInFlightGen` while async fallback `xai.start()` is in flight (so `setPipelineMode()`, `end()`, or `dispose()` during fallback cleanly cancels and tears down late-resolving xAI sessions), and resets `wantActive = false` when fallback fails or when `allowFallback` is false.
+    - Hardened `start()` Pipecat failure/fallback and `xai_realtime` transition paths to clear `pipecatMuted`, reset `negotiatedWireSampleRate(null)`, and release `occupancyOwner` before switching transports.
+    - Hardened `setPipecatWsUrl()` and `setWireSampleRate()` to release `occupancyOwner` when detaching an active `pipecatSession` before `oldSession.stop()` (preventing an occupancy leak when `onState` ignores the detached session and reconnect fails).
+- **Tests & verification**:
+  - Added 2 regression tests in `src/lib/mind/voice-live/transport-selector.test.ts` (`VoiceTransportController fallback & occupancy hygiene (cycle 620)`).
+  - `node --experimental-strip-types --test --test-name-pattern="storage & helpers|^VoiceTransportController$|wireSampleRate storage|hardening \(cycle 508\)|fallback & occupancy hygiene \(cycle 620\)" src/lib/mind/voice-live/transport-selector.test.ts`: **31/31 passed in 0.26 s** (5 suites, 0 failures, 0 skips).
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/live-session.test.ts src/lib/mind/voice-live/pipecat-session.test.ts`: **53/53 passed in 12.51 s** (3 suites, including live WebSocket loopback against `server/pipecat/ws_server.py`, 0 failures, 0 skips).
+  - `node --experimental-strip-types --test src/lib/mind/voice/*.test.ts`: **226/226 passed in 0.74 s** (38 suites, 0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 383.6 ms, `pipecat_ws`: 10.0 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 48.1 ms).
+- **Honest scope note**: Cycle 620 verification ran locally on Node `--test` suites (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 35.5% < 90%; not pushed).

@@ -539,12 +539,16 @@ export class VoiceTransportController {
           if (this.activeTransport !== "pipecat") return;
           this.pipecatMuted = false;
           this.lastPipecatError = reason;
+          this.setNegotiatedWireSampleRate(null);
+          releaseLiveVoiceOccupancy(this.occupancyOwner);
           if (this.deps.allowFallback) {
-            if (!this.wantActive) return;
-            const gen = this.startGeneration;
+            if (!this.wantActive || this.disposed) return;
+            const gen = ++this.startGeneration;
+            this.startInFlightGen = gen;
             this.fallbackReason = reason;
             this.activeTransport = "xai_realtime";
             this.activeMode = "xai_realtime";
+            session.stop();
             this.emitResolution();
             this.handlers.onNotice?.(
               `Pipecat unavailable (${reason}); falling back to xAI Realtime.`,
@@ -554,20 +558,40 @@ export class VoiceTransportController {
               .then(() => xai.start())
               .then(
                 () => {
-                  if ((gen !== this.startGeneration || !this.wantActive) && xai.isActive) {
+                  if (this.startInFlightGen === gen) {
+                    this.startInFlightGen = null;
+                  }
+                  if (
+                    (gen !== this.startGeneration ||
+                      !this.wantActive ||
+                      this.disposed ||
+                      this.xaiSession !== xai ||
+                      this.activeTransport !== "xai_realtime") &&
+                    xai.isActive
+                  ) {
                     xai.end();
+                  } else if (gen === this.startGeneration && !xai.isActive) {
+                    this.wantActive = false;
                   }
                 },
                 (err: unknown) => {
-                  if (gen === this.startGeneration && this.wantActive) {
-                    this.handlers.onError?.(
-                      err instanceof Error ? err.message : String(err),
-                    );
+                  if (this.startInFlightGen === gen) {
+                    this.startInFlightGen = null;
+                  }
+                  if (gen === this.startGeneration) {
+                    const shouldNotify = this.wantActive && !this.disposed;
+                    this.wantActive = false;
+                    if (shouldNotify) {
+                      this.handlers.onError?.(
+                        err instanceof Error ? err.message : String(err),
+                      );
+                    }
                   }
                 },
               );
             return;
           }
+          this.wantActive = false;
           this.handlers.onNotice?.(`Pipecat server busy (${reason}).`);
         },
         onError: (msg) => {
@@ -669,6 +693,10 @@ export class VoiceTransportController {
           return;
         }
 
+        this.pipecatMuted = false;
+        this.setNegotiatedWireSampleRate(null);
+        releaseLiveVoiceOccupancy(this.occupancyOwner);
+
         const reason =
           this.lastPipecatError ??
           `Pipecat WebSocket unavailable (${this.currentPipecatWsUrl})`;
@@ -705,6 +733,9 @@ export class VoiceTransportController {
 
       // xai_realtime requested
       this.pipecatSession?.stop();
+      this.pipecatMuted = false;
+      this.setNegotiatedWireSampleRate(null);
+      releaseLiveVoiceOccupancy(this.occupancyOwner);
       this.activeTransport = "xai_realtime";
       this.activeMode = "xai_realtime";
       this.emitResolution();
@@ -915,6 +946,7 @@ export class VoiceTransportController {
       this.pipecatSession = null;
       oldSession.stop();
     }
+    releaseLiveVoiceOccupancy(this.occupancyOwner);
     this.currentPipecatWsUrl = valid;
     if (wasActiveOnPipecat) {
       await this.start();
@@ -953,6 +985,7 @@ export class VoiceTransportController {
       this.pipecatSession = null;
       oldSession.stop();
     }
+    releaseLiveVoiceOccupancy(this.occupancyOwner);
     if (wasActiveOnPipecat) {
       await this.start();
     }
