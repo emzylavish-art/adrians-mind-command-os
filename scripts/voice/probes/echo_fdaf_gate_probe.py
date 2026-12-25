@@ -42,6 +42,21 @@ def _validate_int(val: Any, name: str, *, min_value: int) -> int:
     return val
 
 
+def _as_float64_1d(val: Any, name: str) -> np.ndarray:
+    if isinstance(val, (str, bytes, bytearray, memoryview)):
+        raise ValueError(f"{name} must be a numeric array, not {type(val).__name__}")
+    raw = np.asarray(val)
+    if raw.dtype == np.bool_:
+        raise ValueError(f"{name} must be numeric, not bool")
+    try:
+        arr = raw.astype(np.float64).ravel()
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{name} must be numeric: {exc}") from exc
+    if not np.all(np.isfinite(arr)):
+        raise ValueError(f"{name} must contain only finite samples")
+    return arr
+
+
 def _resolve_dump_path(raw: str | None = None) -> str:
     val = os.environ.get("VS_ECHO_DUMP_PATH") if raw is None else raw
     if val is None or not str(val).strip():
@@ -86,8 +101,8 @@ def _load_dump(path: str | Path = DEFAULT_DUMP) -> tuple[np.ndarray, np.ndarray]
     for idx, entry in enumerate(dump):
         if not isinstance(entry, (list, tuple)) or len(entry) < 2:
             raise ValueError(f"dump entry {idx} must have at least 2 elements (mic, ref)")
-        m = np.asarray(entry[0], dtype=np.float64).ravel()
-        r = np.asarray(entry[1], dtype=np.float64).ravel()
+        m = _as_float64_1d(entry[0], f"dump entry {idx} mic")
+        r = _as_float64_1d(entry[1], f"dump entry {idx} ref")
         if m.size == 0 or r.size == 0 or m.size != r.size:
             raise ValueError(f"dump entry {idx} has invalid mic/ref lengths: {m.size}, {r.size}")
         mics.append(m)
@@ -120,7 +135,7 @@ def ir(rt60: float) -> np.ndarray:
 
 def fe(x: np.ndarray, frame_size: int = B) -> np.ndarray:
     fs = _validate_int(frame_size, "frame_size", min_value=1)
-    arr = np.asarray(x, dtype=np.float64).ravel()
+    arr = _as_float64_1d(x, "x")
     n = arr.size // fs
     if n == 0:
         return np.empty(0, dtype=np.float64)
@@ -156,10 +171,8 @@ def fdaf_gate(
         raise ValueError(f"mu must be in (0, 2], got {mu!r}")
     warm_i = _validate_int(warm, "warm", min_value=0)
     validated_ths = [_validate_finite(th, "threshold") for th in ths]
-    m_arr = np.asarray(m, dtype=np.float64).ravel()
-    r_arr = np.asarray(ref, dtype=np.float64).ravel()
-    if not np.all(np.isfinite(m_arr)) or not np.all(np.isfinite(r_arr)):
-        raise ValueError("m and ref must contain only finite samples")
+    m_arr = _as_float64_1d(m, "m")
+    r_arr = _as_float64_1d(ref, "ref")
 
     P = max(1, int(math.ceil(tail_f * 16.0 / B)))
     N = min(m_arr.size, r_arr.size) // B

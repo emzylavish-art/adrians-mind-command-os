@@ -26,6 +26,21 @@ def _validate_finite(val: Any, name: str) -> float:
     return out
 
 
+def _as_float64_1d(val: Any, name: str) -> np.ndarray:
+    if isinstance(val, (str, bytes, bytearray, memoryview)):
+        raise ValueError(f"{name} must be a numeric array, not {type(val).__name__}")
+    raw = np.asarray(val)
+    if raw.dtype == np.bool_:
+        raise ValueError(f"{name} must be numeric, not bool")
+    try:
+        arr = raw.astype(np.float64).ravel()
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{name} must be numeric: {exc}") from exc
+    if not np.all(np.isfinite(arr)):
+        raise ValueError(f"{name} must contain only finite samples")
+    return arr
+
+
 def _resolve_dump_path(raw: str | None = None) -> str:
     val = os.environ.get("VS_ECHO_DUMP_PATH") if raw is None else raw
     if val is None or not str(val).strip():
@@ -90,12 +105,10 @@ def _load_dump(path: str | Path = DEFAULT_DUMP) -> tuple[list[tuple[np.ndarray, 
     for idx, entry in enumerate(raw):
         if not isinstance(entry, (list, tuple)) or len(entry) < 2:
             raise ValueError(f"dump entry {idx} must have at least 2 elements (mic, ref)")
-        m = np.asarray(entry[0], dtype=np.float64).ravel()
-        r = np.asarray(entry[1], dtype=np.float64).ravel()
+        m = _as_float64_1d(entry[0], f"dump entry {idx} mic")
+        r = _as_float64_1d(entry[1], f"dump entry {idx} ref")
         if m.size != B or r.size != B:
             raise ValueError(f"dump entry {idx} must have {B}-sample mic and ref frames, got {m.size}, {r.size}")
-        if not np.all(np.isfinite(m)) or not np.all(np.isfinite(r)):
-            raise ValueError(f"dump entry {idx} contains non-finite samples")
         frames.append((m, r))
     mic = np.concatenate([m for m, _ in frames])
     ref = np.concatenate([r for _, r in frames])
@@ -117,11 +130,15 @@ def run(
     hist_f = _validate_finite(hist_ms, "hist_ms")
     if hist_f <= 0:
         raise ValueError(f"hist_ms must be finite and > 0, got {hist_ms!r}")
-    mic_arr = np.asarray(mic, dtype=np.float64).ravel()
-    ref_arr = np.asarray(ref, dtype=np.float64).ravel()
-    if not np.all(np.isfinite(mic_arr)) or not np.all(np.isfinite(ref_arr)):
-        raise ValueError("mic and ref must contain only finite samples")
-    N = len(frames)
+    if isinstance(frames, (str, bytes, bytearray, memoryview)):
+        raise ValueError("frames must be a sequence of (mic, ref) tuples, not str/bytes")
+    try:
+        frame_list = list(frames)
+    except TypeError as exc:
+        raise ValueError(f"frames must be iterable, got {type(frames).__name__}") from exc
+    mic_arr = _as_float64_1d(mic, "mic")
+    ref_arr = _as_float64_1d(ref, "ref")
+    N = len(frame_list)
     if mic_arr.size < N * B or ref_arr.size < N * B:
         raise ValueError(f"mic ({mic_arr.size}) and ref ({ref_arr.size}) must have at least {N * B} samples for {N} frames")
 
@@ -157,11 +174,11 @@ def run(
             if rho > th_f:
                 out = mf * 0.1
         if n >= 3:
-            entry_prev = frames[n - 3]
+            entry_prev = frame_list[n - 3]
             if not isinstance(entry_prev, (list, tuple)) or len(entry_prev) < 2:
                 raise ValueError(f"frame {n - 3} must have at least 2 elements (mic, ref)")
-            prev_r = np.asarray(entry_prev[1], dtype=np.float64).ravel()
-            if prev_r.size != B or not np.all(np.isfinite(prev_r)):
+            prev_r = _as_float64_1d(entry_prev[1], f"frame {n - 3} ref")
+            if prev_r.size != B:
                 raise ValueError(f"frame {n - 3} ref must be finite and {B} samples long")
             if _safe_norm(prev_r) > 1e3:
                 st = _safe_residual_ratio(mf, prev_r)

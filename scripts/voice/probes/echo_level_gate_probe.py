@@ -41,6 +41,21 @@ def _validate_int(val: Any, name: str, *, min_value: int) -> int:
     return val
 
 
+def _as_float64_1d(val: Any, name: str) -> np.ndarray:
+    if isinstance(val, (str, bytes, bytearray, memoryview)):
+        raise ValueError(f"{name} must be a numeric array, not {type(val).__name__}")
+    raw = np.asarray(val)
+    if raw.dtype == np.bool_:
+        raise ValueError(f"{name} must be numeric, not bool")
+    try:
+        arr = raw.astype(np.float64).ravel()
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{name} must be numeric: {exc}") from exc
+    if not np.all(np.isfinite(arr)):
+        raise ValueError(f"{name} must contain only finite samples")
+    return arr
+
+
 def _resolve_dump_path(raw: str | None = None) -> str:
     val = os.environ.get("VS_ECHO_DUMP_PATH") if raw is None else raw
     if val is None or not str(val).strip():
@@ -85,8 +100,8 @@ def _load_dump(path: str | Path = DEFAULT_DUMP) -> tuple[np.ndarray, np.ndarray]
     for idx, entry in enumerate(dump):
         if not isinstance(entry, (list, tuple)) or len(entry) < 2:
             raise ValueError(f"dump entry {idx} must have at least 2 elements (mic, ref)")
-        m = np.asarray(entry[0], dtype=np.float64).ravel()
-        r = np.asarray(entry[1], dtype=np.float64).ravel()
+        m = _as_float64_1d(entry[0], f"dump entry {idx} mic")
+        r = _as_float64_1d(entry[1], f"dump entry {idx} ref")
         if m.size == 0 or r.size == 0 or m.size != r.size:
             raise ValueError(f"dump entry {idx} has invalid mic/ref lengths: {m.size}, {r.size}")
         mics.append(m)
@@ -119,7 +134,7 @@ def ir(rt60: float) -> np.ndarray:
 
 def fe(x: np.ndarray, frame_size: int = B) -> np.ndarray:
     fs = _validate_int(frame_size, "frame_size", min_value=1)
-    arr = np.asarray(x, dtype=np.float64).ravel()
+    arr = _as_float64_1d(x, "x")
     n = arr.size // fs
     if n == 0:
         return np.empty(0, dtype=np.float64)
@@ -141,10 +156,8 @@ def corr_gate(m: np.ndarray, ref: np.ndarray, th: float = 0.6, L: int = 3200, H:
     th_f = _validate_finite(th, "th")
     L_i = _validate_int(L, "L", min_value=0)
     H_i = _validate_int(H, "H", min_value=1)
-    m_arr = np.asarray(m, dtype=np.float64).ravel()
-    r_arr = np.asarray(ref, dtype=np.float64).ravel()
-    if not np.all(np.isfinite(m_arr)) or not np.all(np.isfinite(r_arr)):
-        raise ValueError("m and ref must contain only finite samples")
+    m_arr = _as_float64_1d(m, "m")
+    r_arr = _as_float64_1d(ref, "ref")
     N = min(m_arr.size, r_arr.size) // B
     g = np.zeros(N, dtype=bool)
     min_m_norm = math.sqrt(B) * 100.0
@@ -174,10 +187,8 @@ def level_gate(m: np.ndarray, ref: np.ndarray, K: float, tau_ms: float, lag_fr: 
     if tau_f <= 0:
         raise ValueError(f"tau_ms must be finite and > 0, got {tau_ms!r}")
     lag_i = _validate_int(lag_fr, "lag_fr", min_value=0)
-    m_arr = np.asarray(m, dtype=np.float64).ravel()
-    r_arr = np.asarray(ref, dtype=np.float64).ravel()
-    if not np.all(np.isfinite(m_arr)) or not np.all(np.isfinite(r_arr)):
-        raise ValueError("m and ref must contain only finite samples")
+    m_arr = _as_float64_1d(m, "m")
+    r_arr = _as_float64_1d(ref, "ref")
 
     R = fe(r_arr)
     M = fe(m_arr)

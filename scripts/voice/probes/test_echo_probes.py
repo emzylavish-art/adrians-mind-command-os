@@ -347,8 +347,68 @@ def test_cycle633_echo_dump_erle_sweep_bool_and_generator_guards(tmp_path: Path)
         pickle.dump(bool_frames, fh)
     with pytest.raises(ValueError, match="bool"):
         erle_mod._load_dump(bad_dump)
+def test_cycle634_echo_probes_bool_str_and_generator_guards(tmp_path: Path):
+    bool_vec = np.array([True, False] * 160)
+    zero_vec = np.zeros(320, dtype=np.float64)
+    bool_dump = tmp_path / "bool_dump.pkl"
+    with bool_dump.open("wb") as fh:
+        pickle.dump([(bool_vec, zero_vec)], fh)
 
-    # Generator input works cleanly when indexing frames[n - 3]
+    all_five = (
+        "echo_dump_corr_gate_sweep",
+        "echo_doubletalk_reverb_probe",
+        "echo_fdaf_gate_probe",
+        "echo_level_gate_probe",
+        "echo_reverb_aware_gate_probe",
+    )
+    for name in all_five:
+        mod = _load(name)
+        with pytest.raises(ValueError, match="bool"):
+            mod._load_dump(bool_dump)
+
+    # echo_dump_corr_gate_sweep.run: reject str/bytes frames, bool mic/ref/prev_r, accept generator frames
+    corr_mod = _load("echo_dump_corr_gate_sweep")
+    mic5 = np.full(320 * 5, 500.0, dtype=np.float64)
+    ref5 = np.full(320 * 5, 2000.0, dtype=np.float64)
+    with pytest.raises(ValueError, match="frames"):
+        corr_mod.run(0.5, "not-frames", mic5, ref5)
+    with pytest.raises(ValueError, match="frames"):
+        corr_mod.run(0.5, b"not-frames", mic5, ref5)
+    with pytest.raises(ValueError, match="bool"):
+        corr_mod.run(0.5, [(zero_vec, zero_vec)], bool_vec, zero_vec)
+    with pytest.raises(ValueError, match="bool"):
+        corr_mod.run(0.5, [(zero_vec, bool_vec)] * 4, mic5[: 320 * 4], ref5[: 320 * 4])
     gen_frames = ((np.full(320, 500.0), np.full(320, 2000.0)) for _ in range(5))
-    summary = erle_mod.run(_PassThroughGuard(), gen_frames)
-    assert "echo" in summary
+    summary = corr_mod.run(0.5, gen_frames, mic5, ref5)
+    assert "echo-only" in summary
+
+    # fe() and gate/wiener helpers reject bool and str/bytes
+    dt_mod = _load("echo_doubletalk_reverb_probe")
+    with pytest.raises(ValueError, match="bool"):
+        dt_mod.fe(bool_vec)
+    with pytest.raises(ValueError, match="numeric"):
+        dt_mod.fe("not-audio")
+    with pytest.raises(ValueError, match="bool"):
+        dt_mod.gate_frames(bool_vec, zero_vec, 0.5)
+
+    fdaf_mod = _load("echo_fdaf_gate_probe")
+    with pytest.raises(ValueError, match="bool"):
+        fdaf_mod.fe(bool_vec)
+    with pytest.raises(ValueError, match="bool"):
+        fdaf_mod.fdaf_gate(bool_vec, zero_vec, (0.5,), 200)
+
+    lvl_mod = _load("echo_level_gate_probe")
+    with pytest.raises(ValueError, match="bool"):
+        lvl_mod.fe(bool_vec)
+    with pytest.raises(ValueError, match="bool"):
+        lvl_mod.corr_gate(bool_vec, zero_vec)
+    with pytest.raises(ValueError, match="bool"):
+        lvl_mod.level_gate(bool_vec, zero_vec, 0.5, 50.0)
+
+    rev_mod = _load("echo_reverb_aware_gate_probe")
+    with pytest.raises(ValueError, match="bool"):
+        rev_mod.fe(bool_vec)
+    with pytest.raises(ValueError, match="bool"):
+        rev_mod.wiener(bool_vec, zero_vec, 320, nfft=64, hop=32, taps=32)
+    with pytest.raises(ValueError, match="bool"):
+        rev_mod.gate(zero_vec, zero_vec, bool_vec, 0.5, 0)

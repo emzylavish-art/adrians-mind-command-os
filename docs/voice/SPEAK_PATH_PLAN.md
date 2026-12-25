@@ -4856,3 +4856,16 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_standalone_probes.py scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py scripts/voice/probes/test_echo_probes.py scripts/voice/probes/test_dry_construct_and_ws_probes.py scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_live_xai_realtime_probe.py server/xai_realtime/test_adapter.py`: **87 passed** (0 failures, 0 skips).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 408.7 ms, `pipecat_ws`: 11.7 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 52.0 ms).
 - **Honest scope note**: Cycle 633 verification ran locally on pytest suites (in-process validation & source guardrails, no network) and `dry_construct_all.py`; live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 38.3% < 90%; not pushed).
+
+### Cycle 634 (20261225T085618Z) — Harden Remaining `echo_*.py` Probes (`_as_float64_1d` Bool/Str Guards & Generator Frames)
+- **Scope**: Audited and hardened the 5 remaining offline echo-gate sweep/probe modules under `scripts/voice/probes/`:
+  - `echo_dump_corr_gate_sweep.py`:
+    - Added `_as_float64_1d()` rejecting `str`/`bytes`/`bytearray`/`memoryview`, `bool`-dtype arrays, non-numeric values, and non-finite samples; applied to `_load_dump()` and `run()` (`mic`, `ref`, `prev_r`).
+    - Rejected `str`/`bytes` `frames` in `run()` and materialized iterable `frames` via `list(frames)` so generator inputs work cleanly when indexing `frame_list[n - 3]`.
+  - `echo_doubletalk_reverb_probe.py`, `echo_fdaf_gate_probe.py`, `echo_level_gate_probe.py`, `echo_reverb_aware_gate_probe.py`:
+    - Added `_as_float64_1d()` and applied it across `_load_dump()`, `fe()`, `gate_frames()`, `fdaf_gate()`, `corr_gate()`, `level_gate()`, `wiener()`, and `gate()` so `bool`-dtype arrays, `str`/`bytes`, and non-finite samples are rejected consistently.
+- **Tests & verification**:
+  - Added `test_cycle634_echo_probes_bool_str_and_generator_guards` in `scripts/voice/probes/test_echo_probes.py`.
+  - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_echo_probes.py scripts/voice/probes/test_standalone_probes.py scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py scripts/voice/probes/test_dry_construct_and_ws_probes.py scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_live_xai_realtime_probe.py server/xai_realtime/test_adapter.py`: **88 passed** (0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 461.6 ms, `pipecat_ws`: 15.5 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 62.6 ms).
+- **Honest scope note**: Cycle 634 verification ran locally on pytest suites (in-process validation & source guardrails, no network) and `dry_construct_all.py`; live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 38.7% < 90%; not pushed).
