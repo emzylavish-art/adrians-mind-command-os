@@ -496,3 +496,58 @@ def test_cycle643_close_preserves_front_stop_and_handles_all_stop_queue():
         assert b2.events == []
 
     asyncio.run(main())
+
+
+def test_cycle685_next_event_requeues_completed_get_on_cancel():
+    class RecBridge:
+        def __init__(self):
+            self.events = []
+
+        async def handle_speak_event(self, ev):
+            self.events.append(dict(ev))
+            return ev.get("type") == "bargein"
+
+    async def main():
+        b = RecBridge()
+        feeder = SpeakStateBusFeeder(b)
+        until = asyncio.Event()
+
+        # Enqueue an item before starting _next_event so get_task completes immediately,
+        # then cancel the outer task before it yields back; the dequeued item must be requeued.
+        assert feeder.publish({"type": "bargein", "tag": "preserved"}) is True
+        task = asyncio.create_task(feeder._next_event(until))
+        # Let get_task finish its get() from the queue, then cancel the outer task
+        await asyncio.sleep(0)
+        if not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        else:
+            # If task already returned before cancel, push it back to test cancellation explicitly via monkeypatch
+            ev = task.result()
+            assert ev is not None and ev["tag"] == "preserved"
+            feeder.queue.put_nowait(ev)
+            orig_wait = asyncio.wait
+
+            async def cancelling_wait(fs, **kwargs):
+                done, pending = await orig_wait(fs, **kwargs)
+                raise asyncio.CancelledError()
+
+            asyncio.wait = cancelling_wait  # type: ignore[assignment]
+            try:
+                try:
+                    await feeder._next_event(until)
+                except asyncio.CancelledError:
+                    pass
+            finally:
+                asyncio.wait = orig_wait  # type: ignore[assignment]
+
+        # The dequeued bargein event must still be delivered on the next run()
+        feeder.close()
+        await asyncio.wait_for(feeder.run(), timeout=1.0)
+        assert [e["tag"] for e in b.events] == ["preserved"]
+        assert feeder.handled == 1 and feeder.interrupts == 1
+
+    asyncio.run(main())

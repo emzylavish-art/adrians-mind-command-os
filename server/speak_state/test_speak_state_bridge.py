@@ -546,6 +546,48 @@ def test_cycle678_reset_watermark_on_set_mode_teardown_and_emit_guard():
 
     asyncio.run(_run())
 
+def test_cycle685_disconnect_and_mode_switch_do_not_spuriously_announce_old_mode():
+    import asyncio
+    from pipecat.frames.frames import InterruptionFrame, TTSStartedFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def _run():
+        emitted: list[dict] = []
+
+        async def fake_push(frame, direction=FrameDirection.DOWNSTREAM):
+            pass
+
+        # 1. Disconnect InterruptionFrame on an unannounced bridge must not emit pipeline.mode
+        b1 = SpeakStateBridge(emit=emitted.append, mode="pipecat")
+        b1.push_frame = fake_push
+        b1.state.utterance_id = "utt-stale"
+        f_disc = InterruptionFrame()
+        f_disc.metadata["source"] = "disconnect"
+        await b1.process_frame(f_disc, FrameDirection.DOWNSTREAM)
+        assert emitted == []
+        assert b1._announced is False
+        assert b1.state.utterance_id is None
+
+        # 2. mode_switch InterruptionFrame on an unannounced bridge must emit ONLY the new mode
+        b2 = SpeakStateBridge(emit=emitted.append, mode="pipecat")
+        b2.push_frame = fake_push
+        f_sw = InterruptionFrame()
+        f_sw.metadata.update({"source": "mode_switch", "mode": "whisper_loop"})
+        await b2.process_frame(f_sw, FrameDirection.DOWNSTREAM)
+        assert emitted == [{"type": "pipeline.mode", "mode": "whisper_loop"}]
+        assert b2.mode == "whisper_loop"
+        assert b2._announced is True
+
+        # Subsequent normal frame does not duplicate mode announcement
+        await b2.process_frame(TTSStartedFrame(context_id="utt-1"), FrameDirection.DOWNSTREAM)
+        assert emitted == [
+            {"type": "pipeline.mode", "mode": "whisper_loop"},
+            {"type": "tts.start", "utterance_id": "utt-1"},
+        ]
+
+    asyncio.run(_run())
+
+
 if __name__ == "__main__":
     import sys
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

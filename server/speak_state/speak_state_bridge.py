@@ -239,8 +239,6 @@ class SpeakStateBridge(FrameProcessor):
             self.state.reset()
             await self.push_frame(frame, direction)
             return
-        if not self._announced:
-            self.announce_mode()
         if isinstance(frame, InterruptionFrame):
             meta = _frame_metadata(frame)
             source = meta.get("source")
@@ -257,6 +255,11 @@ class SpeakStateBridge(FrameProcessor):
                 return
             if source == "disconnect":
                 self._reset_gen += 1
+                self.state.reset()
+                await self.push_frame(frame, direction)
+                return
+        if not self._announced:
+            self.announce_mode()
         if direction == FrameDirection.DOWNSTREAM or isinstance(frame, InterruptionFrame):
             ev = self.state.frame_to_inbound(frame)
             if ev is not None and callable(self.emit):

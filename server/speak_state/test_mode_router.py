@@ -533,3 +533,36 @@ def test_cycle678_async_on_speak_event_closes_generator_on_concurrent_reset():
         assert primed_closed == [True]
 
     asyncio.run(go())
+
+
+def test_cycle685_mutated_non_callable_emit_and_send_do_not_crash():
+    class SimpleAdapter:
+        def on_speak_event(self, ev):
+            if ev.get("type") == "bargein":
+                return [{"type": "response.cancel"}]
+            return []
+
+        def reset(self):
+            pass
+
+    class SimpleBridge:
+        async def handle_speak_event(self, ev):
+            return ev.get("type") == "bargein"
+
+        def reset(self):
+            pass
+
+    async def go():
+        r = SpeakModeRouter(
+            {"pipecat": SimpleBridge(), "xai_realtime": SimpleAdapter()},
+            "xai_realtime",
+        )
+        r.emit = None  # type: ignore[assignment]
+        r.send = None  # type: ignore[assignment]
+        r.announce_mode()
+        assert await r.handle({"type": "bargein"}) is True
+        assert await r.set_mode("pipecat") is True
+        assert r.mode == "pipecat"
+        assert r.switches == 1
+
+    asyncio.run(go())

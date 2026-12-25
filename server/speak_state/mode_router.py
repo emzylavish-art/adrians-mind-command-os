@@ -53,7 +53,8 @@ class SpeakModeRouter:
 
     def announce_mode(self) -> None:
         """Emit the current pipeline.mode (e.g. on client connect/reconnect)."""
-        self.emit(mode_event(self.mode))
+        if callable(self.emit):
+            self.emit(mode_event(self.mode))
 
     def reset(self, *, reannounce: bool = False) -> None:
         """Clear per-session state on every target on client disconnect/reconnect.
@@ -125,9 +126,10 @@ class SpeakModeRouter:
             for msg in msgs:
                 if self._reset_gen != gen:
                     return False
-                r = self.send(msg)
-                if inspect.isawaitable(r):
-                    await r
+                if callable(self.send):
+                    r = self.send(msg)
+                    if inspect.isawaitable(r):
+                        await r
                 if self._reset_gen != gen:
                     return False
                 if isinstance(msg, dict) and msg.get("type") == "response.cancel":
@@ -167,5 +169,5 @@ class SpeakModeRouter:
                     reset_fn()
             self.mode = mode
             self.switches += 1
-            self.emit(mode_event(mode))
+            self.announce_mode()
             return cut

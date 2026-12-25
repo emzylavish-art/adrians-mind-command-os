@@ -202,6 +202,8 @@ class SpeakStateBusFeeder:
                 if not t.done():
                     t.cancel()
             await asyncio.gather(get_task, stop_task, return_exceptions=True)
+            if get_task.done() and not get_task.cancelled() and get_task.exception() is None:
+                self._requeued.appendleft(get_task.result())
             raise
 
     async def run(self, until: Optional[asyncio.Event] = None) -> None:

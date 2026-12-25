@@ -5250,3 +5250,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python -m pytest -q scripts/voice/probes/test_core_probes.py server/speak_state/test_bus_feeder.py server/speak_state/test_mode_router.py`: **54 passed** (0 failures, 1.47 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 437.6 ms, `pipecat_ws`: 14.2 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 94.4 ms).
 - **Honest scope note**: Cycle 684 verification ran locally on Python/pytest unit suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 49.4% < 90%; not pushed).
+
+### Cycle 685 — Harden Speak State Bus Feeder Cancel Requeue, Bridge Pre-Announce Ordering & Mode Router Callback Guards (2026-12-25)
+- **Changes**:
+  - **Bus feeder (`server/speak_state/bus_feeder.py`)**:
+    - In `SpeakStateBusFeeder._next_event()`, added a cancellation requeue guard inside `except BaseException:` so if `get_task` already dequeued an event (including `STOP` or live barge-in) before cancellation landed, the event is pushed back onto `_requeued` instead of being silently dropped.
+  - **Speak State bridge (`server/speak_state/speak_state_bridge.py`)**:
+    - In `SpeakStateBridge.process_frame()`, moved `InterruptionFrame` handling for `source == "mode_switch"` and `source == "disconnect"` ahead of the lazy `if not self._announced: self.announce_mode()` check so disconnect frames never spuriously emit `pipeline.mode` on an unannounced bridge and `mode_switch` frames emit only the target mode instead of old-then-new.
+  - **Mode router (`server/speak_state/mode_router.py`)**:
+    - Guarded `announce_mode()` with `if callable(self.emit):` (and routed `set_mode()` through `announce_mode()`) and guarded `_deliver()` with `if callable(self.send):` so mutated/cleared callbacks cannot crash routing or mode switching.
+- **Tests & verification**:
+  - Added `test_cycle685_next_event_requeues_completed_get_on_cancel` (`server/speak_state/test_bus_feeder.py`), `test_cycle685_disconnect_and_mode_switch_do_not_spuriously_announce_old_mode` (`server/speak_state/test_speak_state_bridge.py`), and `test_cycle685_mutated_non_callable_emit_and_send_do_not_crash` (`server/speak_state/test_mode_router.py`).
+  - `server/pipecat/.venv/bin/python -m pytest -q server/speak_state/ scripts/voice/probes/test_core_probes.py`: **75 passed** (0 failures, 1.33 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 413.9 ms, `pipecat_ws`: 10.8 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 58.1 ms).
+- **Honest scope note**: Cycle 685 verification ran locally on Python/pytest unit suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 49.6% < 90%; not pushed).
+
