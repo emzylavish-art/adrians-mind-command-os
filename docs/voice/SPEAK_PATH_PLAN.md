@@ -5225,3 +5225,22 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test scripts/voice/voice-shell-scripts.test.mjs scripts/voice/voice-scripts.test.mjs`: **23 passed** (0 failures, 0 skips).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 482.2 ms, `pipecat_ws`: 13.3 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 70.2 ms).
 - **Honest scope note**: Cycle 657 verification ran locally on Node unit tests, syntax checks, and `dry_construct_all.py` (no live network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 44.1% < 90%; not pushed).
+
+### Cycle 658 (2026-12-25) — Harden Live Voice Hook Config, Secret Minter & Unmount Guards
+- **Transport storage & hook helper hardening (`src/lib/mind/voice-live/transport-selector.ts`)**:
+  - Validated `mode` in `writeStoredPipelineMode()` via `isValidPipelineMode()` (defaulting invalid runtime values to `"xai_realtime"` instead of persisting garbage to storage).
+  - Guarded runtime `fallback` arguments in `readStoredPipelineMode()`, `sanitizePipecatWsUrl()`, `readStoredPipecatWsUrl()`, and `readStoredPipecatWireSampleRate()` so invalid fallbacks cannot leak unsafe values.
+  - Added `resolveInitialLiveVoiceConfig(options, storage)` to sanitize `pipelineMode`, `pipecatWsUrl`, and `wireSampleRate` option overrides with safe fallback to stored config.
+  - Added `createSafeVoiceSecretMinter(fetchSecret)` to enforce pre/post/catch `AbortSignal` cancellation, reject blank/whitespace/control/comma-containing WS tokens, and normalize non-finite or non-positive `expiresAt` values to `0`.
+- **React hook lifecycle hardening (`src/lib/mind/voice-live/use-live-voice-session.ts`)**:
+  - Adopted `resolveInitialLiveVoiceConfig()` and `createSafeVoiceSecretMinter()` inside `useLiveVoiceSession()`.
+  - Added `mountedRef.current` guards in `pressMic`, `start`, `end`, `toggleMute`, `setMuted`, `toggleSpeaker`, and `setOutputVolume` so stale post-unmount callbacks cannot instantiate undisposed `VoiceTransportController` / `AudioContext` / WebSocket instances or call `setState` after unmount.
+  - Propagated the validated `saved` mode returned by `writeStoredPipelineMode()` into `ensureSession().setPipelineMode(saved)` and guarded `typeof document === "undefined"` in both `useEffect` hooks.
+- **Tests**:
+  - Added `src/lib/mind/voice-live/use-live-voice-session.test.ts` (4 tests covering storage/fallback validation, `resolveInitialLiveVoiceConfig`, `createSafeVoiceSecretMinter`, and `use-live-voice-session.ts` source invariants).
+- **Verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/use-live-voice-session.test.ts`: **4 passed** (0 failures, 0 skips).
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/transport-selector.test.ts`: **54 passed** (0 failures, 0 skips, including live `ws_server.py --real-local` loopback suites).
+  - `node --test scripts/voice/voice-shell-scripts.test.mjs scripts/voice/voice-scripts.test.mjs`: **23 passed** (0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 428.5 ms, `pipecat_ws`: 10.4 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 49.5 ms).
+- **Honest scope note**: Cycle 658 verification ran locally on Node/TypeScript unit tests (including local `ws_server.py --real-local` loopback suites) and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 44.2% < 90%; not pushed).

@@ -4,12 +4,14 @@
  * (LiveVoiceSession) behind a single controller with honest fallback reporting.
  */
 
+import { formatVoiceClientError } from "../voice/errors.ts";
 import { getVoiceMode } from "../voice/mode-store.ts";
 import { readStoredVoiceChoice } from "../voice/voices.ts";
 import {
   LiveVoiceSession,
   type LiveSessionDeps,
   type LiveSessionHandlers,
+  type MintSecretResult,
 } from "./live-session.ts";
 import {
   DEFAULT_PIPECAT_SAMPLE_RATE,
@@ -70,11 +72,12 @@ export function readStoredPipelineMode(
   storage?: Pick<Storage, "getItem"> | null,
   fallback: PipelineMode = "xai_realtime",
 ): PipelineMode {
+  const safeFallback: PipelineMode = isValidPipelineMode(fallback) ? fallback : "xai_realtime";
   try {
     const raw = storage?.getItem(PIPELINE_MODE_STORAGE_KEY);
-    return isValidPipelineMode(raw) ? raw : fallback;
+    return isValidPipelineMode(raw) ? raw : safeFallback;
   } catch {
-    return fallback;
+    return safeFallback;
   }
 }
 
@@ -82,45 +85,53 @@ export function writeStoredPipelineMode(
   mode: PipelineMode,
   storage?: Pick<Storage, "setItem"> | null,
 ): PipelineMode {
+  const valid: PipelineMode = isValidPipelineMode(mode) ? mode : "xai_realtime";
   try {
-    storage?.setItem(PIPELINE_MODE_STORAGE_KEY, mode);
+    storage?.setItem(PIPELINE_MODE_STORAGE_KEY, valid);
   } catch {
     /* private mode */
   }
-  return mode;
+  return valid;
 }
 
 const CONTROL_AND_BIDI_RE =
   /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+const INVALID_WS_TOKEN_RE = /[\u0000-\u001f\u007f\s,]/;
+
+function isSafeWsUrl(raw: unknown): raw is string {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed || CONTROL_AND_BIDI_RE.test(trimmed)) return false;
+  if (!/^wss?:\/\//i.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") return false;
+    if (!parsed.hostname) return false;
+    if (parsed.username || parsed.password) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function sanitizePipecatWsUrl(
   raw: unknown,
   fallback: string = DEFAULT_PIPECAT_WS_URL,
 ): string {
-  if (typeof raw !== "string") return fallback;
-  const trimmed = raw.trim();
-  if (!trimmed || CONTROL_AND_BIDI_RE.test(trimmed)) return fallback;
-  if (!/^wss?:\/\//i.test(trimmed)) return fallback;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") return fallback;
-    if (!parsed.hostname) return fallback;
-    if (parsed.username || parsed.password) return fallback;
-    return trimmed;
-  } catch {
-    return fallback;
-  }
+  const safeFallback = isSafeWsUrl(fallback) ? fallback.trim() : DEFAULT_PIPECAT_WS_URL;
+  return isSafeWsUrl(raw) ? raw.trim() : safeFallback;
 }
 
 export function readStoredPipecatWsUrl(
   storage?: Pick<Storage, "getItem"> | null,
   fallback: string = DEFAULT_PIPECAT_WS_URL,
 ): string {
+  const safeFallback = sanitizePipecatWsUrl(fallback, DEFAULT_PIPECAT_WS_URL);
   try {
     const raw = storage?.getItem(PIPECAT_WS_URL_STORAGE_KEY);
-    return sanitizePipecatWsUrl(raw, fallback);
+    return sanitizePipecatWsUrl(raw, safeFallback);
   } catch {
-    return fallback;
+    return safeFallback;
   }
 }
 
@@ -145,14 +156,74 @@ export function readStoredPipecatWireSampleRate(
   storage?: Pick<Storage, "getItem"> | null,
   fallback: PipecatWireSampleRate = DEFAULT_PIPECAT_SAMPLE_RATE,
 ): PipecatWireSampleRate {
+  const safeFallback: PipecatWireSampleRate = isValidPipecatWireSampleRate(fallback)
+    ? fallback
+    : DEFAULT_PIPECAT_SAMPLE_RATE;
   try {
     const raw = storage?.getItem(PIPECAT_WIRE_SAMPLE_RATE_STORAGE_KEY)?.trim();
-    if (!raw) return fallback;
+    if (!raw) return safeFallback;
     const parsed = Number(raw);
-    return isValidPipecatWireSampleRate(parsed) ? parsed : fallback;
+    return isValidPipecatWireSampleRate(parsed) ? parsed : safeFallback;
   } catch {
-    return fallback;
+    return safeFallback;
   }
+}
+
+export function resolveInitialLiveVoiceConfig(
+  options: {
+    pipelineMode?: unknown;
+    pipecatWsUrl?: unknown;
+    wireSampleRate?: unknown;
+  } = {},
+  storage?: Pick<Storage, "getItem"> | null,
+): {
+  pipelineMode: PipelineMode;
+  pipecatWsUrl: string;
+  wireSampleRate: PipecatWireSampleRate;
+} {
+  const storedMode = readStoredPipelineMode(storage);
+  const storedWsUrl = readStoredPipecatWsUrl(storage);
+  const storedRate = readStoredPipecatWireSampleRate(storage);
+  return {
+    pipelineMode: isValidPipelineMode(options.pipelineMode) ? options.pipelineMode : storedMode,
+    pipecatWsUrl: sanitizePipecatWsUrl(options.pipecatWsUrl, storedWsUrl),
+    wireSampleRate: isValidPipecatWireSampleRate(options.wireSampleRate)
+      ? options.wireSampleRate
+      : storedRate,
+  };
+}
+
+export function createSafeVoiceSecretMinter(
+  fetchSecret: () => Promise<unknown>,
+): LiveSessionDeps["mintSecret"] {
+  return async (signal?: AbortSignal): Promise<MintSecretResult> => {
+    try {
+      if (signal?.aborted) return { ok: false, error: "Voice start canceled." };
+      const secret = await fetchSecret();
+      if (signal?.aborted) return { ok: false, error: "Voice start canceled." };
+      if (!secret || typeof secret !== "object" || Array.isArray(secret) || !("ok" in secret)) {
+        return { ok: false, error: formatVoiceClientError(secret) };
+      }
+      const record = secret as { ok?: unknown; value?: unknown; expiresAt?: unknown };
+      if (record.ok !== true) {
+        return { ok: false, error: formatVoiceClientError(secret) };
+      }
+      const value = typeof record.value === "string" ? record.value.trim() : "";
+      if (!value || INVALID_WS_TOKEN_RE.test(value)) {
+        return { ok: false, error: "Voice secret service returned no token." };
+      }
+      const expiresAt =
+        typeof record.expiresAt === "number" &&
+        Number.isFinite(record.expiresAt) &&
+        record.expiresAt > 0
+          ? record.expiresAt
+          : 0;
+      return { ok: true, value, expiresAt };
+    } catch (caught) {
+      if (signal?.aborted) return { ok: false, error: "Voice start canceled." };
+      return { ok: false, error: formatVoiceClientError(caught) };
+    }
+  };
 }
 
 export function writeStoredPipecatWireSampleRate(

@@ -7,16 +7,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createVoiceClientSecret } from "../server.ts";
 import { getVoiceMode } from "../voice/mode-store.ts";
 import { readStoredVoiceChoice } from "../voice/voices.ts";
-import { formatVoiceClientError } from "../voice/errors.ts";
-import type { LiveSessionDeps, MintSecretResult } from "./live-session.ts";
+import type { LiveSessionDeps } from "./live-session.ts";
 import type { PipelineMode } from "./pipecat-session.ts";
 import {
   VoiceTransportController,
+  createSafeVoiceSecretMinter,
   createSessionConfigCoordinator,
   probePipecatWsHealth,
-  readStoredPipecatWireSampleRate,
-  readStoredPipecatWsUrl,
-  readStoredPipelineMode,
+  resolveInitialLiveVoiceConfig,
   transportForPipelineMode,
   writeStoredPipecatWireSampleRate,
   writeStoredPipecatWsUrl,
@@ -65,22 +63,17 @@ export type UseLiveVoiceSessionOptions = {
 };
 
 export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
-  const initialMode: PipelineMode =
-    options.pipelineMode ??
-    readStoredPipelineMode(getSafeLocalStorage());
+  const initialConfig = resolveInitialLiveVoiceConfig(options, getSafeLocalStorage());
+  const initialMode: PipelineMode = initialConfig.pipelineMode;
 
   const [state, setState] = useState<LiveVoicePublicState>(OFF_STATE);
   const [speakerMuted, setSpeakerMuted] = useState(false);
   const [volume, setVolume] = useState(() =>
     readStoredVolume(getSafeLocalStorage()),
   );
-  const [pipecatWsUrl, setPipecatWsUrlState] = useState(() =>
-    options.pipecatWsUrl ??
-    readStoredPipecatWsUrl(getSafeLocalStorage()),
-  );
-  const [wireSampleRate, setWireSampleRateState] = useState<PipecatWireSampleRate>(() =>
-    options.wireSampleRate ??
-    readStoredPipecatWireSampleRate(getSafeLocalStorage()),
+  const [pipecatWsUrl, setPipecatWsUrlState] = useState(() => initialConfig.pipecatWsUrl);
+  const [wireSampleRate, setWireSampleRateState] = useState<PipecatWireSampleRate>(
+    () => initialConfig.wireSampleRate,
   );
   const [negotiatedWireSampleRate, setNegotiatedWireSampleRate] = useState<number | null>(null);
   const [transportResolution, setTransportResolution] =
@@ -108,20 +101,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
     if (sessionRef.current) return sessionRef.current;
     const mint: LiveSessionDeps["mintSecret"] =
       optionsRef.current.mintSecret ??
-      (async (signal?: AbortSignal): Promise<MintSecretResult> => {
-        try {
-          if (signal?.aborted) return { ok: false, error: "Voice start canceled." };
-          const secret = await createVoiceClientSecret();
-          if (signal?.aborted) return { ok: false, error: "Voice start canceled." };
-          if (!secret || typeof secret !== "object" || !("ok" in secret)) {
-            return { ok: false, error: formatVoiceClientError(secret) };
-          }
-          if (!secret.ok) return { ok: false, error: formatVoiceClientError(secret) };
-          return { ok: true, value: secret.value, expiresAt: secret.expiresAt ?? 0 };
-        } catch (caught) {
-          return { ok: false, error: formatVoiceClientError(caught) };
-        }
-      });
+      createSafeVoiceSecretMinter(() => createVoiceClientSecret());
 
     const storage = getSafeLocalStorage();
     const session = new VoiceTransportController(
@@ -176,6 +156,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
   }, []);
 
   const pressMic = useCallback(() => {
+    if (!mountedRef.current) return;
     void ensureSession().pressMic();
   }, [ensureSession]);
 
@@ -183,32 +164,38 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
   const toggle = pressMic;
 
   const start = useCallback(() => {
+    if (!mountedRef.current) return;
     void ensureSession().start();
   }, [ensureSession]);
 
   const end = useCallback(() => {
     sessionRef.current?.end("Live voice ended.");
     sessionRef.current?.speaker.setMuted(false);
+    if (!mountedRef.current) return;
     setSpeakerMuted(false);
     setNegotiatedWireSampleRate(null);
     setState((prev) => ({ ...OFF_STATE, modeBadge: prev.modeBadge, error: null }));
   }, []);
 
   const toggleMute = useCallback(() => {
+    if (!mountedRef.current) return;
     sessionRef.current?.toggleMute();
   }, []);
 
   const setMuted = useCallback((next: boolean) => {
+    if (!mountedRef.current) return;
     sessionRef.current?.setMuted(next);
   }, []);
 
   const toggleSpeaker = useCallback(() => {
+    if (!mountedRef.current) return;
     const session = ensureSession();
     setSpeakerMuted(session.speaker.toggleMute());
   }, [ensureSession]);
 
   const setOutputVolume = useCallback(
     (v: number) => {
+      if (!mountedRef.current) return;
       const session = ensureSession();
       const applied = session.speaker.setVolume(
         v,
@@ -252,11 +239,11 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
         next,
         async (mode) => {
           if (!mountedRef.current) return transportResolutionRef.current;
-          writeStoredPipelineMode(
+          const saved = writeStoredPipelineMode(
             mode,
             getSafeLocalStorage(),
           );
-          return ensureSession().setPipelineMode(mode);
+          return ensureSession().setPipelineMode(saved);
         },
         () => transportResolutionRef.current,
       ),
@@ -333,6 +320,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
   );
 
   useEffect(() => {
+    if (typeof document === "undefined") return;
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       const hasOpenModalDialog = Boolean(
@@ -360,18 +348,19 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
   useEffect(() => {
     mountedRef.current = true;
     configCoordinatorRef.current = createSessionConfigCoordinator();
+    const doc = typeof document === "undefined" ? null : document;
     const onVis = () => {
-      if (document.visibilityState === "hidden" && sessionRef.current?.isActive) {
+      if (doc?.visibilityState === "hidden" && sessionRef.current?.isActive) {
         end();
       }
     };
-    document.addEventListener("visibilitychange", onVis);
+    doc?.addEventListener("visibilitychange", onVis);
     return () => {
       mountedRef.current = false;
       healthProbeAbortRef.current?.abort();
       healthProbeAbortRef.current = null;
       configCoordinatorRef.current.dispose();
-      document.removeEventListener("visibilitychange", onVis);
+      doc?.removeEventListener("visibilitychange", onVis);
       sessionRef.current?.dispose();
       sessionRef.current = null;
     };
