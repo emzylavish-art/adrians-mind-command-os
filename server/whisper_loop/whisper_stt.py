@@ -307,6 +307,7 @@ class FasterWhisperSTT(FrameProcessor):
         self.filtered_segments = 0
         self.filtered_silence_calls = 0
         self.repetition_retries = 0
+        self.errors = 0
         self.max_buffer_s = _finite_float(max_buffer_s, DEFAULT_MAX_BUFFER_S, lo=1.0, hi=600.0)
         self.buffer_trims = 0
 
@@ -571,7 +572,7 @@ class FasterWhisperSTT(FrameProcessor):
         if isinstance(frame, (CancelFrame, EndFrame)) or (
             isinstance(frame, InterruptionFrame)
             and isinstance(meta, dict)
-            and meta.get("source") == "disconnect"
+            and meta.get("source") in ("disconnect", "mode_switch")
         ):
             self.reset()
             await self.push_frame(frame, direction)
@@ -653,7 +654,7 @@ class FasterWhisperSTT(FrameProcessor):
         if isinstance(frame, (VADUserStoppedSpeakingFrame, UserStoppedSpeakingFrame)):
             self._vad_seen = True
             self._in_speech = False
-            if self._buf:
+            if self._buf or self._jobs or self._spec is not None:
                 gen = self._turn_gen
                 t0 = time.perf_counter()
                 tail = bytes(self._buf[self._commit:])
@@ -665,7 +666,16 @@ class FasterWhisperSTT(FrameProcessor):
                 jobs, self._jobs = self._jobs, []
                 self._buf.clear()
                 self._commit, self._silent_ms, self._voiced, self._voiced_ms = 0, 0.0, False, 0.0
-                parts = [t for t in await asyncio.gather(*jobs)] if jobs else []
+                parts: list[str] = []
+                if jobs:
+                    raw_parts = await asyncio.gather(*jobs, return_exceptions=True)
+                    for item in raw_parts:
+                        if isinstance(item, BaseException):
+                            if isinstance(item, asyncio.CancelledError):
+                                continue
+                            self.errors += 1
+                        elif isinstance(item, str) and item:
+                            parts.append(item)
                 if self._turn_gen != gen:
                     if spec is not None:
                         self._retire(spec[2])
@@ -682,11 +692,25 @@ class FasterWhisperSTT(FrameProcessor):
                         tail = trimmed
                 used_spec = False
                 if spec is not None:
-                    parts.append(await spec[2])
-                    used_spec = True
-                    self.spec_hits += 1
+                    try:
+                        spec_res = await spec[2]
+                        if isinstance(spec_res, str) and spec_res:
+                            parts.append(spec_res)
+                        used_spec = True
+                        self.spec_hits += 1
+                    except asyncio.CancelledError:
+                        pass
+                    except Exception:
+                        self.errors += 1
                 elif tail and (not jobs or self._has_speech(tail)):
-                    parts.append(await asyncio.to_thread(self._transcribe, to_16k(tail, self._rate)))
+                    try:
+                        tail_res = await asyncio.to_thread(self._transcribe, to_16k(tail, self._rate))
+                        if isinstance(tail_res, str) and tail_res:
+                            parts.append(tail_res)
+                    except asyncio.CancelledError:
+                        pass
+                    except Exception:
+                        self.errors += 1
                 t2 = time.perf_counter()
                 self.last_split = {"prefix_jobs": len(jobs), "prefix_wait_ms": round(max(0.0, (t1 - t0) * 1000.0), 1),
                                    "tail_stt_ms": round(max(0.0, (t2 - t1) * 1000.0), 1),

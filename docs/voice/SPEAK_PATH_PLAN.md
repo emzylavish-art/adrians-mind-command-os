@@ -5164,3 +5164,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python -m pytest -q server/speak_state/`: **48 passed** (0 failures, 0.92 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 447.1 ms, `pipecat_ws`: 12.3 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 57.2 ms).
 - **Honest scope note**: Cycle 678 verification ran locally on Python/pytest unit suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 48.2% < 90%; not pushed).
+
+### Cycle 679 — Harden Whisper Loop TurnGate, PiperTTS & FasterWhisperSTT Concurrency, Generator Cleanup & Error Resilience (2026-12-25)
+- **Changes**:
+  - **Turn gate (`server/whisper_loop/turn_gate.py`)**:
+    - Added `self._reset_gen` watermark incremented in `reset()` and checked in `_release_after(direction, gen)` (with `self._timer is asyncio.current_task()` guard) so a stale grace timer waking after `reset()` can never flush a subsequent session's held turn or clobber a newer timer.
+    - Extended `InterruptionFrame` reset handling to `source in ("disconnect", "mode_switch")` so held/revocable turns and pending grace timers from a previous pipeline mode do not leak across mode switches.
+  - **Piper TTS (`server/whisper_loop/piper_tts.py`)**:
+    - Added per-voice `_VOICE_LOCKS` / `_lock_for()` serialization around `voice.synthesize()`, `next(it, None)`, and generator close so overlapping interrupted turns cannot race on shared cached `PiperVoice` / espeak-ng state.
+    - Added `self.errors` counter, closed the `voice.synthesize()` generator in `finally` on barge-in or exception, and ensured `TTSStoppedFrame` is emitted before re-raising if `TTSStartedFrame` was already pushed and `gen == self._gen`.
+  - **Faster-Whisper STT (`server/whisper_loop/whisper_stt.py`)**:
+    - Extended `InterruptionFrame` reset handling to `source in ("disconnect", "mode_switch")`.
+    - Added `self.errors` counter and guarded prefix `asyncio.gather(*jobs, return_exceptions=True)`, speculative tail `await spec[2]`, and final `to_thread(self._transcribe, ...)` so transcription exceptions never swallow `VADUserStoppedSpeakingFrame` or wedge downstream `TurnGate` / `SpeakStateBridge` in `_speaking=True`, and handled `self._buf or self._jobs or self._spec is not None` on stop frames.
+- **Tests & verification**:
+  - Added `test_cycle679_turn_gate_mode_switch_reset_and_stale_timer_gen` in `server/whisper_loop/test_turn_gate.py`, `test_cycle679_piper_tts_closes_generator_on_bargein_and_emits_stopped_on_error` in `server/whisper_loop/test_piper_tts.py`, and `test_cycle679_whisper_stt_mode_switch_reset_and_transcription_error_forwards_stop` in `server/whisper_loop/test_whisper_stt_guard.py`.
+  - `server/pipecat/.venv/bin/python -m pytest -q server/whisper_loop/test_turn_gate.py server/whisper_loop/test_piper_tts.py server/whisper_loop/test_local_llm.py server/whisper_loop/test_whisper_stt_guard.py`: **70 passed** (0 failures, 17.51 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 390.3 ms, `pipecat_ws`: 10 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 46.3 ms).
+- **Honest scope note**: Cycle 679 verification ran locally on Python/pytest unit suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 48.4% < 90%; not pushed).

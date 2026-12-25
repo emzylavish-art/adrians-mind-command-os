@@ -424,3 +424,42 @@ def test_cycle641_turn_gate_vad_direction_and_revoke_reentrancy(monkeypatch):
         assert g._held == [] and g._sent == []
 
     asyncio.run(run())
+
+
+def test_cycle679_turn_gate_mode_switch_reset_and_stale_timer_gen(monkeypatch):
+    """Cycle 679: InterruptionFrame(source='mode_switch') resets held/sent state, and stale _release_after timers never flush after reset()."""
+    from pipecat.frames.frames import InterruptionFrame
+
+    async def run():
+        monkeypatch.setattr(FrameProcessorBase, "process_frame", _noop)
+        g = TurnGate(grace_ms=40, mode="hold")
+        out = []
+
+        async def push(frame, direction=D):
+            out.append(frame)
+
+        g.push_frame = push
+
+        await g.process_frame(_tf("held before switch"), D)
+        assert g._held == ["held before switch"]
+        assert g._timer is not None
+
+        sw = InterruptionFrame()
+        sw.metadata["source"] = "mode_switch"
+        await g.process_frame(sw, D)
+        assert g._held == []
+        assert g._sent == []
+        assert g._timer is None
+
+        # Simulate a stale _release_after coroutine with an old _reset_gen waking after a new turn is held
+        stale_gen = g._reset_gen
+        g.reset()
+        g._held = ["fresh turn"]
+        g.grace_ms = 0
+        await g._release_after(D, stale_gen)
+        # Must NOT have flushed the fresh turn because stale_gen != g._reset_gen
+        assert g._held == ["fresh turn"]
+        assert g.released == 0
+        assert not any(isinstance(f, TranscriptionFrame) for f in out)
+
+    asyncio.run(run())

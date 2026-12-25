@@ -926,3 +926,53 @@ def test_cycle640_whisper_stt_early_supersede_skips_tail_and_validates_turn_src_
         await stt.cleanup()
 
     asyncio.run(_run())
+
+
+def test_cycle679_whisper_stt_mode_switch_reset_and_transcription_error_forwards_stop():
+    """Cycle 679: InterruptionFrame(source='mode_switch') resets FasterWhisperSTT, and prefix/spec/tail transcription errors increment errors without swallowing VADUserStoppedSpeakingFrame."""
+    import asyncio
+    from unittest.mock import patch
+    from pipecat.frames.frames import (
+        InputAudioRawFrame,
+        InterruptionFrame,
+        TranscriptionFrame,
+        VADUserStoppedSpeakingFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def _run():
+        stt = FasterWhisperSTT(prefix=False)
+        pushed: list = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        stt.push_frame = _capture  # type: ignore[method-assign]
+        speech = (np.ones(8000, dtype=np.int16) * 2000).tobytes()
+
+        # Part 1: mode_switch resets buffered audio
+        await stt.process_frame(InputAudioRawFrame(audio=speech, sample_rate=16000, num_channels=1), FrameDirection.DOWNSTREAM)
+        assert len(stt._buf) > 0
+        sw = InterruptionFrame()
+        sw.metadata["source"] = "mode_switch"
+        await stt.process_frame(sw, FrameDirection.DOWNSTREAM)
+        assert len(stt._buf) == 0
+
+        # Part 2: prefix job error + tail _transcribe error must increment stt.errors and STILL forward VADUserStoppedSpeakingFrame
+        pushed.clear()
+        await stt.process_frame(InputAudioRawFrame(audio=speech, sample_rate=16000, num_channels=1), FrameDirection.DOWNSTREAM)
+
+        async def _boom_prefix():
+            raise RuntimeError("prefix boom")
+
+        stt._jobs.append(asyncio.create_task(_boom_prefix()))
+
+        with patch.object(stt, "_transcribe", side_effect=RuntimeError("tail boom")):
+            await stt.process_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+
+        assert stt.errors == 2
+        assert any(isinstance(f, VADUserStoppedSpeakingFrame) for f in pushed)
+        assert not any(isinstance(f, TranscriptionFrame) for f in pushed)
+        await stt.cleanup()
+
+    asyncio.run(_run())

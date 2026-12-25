@@ -36,6 +36,7 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 VOICE = Path(__file__).resolve().parents[2] / ".models" / "piper" / "en_US-lessac-low.onnx"
 _CACHE: dict[str, PiperVoice] = {}
 _CACHE_LOCK = threading.Lock()
+_VOICE_LOCKS: dict[str, threading.Lock] = {}
 TURN_SRC_KEY = "vs_turn_src_id"
 PREFIX = "[whisper-llm] "
 # Small sink pre-buffer lead when pace=True so the next 20 ms chunk arrives before
@@ -103,12 +104,24 @@ def voice_available(path: Path | str | None = None) -> bool:
     return _resolve_voice_path(path).is_file()
 
 
+def _lock_for(path: Path | str | None = None) -> threading.Lock:
+    key = str(_resolve_voice_path(path))
+    with _CACHE_LOCK:
+        lock = _VOICE_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _VOICE_LOCKS[key] = lock
+        return lock
+
+
 def load_voice(path: Path | str | None = None) -> PiperVoice:
     resolved = _resolve_voice_path(path)
     key = str(resolved)
     with _CACHE_LOCK:
         if key not in _CACHE:
             _CACHE[key] = PiperVoice.load(key)
+        if key not in _VOICE_LOCKS:
+            _VOICE_LOCKS[key] = threading.Lock()
         return _CACHE[key]
 
 
@@ -127,6 +140,7 @@ class PiperTTS(FrameProcessor):
         self.first_audio_ms: list[float] = []
         self.first_audio_t: list[float] = []
         self.chunks_pushed = 0
+        self.errors = 0
 
     def reset(self, cut_below_id: int = 0) -> None:
         """Synchronously abort active synthesis and drop pre-disconnect turns."""
@@ -138,6 +152,24 @@ class PiperTTS(FrameProcessor):
 
     async def _speak(self, text: str, gen: int, direction: FrameDirection, src_id: int | None = None):
         t0 = time.perf_counter()
+        it = None
+        started_pushed = False
+        stopped_pushed = False
+        voice_lock = _lock_for(self.voice_path)
+
+        def _next_chunk(iterator):
+            with voice_lock:
+                return next(iterator, None)
+
+        def _close_iter(iterator):
+            close = getattr(iterator, "close", None)
+            if callable(close):
+                with voice_lock:
+                    try:
+                        close()
+                    except Exception:
+                        pass
+
         try:
             if gen != self._gen:
                 return
@@ -145,15 +177,17 @@ class PiperTTS(FrameProcessor):
             voice = await loop.run_in_executor(None, load_voice, self.voice_path)
             if gen != self._gen:
                 return
-            it = iter(voice.synthesize(text))
+            with voice_lock:
+                it = iter(voice.synthesize(text))
             first = True
             pace_end: float | None = None
             started = TTSStartedFrame()
             if src_id is not None:
                 started.metadata[TURN_SRC_KEY] = src_id
             await self.push_frame(started, direction)
+            started_pushed = True
             while gen == self._gen:
-                chunk = await loop.run_in_executor(None, next, it, None)
+                chunk = await loop.run_in_executor(None, _next_chunk, it)
                 if gen != self._gen:
                     return
                 if chunk is None:
@@ -196,7 +230,20 @@ class PiperTTS(FrameProcessor):
                 if src_id is not None:
                     stopped.metadata[TURN_SRC_KEY] = src_id
                 await self.push_frame(stopped, direction)
+                stopped_pushed = True
+        except Exception:
+            self.errors += 1
+            if started_pushed and not stopped_pushed and gen == self._gen:
+                self.speaking = False
+                stopped = TTSStoppedFrame()
+                if src_id is not None:
+                    stopped.metadata[TURN_SRC_KEY] = src_id
+                await self.push_frame(stopped, direction)
+                stopped_pushed = True
+            raise
         finally:
+            if it is not None:
+                _close_iter(it)
             if gen == self._gen:
                 self.speaking = False
 

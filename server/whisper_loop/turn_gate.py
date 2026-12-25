@@ -85,6 +85,7 @@ class TurnGate(FrameProcessor):
         self.merged_turns = 0     # finals folded into a later one
         self.released = 0
         self._speaking = False    # VAD says the user is talking right now
+        self._reset_gen = 0       # bumped on reset() so stale grace timers never flush
 
     def _cancel_timer(self) -> None:
         if self._timer is not None and not self._timer.done():
@@ -93,6 +94,7 @@ class TurnGate(FrameProcessor):
 
     def reset(self) -> None:
         """Clear per-session held/revocable turns, cancel grace timer, and reset speaking state."""
+        self._reset_gen += 1
         self._cancel_timer()
         self._held = []
         self._held_src_id = None
@@ -102,13 +104,15 @@ class TurnGate(FrameProcessor):
         self._user_id = ""
         self._speaking = False
 
-    async def _release_after(self, direction: FrameDirection) -> None:
+    async def _release_after(self, direction: FrameDirection, gen: int | None = None) -> None:
+        expected_gen = self._reset_gen if gen is None else gen
         try:
             await asyncio.sleep(self.grace_ms / 1000.0)
         except asyncio.CancelledError:
             return
-        self._timer = None
-        if self._speaking:
+        if self._timer is asyncio.current_task():
+            self._timer = None
+        if self._speaking or expected_gen != self._reset_gen:
             return
         await self._flush(direction)
 
@@ -141,7 +145,7 @@ class TurnGate(FrameProcessor):
             return
         if isinstance(frame, InterruptionFrame):
             meta = getattr(frame, "metadata", None)
-            if isinstance(meta, dict) and meta.get("source") == "disconnect":
+            if isinstance(meta, dict) and meta.get("source") in ("disconnect", "mode_switch"):
                 self.reset()
             await self.push_frame(frame, direction)
             return
@@ -168,7 +172,7 @@ class TurnGate(FrameProcessor):
                     await self._flush(direction)
                 return
             if not self._speaking:  # STT finishes after VAD start if speech already resumed
-                self._timer = asyncio.create_task(self._release_after(direction))
+                self._timer = asyncio.create_task(self._release_after(direction, self._reset_gen))
             return
         if isinstance(frame, VADUserStartedSpeakingFrame) and direction == FrameDirection.DOWNSTREAM:
             self._speaking = True
@@ -202,7 +206,7 @@ class TurnGate(FrameProcessor):
         elif isinstance(frame, VADUserStoppedSpeakingFrame) and direction == FrameDirection.DOWNSTREAM:
             self._speaking = False
             if self._held and self._timer is None:  # release even if this turn's STT is empty
-                self._timer = asyncio.create_task(self._release_after(direction))
+                self._timer = asyncio.create_task(self._release_after(direction, self._reset_gen))
         await self.push_frame(frame, direction)
 
     async def cleanup(self):

@@ -465,3 +465,65 @@ def test_cycle640_piper_tts_rejects_negative_cut_id():
     tts = PiperTTS()
     tts.reset(cut_below_id=-10)
     assert tts.cut_below_id == 0
+
+
+def test_cycle679_piper_tts_closes_generator_on_bargein_and_emits_stopped_on_error(monkeypatch):
+    """Cycle 679: PiperTTS closes synthesis generator on barge-in, serializes via per-voice lock, and emits TTSStoppedFrame + counts errors on synthesis failure."""
+    import piper_tts
+    from types import SimpleNamespace
+    from pipecat.frames.frames import TTSStartedFrame, TTSStoppedFrame
+
+    closed_flags: list[bool] = []
+
+    class _BargeInVoice:
+        def synthesize(self, text):
+            try:
+                yield SimpleNamespace(audio_int16_bytes=b"\x01\x00" * 640, sample_rate=16000)
+                yield SimpleNamespace(audio_int16_bytes=b"\x02\x00" * 640, sample_rate=16000)
+            finally:
+                closed_flags.append(True)
+
+    class _FailingVoice:
+        def synthesize(self, text):
+            try:
+                yield SimpleNamespace(audio_int16_bytes=b"\x01\x00" * 320, sample_rate=16000)
+                raise RuntimeError("synthetic piper error")
+            finally:
+                closed_flags.append(True)
+
+    async def run():
+        # Part 1: barge-in mid-sentence closes generator
+        monkeypatch.setattr(piper_tts, "load_voice", lambda _p=None: _BargeInVoice())
+        tts = PiperTTS(pace=False)
+        pushed = []
+
+        async def _capture_barge(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+            if isinstance(frame, TTSAudioRawFrame):
+                # Trigger barge-in after first audio chunk
+                tts._gen += 1
+                tts.speaking = False
+
+        tts.push_frame = _capture_barge  # type: ignore[method-assign]
+        await tts.process_frame(TextFrame(text=piper_tts.PREFIX + "hello world"), FrameDirection.DOWNSTREAM)
+        assert closed_flags == [True], "generator must be closed on barge-in"
+
+        # Part 2: synthesis exception emits TTSStoppedFrame, closes generator, increments errors, and propagates
+        closed_flags.clear()
+        pushed.clear()
+        monkeypatch.setattr(piper_tts, "load_voice", lambda _p=None: _FailingVoice())
+        tts2 = PiperTTS(pace=False)
+
+        async def _capture_err(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        tts2.push_frame = _capture_err  # type: ignore[method-assign]
+        with pytest.raises(RuntimeError, match="synthetic piper error"):
+            await tts2.process_frame(TextFrame(text=piper_tts.PREFIX + "fail please"), FrameDirection.DOWNSTREAM)
+        assert tts2.errors == 1
+        assert tts2.speaking is False
+        assert closed_flags == [True], "generator must be closed on synthesis error"
+        assert any(isinstance(f, TTSStartedFrame) for f in pushed)
+        assert any(isinstance(f, TTSStoppedFrame) for f in pushed)
+
+    asyncio.run(run())
