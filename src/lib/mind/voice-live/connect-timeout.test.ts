@@ -71,4 +71,42 @@ describe("connect-timeout", () => {
     );
     await new Promise((r) => setTimeout(r, 15));
   });
+
+  it("hardens withTimeout and isAbortError against hostile AbortSignal/Error getters and non-thenable inputs (Cycle 672)", async () => {
+    const hostileSignal = Object.defineProperties(
+      {},
+      {
+        aborted: {
+          get() {
+            throw new Error("aborted getter threw");
+          },
+        },
+        addEventListener: {
+          value() {
+            throw new Error("addEventListener threw");
+          },
+        },
+        removeEventListener: {
+          value() {
+            throw new Error("removeEventListener threw");
+          },
+        },
+      },
+    ) as unknown as AbortSignal;
+
+    const val = await withTimeout(Promise.resolve(123), 500, "ws", "ws hung", hostileSignal);
+    assert.equal(val, 123);
+
+    // Non-thenable input still resolves cleanly instead of throwing synchronously
+    const plain = await withTimeout("ok" as unknown as Promise<string>, 500, "mint", "mint hung");
+    assert.equal(plain, "ok");
+
+    // Hostile Error-like object with throwing name getter returns false instead of throwing
+    const hostileErr = Object.defineProperty({}, "name", {
+      get() {
+        throw new Error("hostile name getter");
+      },
+    });
+    assert.equal(isAbortError(hostileErr), false);
+  });
 });

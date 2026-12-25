@@ -22,7 +22,10 @@ export function decideBargeInCutoff(input: {
   cancelAllowed: boolean | (() => boolean);
   echoGuardMs?: number;
 }): BargeInCutoffResult {
-  if (!input.assistantPlaying) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return { cut: false, sendCancel: false, reason: "idle" };
+  }
+  if (input.assistantPlaying !== true) {
     return { cut: false, sendCancel: false, reason: "idle" };
   }
   const guard =
@@ -38,8 +41,14 @@ export function decideBargeInCutoff(input: {
       return { cut: false, sendCancel: false, reason: "echo_guard" };
     }
   }
-  const allowed =
-    typeof input.cancelAllowed === "function" ? input.cancelAllowed() : input.cancelAllowed;
+  let allowed = false;
+  try {
+    const rawAllowed =
+      typeof input.cancelAllowed === "function" ? input.cancelAllowed() : input.cancelAllowed;
+    allowed = rawAllowed === true;
+  } catch {
+    allowed = false;
+  }
   if (!allowed) {
     return { cut: false, sendCancel: false, reason: "budget_exhausted" };
   }

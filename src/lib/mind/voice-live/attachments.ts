@@ -44,41 +44,68 @@ export type AttachValidation =
   | { ok: true; kind: "image" | "video" | "text"; mime: string; name: string; size: number }
   | { ok: false; error: string };
 
-export function extOf(name: string): string {
+const CONTROL_AND_BIDI_RE = /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+
+function sanitizeAttachmentName(name: unknown): string {
   if (typeof name !== "string") return "";
-  const trimmed = name.trim();
+  return name.replace(CONTROL_AND_BIDI_RE, "").trim();
+}
+
+function hasMimePrefix(mime: string, prefix: string): boolean {
+  return mime.startsWith(prefix) && mime.length > prefix.length;
+}
+
+export function extOf(name: string): string {
+  const trimmed = sanitizeAttachmentName(name);
+  if (!trimmed) return "";
   const base = trimmed.slice(Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\")) + 1);
   const i = base.lastIndexOf(".");
   return i > 0 ? base.slice(i).toLowerCase() : "";
 }
 
 export function validateAttachment(file: { name: string; type: string; size: number }, expect: AttachKind): AttachValidation {
-  if (!file || typeof file.size !== "number" || !Number.isFinite(file.size) || file.size <= 0) {
+  if (!file || typeof file !== "object" || Array.isArray(file)) {
     return { ok: false, error: "That file was empty." };
   }
-  if (file.size > MAX_ATTACH_BYTES) {
-    return { ok: false, error: `That file is too large (${Math.round(file.size / 1024)} KB). Max is ${Math.round(MAX_ATTACH_BYTES / 1024)} KB.` };
+  let size: unknown;
+  let rawType: unknown;
+  let rawName: unknown;
+  try {
+    size = file.size;
+    rawType = file.type;
+    rawName = file.name;
+  } catch {
+    return { ok: false, error: "That file could not be read." };
   }
-  const rawMime = typeof file.type === "string" ? file.type.trim().toLowerCase() : "";
+  if (typeof size !== "number" || !Number.isFinite(size) || size <= 0) {
+    return { ok: false, error: "That file was empty." };
+  }
+  if (size > MAX_ATTACH_BYTES) {
+    return { ok: false, error: `That file is too large (${Math.round(size / 1024)} KB). Max is ${Math.round(MAX_ATTACH_BYTES / 1024)} KB.` };
+  }
+  const rawMime = typeof rawType === "string" ? rawType.replace(CONTROL_AND_BIDI_RE, "").trim().toLowerCase() : "";
   const mime = rawMime.split(";")[0]?.trim() ?? "";
-  const safeName = typeof file.name === "string" && file.name.trim() ? file.name.trim() : "";
+  const safeName = sanitizeAttachmentName(rawName);
   const ext = extOf(safeName || "file");
 
   if (expect === "photo" || expect === "camera") {
-    if (!mime.startsWith("image/") && !/\.(png|jpe?g|gif|webp|bmp)$/i.test(ext)) {
+    if (!hasMimePrefix(mime, "image/") && !/\.(png|jpe?g|gif|webp|bmp)$/i.test(ext)) {
       return { ok: false, error: "Only image files can be attached as a photo." };
     }
-    return { ok: true, kind: "image", mime: mime || "image/jpeg", name: safeName || "photo.jpg", size: file.size };
+    return { ok: true, kind: "image", mime: hasMimePrefix(mime, "image/") ? mime : "image/jpeg", name: safeName || "photo.jpg", size };
   }
   if (expect === "video") {
-    if (!mime.startsWith("video/") && !/\.(mp4|webm|mov|mkv)$/i.test(ext)) {
+    if (!hasMimePrefix(mime, "video/") && !/\.(mp4|webm|mov|mkv)$/i.test(ext)) {
       return { ok: false, error: "Only video files can be attached here." };
     }
-    return { ok: true, kind: "video", mime: mime || "video/mp4", name: safeName || "video.mp4", size: file.size };
+    return { ok: true, kind: "video", mime: hasMimePrefix(mime, "video/") ? mime : "video/mp4", name: safeName || "video.mp4", size };
+  }
+  if (expect !== "files") {
+    return { ok: false, error: "Unsupported attachment kind." };
   }
   // files
-  if (TEXT_FILE_EXTS.has(ext) || mime.startsWith("text/") || mime === "application/json") {
-    return { ok: true, kind: "text", mime: mime || "text/plain", name: safeName || "file.txt", size: file.size };
+  if (TEXT_FILE_EXTS.has(ext) || hasMimePrefix(mime, "text/") || mime === "application/json") {
+    return { ok: true, kind: "text", mime: (hasMimePrefix(mime, "text/") || mime === "application/json") ? mime : "text/plain", name: safeName || "file.txt", size };
   }
   return {
     ok: false,
@@ -94,9 +121,9 @@ export function createFrameGate(): FrameGate {
 }
 
 export function beginFrame(gate: FrameGate): boolean {
-  if (!gate) return false;
-  if (gate.inflight) {
-    gate.dropped = (typeof gate.dropped === "number" && Number.isFinite(gate.dropped) ? gate.dropped : 0) + 1;
+  if (!gate || typeof gate !== "object" || Array.isArray(gate)) return false;
+  if (gate.inflight === true) {
+    gate.dropped = Number.isSafeInteger(gate.dropped) && gate.dropped >= 0 ? gate.dropped + 1 : 1;
     return false;
   }
   gate.inflight = true;
@@ -104,7 +131,7 @@ export function beginFrame(gate: FrameGate): boolean {
 }
 
 export function endFrame(gate: FrameGate): void {
-  if (!gate) return;
+  if (!gate || typeof gate !== "object" || Array.isArray(gate)) return;
   gate.inflight = false;
 }
 
@@ -163,7 +190,12 @@ export function dispatchVisionAttachment(params: {
   fileName?: string;
 }): VisionAttachmentResult {
   const prompt = buildVisionFallbackPrompt(params.caption, params.analysis);
-  const sent = params.sendText(prompt);
+  let sent = false;
+  try {
+    sent = params.sendText(prompt) === true;
+  } catch {
+    sent = false;
+  }
   if (!sent) {
     params.onChatAttachText?.(prompt, params.fileName ?? "live-attach.jpg");
     params.onNotice?.("Attached to normal chat (live session was not open).");
@@ -187,16 +219,26 @@ export function dispatchTextFileAttachment(params: {
   onChatAttachText?: (text: string, name: string) => void;
   onNotice?: (message: string) => void;
 }): { deliveredTo: "live" | "chat"; payload: string } {
-  const payload = `Attached file ${params.fileName}:\n${params.text}`;
-  if (params.liveActive && params.sendText(payload)) {
-    params.onNotice?.(`Attached ${params.fileName} into the live session as text context.`);
+  const safeFileName = sanitizeAttachmentName(params.fileName) || "file.txt";
+  const safeText = typeof params.text === "string" ? params.text : "";
+  const payload = `Attached file ${safeFileName}:\n${safeText}`;
+  let sent = false;
+  if (params.liveActive === true) {
+    try {
+      sent = params.sendText(payload) === true;
+    } catch {
+      sent = false;
+    }
+  }
+  if (sent) {
+    params.onNotice?.(`Attached ${safeFileName} into the live session as text context.`);
     return { deliveredTo: "live", payload };
   }
-  params.onChatAttachText?.(payload, params.fileName);
+  params.onChatAttachText?.(payload, safeFileName);
   params.onNotice?.(
-    params.liveActive
-      ? `Attached ${params.fileName} to normal chat (live session is still connecting).`
-      : `Attached ${params.fileName} to normal chat (live was off).`,
+    params.liveActive === true
+      ? `Attached ${safeFileName} to normal chat (live session is still connecting).`
+      : `Attached ${safeFileName} to normal chat (live was off).`,
   );
   return { deliveredTo: "chat", payload };
 }
@@ -249,8 +291,17 @@ export function createScreenFrameDispatcher(params: {
   return {
     gate,
     dispatch(jpegBase64: string): ScreenFrameDispatchResult {
-      if (!jpegBase64) return { sent: false, reason: "empty", dropped: gate.dropped };
-      const { active, phase } = params.getLiveState();
+      if (typeof jpegBase64 !== "string" || !jpegBase64.trim()) {
+        return { sent: false, reason: "empty", dropped: gate.dropped };
+      }
+      let liveState: { active: boolean; phase: LiveVoicePhase } | null | undefined;
+      try {
+        liveState = params.getLiveState();
+      } catch {
+        return { sent: false, reason: "inactive", dropped: gate.dropped };
+      }
+      const active = liveState?.active === true;
+      const phase = liveState?.phase ?? "off";
       if (!active) return { sent: false, reason: "inactive", dropped: gate.dropped };
       if (!isScreenFramePhaseReady(phase)) {
         return { sent: false, reason: "phase_busy", dropped: gate.dropped };
@@ -262,7 +313,12 @@ export function createScreenFrameDispatcher(params: {
         return { sent: false, reason: "inflight", dropped: gate.dropped };
       }
       try {
-        const ok = params.sendText(prompt);
+        let ok = false;
+        try {
+          ok = params.sendText(prompt) === true;
+        } catch {
+          ok = false;
+        }
         if (!ok) return { sent: false, reason: "send_failed", dropped: gate.dropped };
         lastSentFrame = jpegBase64;
         try {
@@ -344,10 +400,11 @@ export async function ensureLiveSession(params: {
     started = true;
   }
 
-  const deadline = now() + timeoutMs;
+  const startNow = now();
+  const deadline = Number.isFinite(startNow) ? startNow + timeoutMs : Number.NaN;
   let polled = false;
   while (true) {
-    const cur = params.getLiveState();
+    const cur = params.getLiveState() ?? { active: false, phase: "off" as LiveVoicePhase };
     if (cur.phase === "connecting" || cur.phase === "reconnecting") {
       sawConnecting = true;
     }
@@ -363,7 +420,7 @@ export async function ensureLiveSession(params: {
       }
     }
     const remaining = deadline - now();
-    if (remaining <= 0) break;
+    if (!Number.isFinite(remaining) || remaining <= 0) break;
     await sleep(Math.min(pollMs, remaining));
     polled = true;
   }
@@ -405,8 +462,13 @@ export function dispatchAskSubmit(params: {
   if (!text) return { outcome: "empty" };
 
   let reason: AskSubmitFallbackReason = "inactive";
-  if (params.active && isLivePhaseReadyForSend(params.phase)) {
-    const ok = params.sendText(text);
+  if (params.active === true && isLivePhaseReadyForSend(params.phase)) {
+    let ok = false;
+    try {
+      ok = params.sendText(text) === true;
+    } catch {
+      ok = false;
+    }
     if (ok) {
       params.clearAsk?.();
       params.onNotice?.("Sent into the live session.");
@@ -586,9 +648,10 @@ export type ScreenShareToggleResult =
   | { status: "stream_failed"; error: string };
 
 function stopStreamTracks(stream: ScreenShareStreamLike | null | undefined): void {
-  if (!stream || typeof stream.getTracks !== "function") return;
+  if (!stream || typeof stream !== "object") return;
   let tracks: ReadonlyArray<{ stop(): void }>;
   try {
+    if (typeof stream.getTracks !== "function") return;
     tracks = stream.getTracks() ?? [];
   } catch {
     return;

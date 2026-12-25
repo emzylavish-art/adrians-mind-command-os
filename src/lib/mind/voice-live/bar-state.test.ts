@@ -82,4 +82,33 @@ describe("live-voice bar state mapping", () => {
       false,
     );
   });
+
+  it("hardens clampLiveLevel, muteButtonAria, and shouldEndLiveSessionOnEscape against non-booleans, -0, and hostile getters (Cycle 672)", () => {
+    assert.equal(Object.is(clampLiveLevel(-0.001), 0), true);
+    assert.deepEqual(muteButtonAria("true" as unknown as boolean, true), {
+      label: "Start live voice",
+      pressed: false,
+    });
+    assert.deepEqual(muteButtonAria(true, "yes" as unknown as boolean), {
+      label: "Mute",
+      pressed: false,
+    });
+
+    assert.equal(shouldEndLiveSessionOnEscape(null as unknown as Parameters<typeof shouldEndLiveSessionOnEscape>[0]), false);
+    assert.equal(
+      shouldEndLiveSessionOnEscape({
+        key: "Escape",
+        sessionActive: "true" as unknown as boolean,
+        targetInsideDialog: false,
+        hasOpenModalDialog: false,
+      }),
+      false,
+    );
+    const hostileOptions = Object.defineProperty({}, "key", {
+      get() {
+        throw new Error("hostile getter");
+      },
+    }) as Parameters<typeof shouldEndLiveSessionOnEscape>[0];
+    assert.equal(shouldEndLiveSessionOnEscape(hostileOptions), false);
+  });
 });

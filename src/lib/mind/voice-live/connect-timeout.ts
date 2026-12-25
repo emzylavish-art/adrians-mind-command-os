@@ -15,6 +15,15 @@ export class ConnectTimeoutError extends Error {
   }
 }
 
+function safeIsSignalAborted(signal: AbortSignal | null | undefined): boolean {
+  if (!signal || typeof signal !== "object") return false;
+  try {
+    return signal.aborted === true;
+  } catch {
+    return false;
+  }
+}
+
 export function withTimeout<T>(
   promise: Promise<T>,
   ms: number,
@@ -23,8 +32,9 @@ export function withTimeout<T>(
   signal?: AbortSignal | null,
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    if (signal?.aborted) {
-      void promise.catch(() => undefined);
+    const safePromise = Promise.resolve(promise);
+    if (safeIsSignalAborted(signal)) {
+      void safePromise.catch(() => undefined);
       reject(Object.assign(new Error("Live voice start was canceled."), { name: "AbortError" }));
       return;
     }
@@ -35,7 +45,15 @@ export function withTimeout<T>(
         clearTimeout(timer);
         timer = null;
       }
-      signal?.removeEventListener("abort", onAbort);
+      if (signal && typeof signal === "object") {
+        try {
+          if (typeof signal.removeEventListener === "function") {
+            signal.removeEventListener("abort", onAbort);
+          }
+        } catch {
+          /* ignore malformed AbortSignal removeEventListener errors */
+        }
+      }
     };
     const settleResolve = (value: T) => {
       if (settled) return;
@@ -58,14 +76,24 @@ export function withTimeout<T>(
         settleReject(new ConnectTimeoutError(phase, message));
       }, delayMs);
     }
-    signal?.addEventListener("abort", onAbort, { once: true });
-    promise.then(settleResolve, settleReject);
+    if (signal && typeof signal === "object") {
+      try {
+        if (typeof signal.addEventListener === "function") {
+          signal.addEventListener("abort", onAbort, { once: true });
+        }
+      } catch {
+        /* ignore malformed AbortSignal addEventListener errors */
+      }
+    }
+    safePromise.then(settleResolve, settleReject);
   });
 }
 
 export function isAbortError(err: unknown): boolean {
-  return (
-    (err instanceof Error && err.name === "AbortError") ||
-    (typeof err === "object" && err !== null && "name" in err && (err as { name: string }).name === "AbortError")
-  );
+  if (!err || typeof err !== "object") return false;
+  try {
+    return (err instanceof Error && err.name === "AbortError") || ("name" in err && (err as { name: unknown }).name === "AbortError");
+  } catch {
+    return false;
+  }
 }

@@ -1296,5 +1296,100 @@ describe("live-voice attachments", () => {
     // Identical consecutive frame is still deduplicated
     assert.deepEqual(dispatcher.dispatch("ZnJhbWUx"), { sent: false, reason: "unchanged", dropped: 0 });
   });
+
+  it("hardens attachments against hostile getters, BiDi/control spoofing, empty MIME subtypes, throwing sendText, and NaN clocks (Cycle 672)", async () => {
+    // BiDi/control chars stripped in extOf and validateAttachment
+    assert.equal(extOf("report\u202e\u0000.PNG"), ".png");
+    const validSanitized = validateAttachment(
+      { name: "photo\u202e\u0007.jpg", type: "image/jpeg", size: 512 },
+      "photo",
+    );
+    assert.equal(validSanitized.ok, true);
+    if (validSanitized.ok) assert.equal(validSanitized.name, "photo.jpg");
+
+    // Empty MIME subtype (e.g. "image/", "video/", "text/") does not pass without matching extension
+    assert.equal(validateAttachment({ name: "blob.bin", type: "image/", size: 100 }, "photo").ok, false);
+    assert.equal(validateAttachment({ name: "blob.bin", type: "video/", size: 100 }, "video").ok, false);
+    assert.equal(validateAttachment({ name: "blob.bin", type: "text/", size: 100 }, "files").ok, false);
+
+    // Unknown attachment kind rejected instead of falling through to files
+    assert.equal(
+      validateAttachment({ name: "notes.txt", type: "text/plain", size: 100 }, "unknown" as unknown as "files").ok,
+      false,
+    );
+
+    // Hostile getter & array file input fail safe
+    const hostileFile = Object.defineProperty({}, "size", {
+      get() {
+        throw new Error("boom");
+      },
+    }) as unknown as { name: string; type: string; size: number };
+    assert.equal(validateAttachment(hostileFile, "photo").ok, false);
+    assert.equal(validateAttachment([] as unknown as { name: string; type: string; size: number }, "photo").ok, false);
+
+    // FrameGate rejects arrays and repairs corrupted negative/NaN dropped count
+    assert.equal(beginFrame([] as unknown as FrameGate), false);
+    const badGate = { inflight: true, dropped: -5 } as FrameGate;
+    assert.equal(beginFrame(badGate), false);
+    assert.equal(badGate.dropped, 1);
+
+    // Throwing sendText falls back cleanly to chat in vision, text-file, ask-submit, and screen-frame dispatchers
+    const chatFallbacks: string[] = [];
+    const visRes = dispatchVisionAttachment({
+      jpegBase64: "abc",
+      caption: "look",
+      analysis: "a chart",
+      sendText: () => {
+        throw new Error("ws closed");
+      },
+      onChatAttachText: (text) => chatFallbacks.push(text),
+    });
+    assert.equal(visRes.deliveredTo, "chat");
+    assert.equal(chatFallbacks.length, 1);
+
+    const textRes = dispatchTextFileAttachment({
+      fileName: "bad\u202e.txt",
+      text: "hello",
+      liveActive: true,
+      sendText: () => {
+        throw new Error("ws closed");
+      },
+      onChatAttachText: (text, name) => chatFallbacks.push(`${name}:${text}`),
+    });
+    assert.equal(textRes.deliveredTo, "chat");
+    assert.ok(textRes.payload.startsWith("Attached file bad.txt:\nhello"));
+
+    const askRes = dispatchAskSubmit({
+      rawText: "ping",
+      active: true,
+      phase: "listening",
+      sendText: () => {
+        throw new Error("ws closed");
+      },
+      onChatSend: (t) => chatFallbacks.push(t),
+    });
+    assert.equal(askRes.outcome, "chat");
+    if (askRes.outcome === "chat") assert.equal(askRes.reason, "send_failed");
+
+    const screenDisp = createScreenFrameDispatcher({
+      getLiveState: () => ({ active: true, phase: "listening" }),
+      sendText: () => {
+        throw new Error("ws closed");
+      },
+    });
+    assert.deepEqual(screenDisp.dispatch("   "), { sent: false, reason: "empty", dropped: 0 });
+    assert.deepEqual(screenDisp.dispatch("frame-1"), { sent: false, reason: "send_failed", dropped: 0 });
+    assert.equal(screenDisp.gate.inflight, false);
+
+    // ensureLiveSession breaks cleanly instead of infinite-looping when now() returns NaN
+    const nanClockRes = await ensureLiveSession({
+      getLiveState: () => ({ active: false, phase: "connecting" }),
+      pressMic: () => {},
+      timeoutMs: 500,
+      pollMs: 1,
+      now: () => Number.NaN,
+    });
+    assert.equal(nanClockRes.status, "connecting");
+  });
 });
 

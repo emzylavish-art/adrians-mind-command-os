@@ -140,4 +140,46 @@ describe("voice-live barge-in", () => {
     assert.equal(ok.cut, true);
     assert.equal(calls, 1, "eligible barge-in consumes cancel budget exactly once");
   });
+
+  it("hardens decideBargeInCutoff against nullish/array inputs, non-boolean flags, and throwing cancelAllowed callbacks (Cycle 672)", () => {
+    assert.deepEqual(decideBargeInCutoff(null as unknown as Parameters<typeof decideBargeInCutoff>[0]), {
+      cut: false,
+      sendCancel: false,
+      reason: "idle",
+    });
+    assert.deepEqual(decideBargeInCutoff([] as unknown as Parameters<typeof decideBargeInCutoff>[0]), {
+      cut: false,
+      sendCancel: false,
+      reason: "idle",
+    });
+    assert.deepEqual(
+      decideBargeInCutoff({
+        assistantPlaying: "yes" as unknown as boolean,
+        speakingStartedAtMs: 1000,
+        nowMs: 2000,
+        cancelAllowed: true,
+      }),
+      { cut: false, sendCancel: false, reason: "idle" },
+    );
+    assert.deepEqual(
+      decideBargeInCutoff({
+        assistantPlaying: true,
+        speakingStartedAtMs: 1000,
+        nowMs: 2000,
+        cancelAllowed: () => {
+          throw new Error("budget error");
+        },
+      }),
+      { cut: false, sendCancel: false, reason: "budget_exhausted" },
+    );
+    assert.deepEqual(
+      decideBargeInCutoff({
+        assistantPlaying: true,
+        speakingStartedAtMs: 1000,
+        nowMs: 2000,
+        cancelAllowed: "yes" as unknown as boolean,
+      }),
+      { cut: false, sendCancel: false, reason: "budget_exhausted" },
+    );
+  });
 });
