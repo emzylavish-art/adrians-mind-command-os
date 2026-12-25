@@ -5237,4 +5237,16 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python -m pytest -q scripts/voice/probes/test_core_probes.py server/pipecat/test_pipecat_streaming.py server/pipecat/test_bus_bargein.py`: **41 passed** (0 failures, 1.43 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 457.5 ms, `pipecat_ws`: 13.1 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 74.1 ms).
 - **Honest scope note**: Cycle 683 verification ran locally on Python/pytest unit suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 49.3% < 90%; not pushed).
-
+### Cycle 684 — Harden barge_in_probe & v2v_budget_probe Secret Redaction and In-Process Self-Check Guards (2026-12-25)
+- **Changes**:
+  - **Barge-in probe (`scripts/voice/probes/barge_in_probe.py`)**:
+    - Imported `redact_secret` from `_common` and applied it to exception messages in `bus_feeder_pipeline_timing()`, `mode_switch_router_timing()`, and `main()` so secret tokens cannot leak in probe failure JSON.
+    - Added in-process self-check assertions in `main()` so stub pipeline runs (`bus_feeder_pipecat`, `bus_feeder_whisper_loop`, and `mode_switch_router`) fail loudly whenever `stopped != runs` or `incoming_kept_speaking_through_switch != runs` (while still allowing `kind == "UNAVAILABLE"` outside the pipecat venv), and guarded `isinstance(..., dict)` before `.get(...)`.
+  - **Voice-to-voice budget probe (`scripts/voice/probes/v2v_budget_probe.py`)**:
+    - Imported `redact_secret` from `_common` and redacted exception messages in `main()`.
+    - Added `isinstance(scripted, dict)` guard before `.get(...)` in `main()` and explicit `encoding="utf-8"` in `last_network()`.
+- **Tests & verification**:
+  - Added `test_cycle684_barge_in_and_v2v_probe_redaction_and_self_check_guards` in `scripts/voice/probes/test_core_probes.py`.
+  - `server/pipecat/.venv/bin/python -m pytest -q scripts/voice/probes/test_core_probes.py server/speak_state/test_bus_feeder.py server/speak_state/test_mode_router.py`: **54 passed** (0 failures, 1.47 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 437.6 ms, `pipecat_ws`: 14.2 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 94.4 ms).
+- **Honest scope note**: Cycle 684 verification ran locally on Python/pytest unit suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 49.4% < 90%; not pushed).

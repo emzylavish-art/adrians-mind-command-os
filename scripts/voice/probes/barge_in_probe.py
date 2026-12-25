@@ -14,7 +14,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(__file__))
-from _common import fail, key_present, ok, skip  # noqa: E402
+from _common import fail, key_present, ok, redact_secret, skip  # noqa: E402
 
 
 PROBE = "barge_in"
@@ -167,7 +167,7 @@ def bus_feeder_pipeline_timing(runs: int = 20, mode: str = "pipecat") -> dict:
         StubLLM, StubTTS = mod.StubLLM, mod.StubTTS
         from speak_state_bridge import SpeakStateBridge
     except Exception as e:  # pragma: no cover - environment dependent
-        return {"kind": "UNAVAILABLE", "reason": f"pipecat import failed: {e!r}"}
+        return {"kind": "UNAVAILABLE", "reason": redact_secret(f"pipecat import failed: {e!r}")}
 
     async def one() -> float | None:
         tts = StubTTS()
@@ -262,7 +262,7 @@ def mode_switch_router_timing(runs: int = 20) -> dict:
         pc = _load("vs_probe_pipecat", "server/pipecat/pipeline.py")
         wl = _load("vs_probe_whisper", "server/whisper_loop/loop.py")
     except Exception as e:  # pragma: no cover - environment dependent
-        return {"kind": "UNAVAILABLE", "reason": f"import failed: {e!r}"}
+        return {"kind": "UNAVAILABLE", "reason": redact_secret(f"import failed: {e!r}")}
 
     async def wait(pred, steps, dt):
         for _ in range(steps):
@@ -350,7 +350,7 @@ def main() -> int:
         bus_xai = bus_xai_realtime_timing()
         router_switch = mode_switch_router_timing()
     except Exception as e:
-        return fail(PROBE, f"{type(e).__name__}: {e}")
+        return fail(PROBE, redact_secret(f"{type(e).__name__}: {e}"))
     common_extra = {
         "target_ms": TARGET_MS,
         "local_cancel_flag_ms": local_ms,
@@ -360,10 +360,33 @@ def main() -> int:
         "bus_xai_realtime": bus_xai,
         "mode_switch_router": router_switch,
     }
-    if scripted.get("guard_correct") is not True:
+    if not isinstance(scripted, dict) or scripted.get("guard_correct") is not True:
         return fail(PROBE, "scripted XaiRealtimeAdapter echo-guard self-check failed", extra=common_extra)
-    if bus_xai.get("cancel_returned") != bus_xai.get("runs"):
+    if not isinstance(bus_xai, dict) or bus_xai.get("cancel_returned") != bus_xai.get("runs"):
         return fail(PROBE, "bus_xai_realtime_timing cancel_returned mismatch", extra=common_extra)
+    for label, item in (("bus_feeder_pipecat", bus), ("bus_feeder_whisper_loop", bus_wl)):
+        if (
+            isinstance(item, dict)
+            and "runs" in item
+            and item.get("kind") != "UNAVAILABLE"
+            and item.get("stopped") != item.get("runs")
+        ):
+            return fail(
+                PROBE,
+                f"{label} stopped mismatch ({item.get('stopped')}/{item.get('runs')})",
+                extra=common_extra,
+            )
+    if isinstance(router_switch, dict) and "runs" in router_switch and router_switch.get("kind") != "UNAVAILABLE":
+        r_runs = router_switch.get("runs")
+        sw_stopped = (router_switch.get("switch_to_outgoing_tts_stop") or {}).get("stopped")
+        bg_stopped = (router_switch.get("bargein_to_incoming_tts_stop") or {}).get("stopped")
+        kept = router_switch.get("incoming_kept_speaking_through_switch")
+        if sw_stopped != r_runs or bg_stopped != r_runs or kept != r_runs:
+            return fail(
+                PROBE,
+                f"mode_switch_router self-check mismatch (switch={sw_stopped}/{r_runs}, bargein={bg_stopped}/{r_runs}, kept={kept}/{r_runs})",
+                extra=common_extra,
+            )
     if not key_present():
         return skip(
             PROBE,

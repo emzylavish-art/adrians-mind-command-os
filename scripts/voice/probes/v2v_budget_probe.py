@@ -18,7 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..", "..", "..", "server", "xai_realtime")))
 
-from _common import _is_finite_number, fail, key_present, skip  # noqa: E402
+from _common import _is_finite_number, fail, key_present, redact_secret, skip  # noqa: E402
 
 PROBE = "v2v_budget"
 TARGET_MS = 1000
@@ -67,7 +67,7 @@ def scripted_self_check() -> dict:
 def last_network() -> dict | None:
     path = os.path.join(HERE, "..", "..", "..", "probe-results", "network_latency.json")
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             d = json.load(f)
         if not isinstance(d, dict):
             return None
@@ -86,12 +86,13 @@ def main() -> int:
     except Exception as e:
         return fail(
             PROBE,
-            f"scripted XaiRealtimeAdapter v2v_ms self-check raised: {type(e).__name__}: {e}",
+            redact_secret(f"scripted XaiRealtimeAdapter v2v_ms self-check raised: {type(e).__name__}: {e}"),
             extra={"target_ms": TARGET_MS, "last_network_probe": net},
         )
     extra = {"target_ms": TARGET_MS, "scripted": scripted, "last_network_probe": net}
     if (
-        scripted.get("adapter_measured_equals_fixture") is not True
+        not isinstance(scripted, dict)
+        or scripted.get("adapter_measured_equals_fixture") is not True
         or scripted.get("verdict_logic_expected_fail") is not True
     ):
         return fail(PROBE, "scripted XaiRealtimeAdapter v2v_ms self-check failed", extra=extra)

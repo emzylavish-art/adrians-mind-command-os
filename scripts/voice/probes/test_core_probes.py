@@ -757,3 +757,89 @@ def test_cycle683_network_probe_status_and_preslice_redaction_in_core_probes(mon
         assert err_out["status"] == "FAIL"
         assert secret[:10] not in err_out["error"]
         assert "[REDACTED]" in err_out["error"]
+
+def test_cycle684_barge_in_and_v2v_probe_redaction_and_self_check_guards(monkeypatch, capsys):
+    """Cycle 684: barge_in_probe & v2v_budget_probe redact secrets in errors and fail on stub pipeline self-check regressions."""
+    secret = "xai-cycle684-secret-token-987654321"
+    monkeypatch.setenv(_common.KEY_ENV, secret)
+
+    # 1. barge_in_probe redacts secrets when an exception is raised in main()
+    monkeypatch.setattr(
+        barge_in_probe,
+        "local_cancel_loop_ms",
+        lambda: (_ for _ in ()).throw(RuntimeError(f"boom {secret}")),
+    )
+    assert barge_in_probe.main() == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "FAIL"
+    assert secret not in out["error"]
+    assert "[REDACTED]" in out["error"]
+
+    # 2. barge_in_probe fails when bus_feeder_pipecat / whisper_loop / mode_switch_router miss runs
+    monkeypatch.setattr(barge_in_probe, "local_cancel_loop_ms", lambda: 0.01)
+    monkeypatch.setattr(barge_in_probe, "scripted_adapter_timeline", lambda: {"guard_correct": True})
+    monkeypatch.setattr(barge_in_probe, "bus_xai_realtime_timing", lambda: {"runs": 5, "cancel_returned": 5})
+    monkeypatch.setattr(
+        barge_in_probe,
+        "bus_feeder_pipeline_timing",
+        lambda mode="pipecat": {"kind": "IN-PROCESS", "runs": 4, "stopped": 3 if mode == "pipecat" else 4},
+    )
+    monkeypatch.setattr(barge_in_probe, "mode_switch_router_timing", lambda: {"kind": "UNAVAILABLE", "reason": "no venv"})
+    assert barge_in_probe.main() == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "FAIL"
+    assert "bus_feeder_pipecat stopped mismatch (3/4)" in out["error"]
+
+    monkeypatch.setattr(
+        barge_in_probe,
+        "bus_feeder_pipeline_timing",
+        lambda mode="pipecat": {"kind": "IN-PROCESS", "runs": 4, "stopped": 4},
+    )
+    monkeypatch.setattr(
+        barge_in_probe,
+        "mode_switch_router_timing",
+        lambda: {
+            "kind": "IN-PROCESS",
+            "runs": 4,
+            "switch_to_outgoing_tts_stop": {"stopped": 4},
+            "bargein_to_incoming_tts_stop": {"stopped": 2},
+            "incoming_kept_speaking_through_switch": 4,
+        },
+    )
+    assert barge_in_probe.main() == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "FAIL"
+    assert "mode_switch_router self-check mismatch" in out["error"]
+
+    # When all in-process runs succeed, main() proceeds to SKIP (no live duplex harness)
+    monkeypatch.setattr(
+        barge_in_probe,
+        "mode_switch_router_timing",
+        lambda: {
+            "kind": "IN-PROCESS",
+            "runs": 4,
+            "switch_to_outgoing_tts_stop": {"stopped": 4},
+            "bargein_to_incoming_tts_stop": {"stopped": 4},
+            "incoming_kept_speaking_through_switch": 4,
+        },
+    )
+    assert barge_in_probe.main() == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "SKIPPED"
+
+    # 3. v2v_budget_probe redacts secrets in main() exceptions and rejects non-dict self-check results
+    monkeypatch.setattr(
+        v2v_budget_probe,
+        "scripted_self_check",
+        lambda: (_ for _ in ()).throw(RuntimeError(f"v2v fail {secret}")),
+    )
+    assert v2v_budget_probe.main() == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "FAIL"
+    assert secret not in out["error"]
+    assert "[REDACTED]" in out["error"]
+
+    monkeypatch.setattr(v2v_budget_probe, "scripted_self_check", lambda: None)
+    assert v2v_budget_probe.main() == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "FAIL"
