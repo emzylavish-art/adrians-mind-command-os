@@ -67,6 +67,8 @@ def _load_dump(path: str | Path = DEFAULT_DUMP) -> list[tuple[np.ndarray, np.nda
     for idx, entry in enumerate(raw):
         if not isinstance(entry, (list, tuple)) or len(entry) < 2:
             raise ValueError(f"dump entry {idx} must have at least 2 elements (mic, ref)")
+        if isinstance(entry[0], (str, bytes, bytearray, memoryview)) or isinstance(entry[1], (str, bytes, bytearray, memoryview)):
+            raise ValueError(f"dump entry {idx} must be numeric, not str/bytes")
         m = np.asarray(entry[0])
         r = np.asarray(entry[1])
         if m.dtype == np.bool_ or r.dtype == np.bool_:
@@ -95,6 +97,8 @@ def run(g: Any, frames: Sequence[tuple[np.ndarray, np.ndarray]]) -> str:
         if not isinstance(entry, (list, tuple)) or len(entry) < 2:
             raise ValueError(f"frame {n} must have at least 2 elements (mic, ref)")
         m, r = entry[0], entry[1]
+        if isinstance(m, (str, bytes, bytearray, memoryview)) or isinstance(r, (str, bytes, bytearray, memoryview)):
+            raise ValueError(f"frame {n} must be numeric, not str/bytes")
         m_raw = np.asarray(m)
         r_raw = np.asarray(r)
         if m_raw.dtype == np.bool_ or r_raw.dtype == np.bool_:
@@ -103,7 +107,13 @@ def run(g: Any, frames: Sequence[tuple[np.ndarray, np.ndarray]]) -> str:
         rf = r_raw.astype(np.float64).ravel()
         if mf.size == 0 or rf.size != mf.size or not np.all(np.isfinite(mf)) or not np.all(np.isfinite(rf)):
             raise ValueError(f"frame {n} has invalid or non-finite mic/ref samples")
-        e = np.asarray(process(m, r), dtype=np.float64).ravel()
+        e_out = process(m, r)
+        if isinstance(e_out, (str, bytes, bytearray, memoryview)):
+            raise ValueError(f"echo guard returned non-numeric output at frame {n}")
+        e_raw = np.asarray(e_out)
+        if e_raw.dtype == np.bool_:
+            raise ValueError(f"echo guard returned bool output at frame {n}")
+        e = e_raw.astype(np.float64).ravel()
         if e.size != mf.size or not np.all(np.isfinite(e)):
             raise ValueError(f"echo guard returned invalid output at frame {n}")
         if n >= 3:

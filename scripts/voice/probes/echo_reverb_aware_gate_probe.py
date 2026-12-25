@@ -18,6 +18,8 @@ G = 0.2512
 DLY = 960
 B = 320
 SR = 16000
+MAX_RT60_S = 60.0
+MAX_NFFT = 1 << 20
 DEFAULT_DUMP = "/tmp/ecdbg.pkl"
 
 
@@ -86,7 +88,10 @@ def _safe_corr(a: np.ndarray, b: np.ndarray) -> float:
 def _parse_train_s(raw: str | None) -> float:
     if isinstance(raw, bool):
         raise ValueError(f"VS_PROBE_TRAIN_S must be finite and > 0, got {raw!r}")
-    val = float("4" if raw is None else raw)
+    try:
+        val = float("4" if raw is None else raw)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"VS_PROBE_TRAIN_S must be finite and > 0, got {raw!r}") from exc
     if not math.isfinite(val) or val <= 0.0:
         raise ValueError(f"VS_PROBE_TRAIN_S must be finite and > 0, got {raw!r}")
     return val
@@ -124,6 +129,8 @@ def ir(rt60: float) -> np.ndarray:
     rt = _validate_finite(rt60, "rt60")
     if rt <= 0:
         return np.array([1.0], dtype=np.float64)
+    if rt > MAX_RT60_S:
+        raise ValueError(f"rt60 exceeds maximum {MAX_RT60_S}s: {rt60!r}")
     n_f = SR * rt
     if not math.isfinite(n_f):
         raise ValueError(f"rt60 out of range: {rt60!r}")
@@ -162,6 +169,8 @@ def _compute_doubletalk_shift(user: np.ndarray, refd: np.ndarray, window: int = 
 def wiener(m: np.ndarray, r: np.ndarray, end: int, nfft: int = 16384, hop: int = 4096, taps: int = 9600) -> np.ndarray:
     end_i = _validate_int(end, "end", min_value=0)
     nfft_i = _validate_int(nfft, "nfft", min_value=1)
+    if nfft_i > MAX_NFFT:
+        raise ValueError(f"nfft ({nfft_i}) exceeds maximum {MAX_NFFT}")
     hop_i = _validate_int(hop, "hop", min_value=1)
     taps_i = _validate_int(taps, "taps", min_value=1)
     if taps_i > nfft_i:
@@ -206,7 +215,7 @@ def gate(
         mf = m_arr[a:b]
         r_norm = _safe_norm(ref_arr[max(0, b - L_i - B) : b])
         m_norm = _safe_norm(mf)
-        if r_norm > 1e3 and m_norm > min_m_norm and b - H_i - L_i >= 0:
+        if r_norm > 1e3 and m_norm > min_m_norm and b - max(H_i, B) - L_i >= 0:
             mh = m_arr[b - H_i : b]
             best = (0.0, 0)
             for lag in range(0, L_i + 1, 16):

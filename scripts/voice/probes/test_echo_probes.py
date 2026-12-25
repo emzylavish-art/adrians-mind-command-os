@@ -412,3 +412,71 @@ def test_cycle634_echo_probes_bool_str_and_generator_guards(tmp_path: Path):
         rev_mod.wiener(bool_vec, zero_vec, 320, nfft=64, hop=32, taps=32)
     with pytest.raises(ValueError, match="bool"):
         rev_mod.gate(zero_vec, zero_vec, bool_vec, 0.5, 0)
+
+def test_cycle652_echo_probe_bounds_and_slice_guards(tmp_path: Path):
+    """Cycle 652: rt60/tail_ms/window/nfft caps, H < B slice safety, non-iterable ths, and erle str/bool guards."""
+    dt_mod = _load("echo_doubletalk_reverb_probe")
+    corr_mod = _load("echo_dump_corr_gate_sweep")
+    erle_mod = _load("echo_dump_erle_sweep")
+    fdaf_mod = _load("echo_fdaf_gate_probe")
+    lvl_mod = _load("echo_level_gate_probe")
+    rev_mod = _load("echo_reverb_aware_gate_probe")
+
+    # Huge finite rt60 must fail cleanly instead of attempting unbounded allocation
+    for mod in (dt_mod, fdaf_mod, lvl_mod, rev_mod):
+        with pytest.raises(ValueError, match="rt60"):
+            mod.ir(1e6)
+
+    # H < B with non-zero lag must not negative-slice into an empty array and crash matmul
+    rng = np.random.default_rng(652)
+    ref_sig = rng.normal(0.0, 2000.0, 320 * 12)
+    mic_sig = 0.5 * ref_sig
+    assert dt_mod.gate_frames(mic_sig, ref_sig, 0.5, L=3000, H=16).shape == (12,)
+    assert lvl_mod.corr_gate(mic_sig, ref_sig, th=0.5, L=3000, H=16).shape == (12,)
+    assert rev_mod.gate(mic_sig, ref_sig, ref_sig, 0.5, 0, L=3000, H=16).shape == (12,)
+
+    # corr_gate_sweep caps maxlag_ms and hist_ms
+    mic5 = np.full(320 * 5, 500.0, dtype=np.float64)
+    ref5 = np.full(320 * 5, 2000.0, dtype=np.float64)
+    frames5 = [(mic5[:320], ref5[:320])] * 5
+    with pytest.raises(ValueError, match="maxlag_ms"):
+        corr_mod.run(0.5, frames5, mic5, ref5, maxlag_ms=1e9)
+    with pytest.raises(ValueError, match="hist_ms"):
+        corr_mod.run(0.5, frames5, mic5, ref5, hist_ms=1e9)
+
+    # erle_sweep rejects numeric strings and bool/str outputs from process()
+    class _Passthrough:
+        def process(self, m, r):
+            return m
+
+    class _BoolGuard:
+        def process(self, m, r):
+            return np.zeros(len(m), dtype=bool)
+
+    class _StrGuard:
+        def process(self, m, r):
+            return "123"
+
+    with pytest.raises(ValueError, match="str/bytes"):
+        erle_mod.run(_Passthrough(), [("123", "456")])
+    with pytest.raises(ValueError, match="bool"):
+        erle_mod.run(_BoolGuard(), [(np.ones(320), np.ones(320))])
+    with pytest.raises(ValueError, match="non-numeric"):
+        erle_mod.run(_StrGuard(), [(np.ones(320), np.ones(320))])
+    bad_dump = tmp_path / "str_dump.pkl"
+    with bad_dump.open("wb") as fh:
+        pickle.dump([("123", "456")], fh)
+    with pytest.raises(ValueError, match="str/bytes"):
+        erle_mod._load_dump(bad_dump)
+
+    # fdaf_gate rejects non-iterable ths and huge finite tail_ms
+    with pytest.raises(ValueError, match="ths"):
+        fdaf_mod.fdaf_gate(mic5, ref5, 0.5, 200)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="tail_ms"):
+        fdaf_mod.fdaf_gate(mic5, ref5, (0.5,), 1e9)
+
+    # reverb_aware_gate_probe caps nfft and rejects non-numeric _parse_train_s input with ValueError
+    with pytest.raises(ValueError, match="nfft"):
+        rev_mod.wiener(mic5, ref5, 320, nfft=(1 << 20) + 1, hop=32, taps=32)
+    with pytest.raises(ValueError, match="VS_PROBE_TRAIN_S"):
+        rev_mod._parse_train_s([])  # type: ignore[arg-type]

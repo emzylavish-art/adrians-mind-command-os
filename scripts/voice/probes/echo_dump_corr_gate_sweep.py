@@ -11,6 +11,7 @@ from typing import Any, Sequence
 import numpy as np
 
 B = 320
+MAX_WINDOW_MS = 60_000.0
 DEFAULT_DUMP = "/tmp/ecdbg.pkl"
 
 
@@ -125,11 +126,11 @@ def run(
 ) -> str:
     th_f = _validate_finite(th, "th")
     maxlag_f = _validate_finite(maxlag_ms, "maxlag_ms")
-    if maxlag_f < 0:
-        raise ValueError(f"maxlag_ms must be finite and >= 0, got {maxlag_ms!r}")
+    if maxlag_f < 0 or maxlag_f > MAX_WINDOW_MS:
+        raise ValueError(f"maxlag_ms must be in [0, {MAX_WINDOW_MS}], got {maxlag_ms!r}")
     hist_f = _validate_finite(hist_ms, "hist_ms")
-    if hist_f <= 0:
-        raise ValueError(f"hist_ms must be finite and > 0, got {hist_ms!r}")
+    if hist_f <= 0 or hist_f > MAX_WINDOW_MS:
+        raise ValueError(f"hist_ms must be in (0, {MAX_WINDOW_MS}], got {hist_ms!r}")
     if isinstance(frames, (str, bytes, bytearray, memoryview)):
         raise ValueError("frames must be a sequence of (mic, ref) tuples, not str/bytes")
     try:

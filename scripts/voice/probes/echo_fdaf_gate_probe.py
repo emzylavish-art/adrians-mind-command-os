@@ -20,6 +20,8 @@ G = 0.2512
 DLY = 960
 B = 320
 SR = 16000
+MAX_RT60_S = 60.0
+MAX_TAIL_MS = 60_000.0
 DEFAULT_DUMP = "/tmp/ecdbg.pkl"
 DEFAULT_OUT = Path("probe-results/echo_fdaf_gate_probe.json")
 
@@ -118,6 +120,8 @@ def ir(rt60: float) -> np.ndarray:
     rt = _validate_finite(rt60, "rt60")
     if rt <= 0:
         return np.array([1.0], dtype=np.float64)
+    if rt > MAX_RT60_S:
+        raise ValueError(f"rt60 exceeds maximum {MAX_RT60_S}s: {rt60!r}")
     n_f = SR * rt
     if not math.isfinite(n_f):
         raise ValueError(f"rt60 out of range: {rt60!r}")
@@ -163,14 +167,18 @@ def fdaf_gate(
 ) -> dict[float, np.ndarray]:
     if isinstance(ths, (str, bytes, bytearray, memoryview)):
         raise ValueError("ths must be a sequence of finite numeric thresholds, not str/bytes")
+    try:
+        ths_list = list(ths)
+    except TypeError as exc:
+        raise ValueError(f"ths must be an iterable of finite thresholds, got {type(ths).__name__}") from exc
     tail_f = _validate_finite(tail_ms, "tail_ms")
-    if tail_f <= 0:
-        raise ValueError(f"tail_ms must be finite and > 0, got {tail_ms!r}")
+    if tail_f <= 0 or tail_f > MAX_TAIL_MS:
+        raise ValueError(f"tail_ms must be in (0, {MAX_TAIL_MS}], got {tail_ms!r}")
     mu_f = _validate_finite(mu, "mu")
     if not (0.0 < mu_f <= 2.0):
         raise ValueError(f"mu must be in (0, 2], got {mu!r}")
     warm_i = _validate_int(warm, "warm", min_value=0)
-    validated_ths = [_validate_finite(th, "threshold") for th in ths]
+    validated_ths = [_validate_finite(th, "threshold") for th in ths_list]
     m_arr = _as_float64_1d(m, "m")
     r_arr = _as_float64_1d(ref, "ref")
 

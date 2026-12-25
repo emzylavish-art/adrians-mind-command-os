@@ -19,6 +19,7 @@ G = 0.2512
 DLY = 960
 B = 320
 SR = 16000
+MAX_RT60_S = 60.0
 DEFAULT_DUMP = "/tmp/ecdbg.pkl"
 DEFAULT_OUT = Path("probe-results/echo_level_gate_probe.json")
 
@@ -117,6 +118,8 @@ def ir(rt60: float) -> np.ndarray:
     rt = _validate_finite(rt60, "rt60")
     if rt <= 0:
         return np.array([1.0], dtype=np.float64)
+    if rt > MAX_RT60_S:
+        raise ValueError(f"rt60 exceeds maximum {MAX_RT60_S}s: {rt60!r}")
     n_f = SR * rt
     if not math.isfinite(n_f):
         raise ValueError(f"rt60 out of range: {rt60!r}")
@@ -166,7 +169,7 @@ def corr_gate(m: np.ndarray, ref: np.ndarray, th: float = 0.6, L: int = 3200, H:
         mf = m_arr[a:b]
         r_norm = _safe_norm(r_arr[max(0, b - L_i - B) : b])
         m_norm = _safe_norm(mf)
-        if r_norm > 1e3 and m_norm > min_m_norm and b - H_i - L_i >= 0:
+        if r_norm > 1e3 and m_norm > min_m_norm and b - max(H_i, B) - L_i >= 0:
             mh = m_arr[b - H_i : b]
             best = (0.0, 0)
             for lag in range(0, L_i + 1, 16):
