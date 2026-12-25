@@ -54,4 +54,22 @@ describe("listen guard (spam / single-flight)", () => {
     assert.equal(resolveListenAction(undefined as never, false), "ignore");
     assert.equal(resolveListenAction(123 as never, true), "ignore");
   });
+
+  it("freezes the guard object, rejects non-integer expectedGeneration, and requires strict boolean active in resolveListenAction (cycle 668)", () => {
+    const g = createListenGuard();
+    assert.equal(Object.isFrozen(g), true);
+    assert.equal(g.begin(), true);
+    const gen = g.generation;
+    g.end(gen + 0.5);
+    g.end(Number.POSITIVE_INFINITY);
+    assert.equal(g.busy, true);
+    g.end(gen);
+    assert.equal(g.busy, false);
+
+    // Non-boolean truthy values must not be treated as active === true
+    assert.equal(resolveListenAction("toggle", "false" as unknown as boolean), "start");
+    assert.equal(resolveListenAction("start", {} as unknown as boolean), "start");
+    assert.equal(resolveListenAction("toggle", true), "stop");
+    assert.equal(resolveListenAction("start", true), "ignore");
+  });
 });

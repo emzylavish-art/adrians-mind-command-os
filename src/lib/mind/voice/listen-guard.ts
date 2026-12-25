@@ -10,7 +10,7 @@ export type ListenGuard = {
 export function createListenGuard(): ListenGuard {
   let busy = false;
   let generation = 0;
-  return {
+  return Object.freeze({
     begin() {
       if (busy) return false;
       busy = true;
@@ -22,7 +22,13 @@ export function createListenGuard(): ListenGuard {
     },
     end(expectedGeneration?: number) {
       if (expectedGeneration !== undefined) {
-        if (typeof expectedGeneration !== "number" || expectedGeneration !== generation) return;
+        if (
+          typeof expectedGeneration !== "number" ||
+          !Number.isSafeInteger(expectedGeneration) ||
+          expectedGeneration !== generation
+        ) {
+          return;
+        }
       }
       if (!busy) return;
       busy = false;
@@ -33,7 +39,7 @@ export function createListenGuard(): ListenGuard {
     get generation() {
       return generation;
     },
-  };
+  });
 }
 
 export type ListenInvokeMode = "toggle" | "start" | "stop";
@@ -47,7 +53,7 @@ export function resolveListenAction(
   active: boolean,
 ): "start" | "stop" | "ignore" {
   if (typeof mode !== "string") return "ignore";
-  const isActive = Boolean(active);
+  const isActive = active === true;
   if (mode === "stop" || (mode === "toggle" && isActive)) return "stop";
   if (mode === "start" && isActive) return "ignore";
   if (mode === "start" || mode === "toggle") return "start";

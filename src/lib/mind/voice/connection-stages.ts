@@ -1,5 +1,6 @@
 /** Explicit Direct/Orchestrator voice connection stages with per-stage timeouts. */
-import { stripControlChars } from "./limits.ts";
+import { MAX_VOICE_ERROR_CHARS } from "./errors.ts";
+import { clampWithoutSplitSurrogate, stripControlChars } from "./limits.ts";
 
 export type VoiceConnectStage =
   | "idle"
@@ -16,15 +17,16 @@ export type VoiceConnectState = {
 };
 
 export const VOICE_STAGE_TIMEOUT_MS = 10_000;
+export const MAX_VOICE_STAGE_TIMEOUT_MS = 3_600_000;
 
-export const VOICE_STAGE_LABEL: Record<VoiceConnectStage, string> = {
+export const VOICE_STAGE_LABEL: Readonly<Record<VoiceConnectStage, string>> = Object.freeze({
   idle: "Voice mode",
   requesting_mic: "Requesting mic…",
   getting_session: "Getting session…",
   connecting: "Connecting…",
   listening: "Listening…",
   error: "Connection failed",
-};
+});
 
 function labelForStage(stage: VoiceConnectStage, fallback: string): string {
   return typeof stage === "string" && Object.prototype.hasOwnProperty.call(VOICE_STAGE_LABEL, stage)
@@ -49,7 +51,9 @@ export function enterStage(stage: Exclude<VoiceConnectStage, "error">): VoiceCon
 export function failStage(stage: VoiceConnectStage, error: string): VoiceConnectState {
   const stageLabel = stage === "error" ? VOICE_STAGE_LABEL.idle : labelForStage(stage, VOICE_STAGE_LABEL.idle);
   const cleaned = typeof error === "string" ? stripControlChars(error).trim() : "";
-  const cleanError = cleaned || "Unknown error";
+  const cleanError = cleaned
+    ? clampWithoutSplitSurrogate(cleaned, MAX_VOICE_ERROR_CHARS)
+    : "Unknown error";
   return {
     stage: "error",
     status: VOICE_STAGE_LABEL.error,
@@ -59,8 +63,15 @@ export function failStage(stage: VoiceConnectStage, error: string): VoiceConnect
 
 export function stageTimeoutMessage(stage: VoiceConnectStage, timeoutMs = VOICE_STAGE_TIMEOUT_MS): string {
   const label = labelForStage(stage, "Voice");
-  const safeMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : VOICE_STAGE_TIMEOUT_MS;
-  return `${label.replace(/…$/, "")} timed out after ${safeMs / 1000}s. Check mic permission, sign-in, and the voice key, then Retry.`;
+  const safeMs =
+    typeof timeoutMs === "number" &&
+    Number.isFinite(timeoutMs) &&
+    timeoutMs >= 1 &&
+    timeoutMs <= MAX_VOICE_STAGE_TIMEOUT_MS
+      ? timeoutMs
+      : VOICE_STAGE_TIMEOUT_MS;
+  const seconds = Number((safeMs / 1000).toFixed(3));
+  return `${label.replace(/…$/, "")} timed out after ${seconds}s. Check mic permission, sign-in, and the voice key, then Retry.`;
 }
 
 export function normalizeVoiceConnectError(caught: unknown): string {
@@ -84,5 +95,5 @@ export function normalizeVoiceConnectError(caught: unknown): string {
   if (message === "Unauthorized" || /unauthorized/i.test(message)) {
     return "Sign in is required to start voice (local preview: set VITE_AUTH_ENABLED=false in .grok/app-env.json).";
   }
-  return message;
+  return clampWithoutSplitSurrogate(message, MAX_VOICE_ERROR_CHARS);
 }

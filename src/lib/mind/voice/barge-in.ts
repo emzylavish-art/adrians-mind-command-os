@@ -29,12 +29,13 @@ export const BARGE_IN_ECHO_GUARD_MS = 900;
 export const SPEAKING_MIN_VISIBLE_MS = 900;
 
 function safeNonNegMs(ms: number): number {
-  return Number.isFinite(ms) && ms > 0 ? ms : 0;
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return 0;
+  return ms > Number.MAX_SAFE_INTEGER ? Number.MAX_SAFE_INTEGER : ms;
 }
 
 function safeAddMs(a: number, b: number): number {
   const sum = safeNonNegMs(a) + safeNonNegMs(b);
-  return Number.isFinite(sum) ? sum : Number.MAX_SAFE_INTEGER;
+  return Number.isFinite(sum) && sum <= Number.MAX_SAFE_INTEGER ? sum : Number.MAX_SAFE_INTEGER;
 }
 
 export function createBargeInState(): BargeInState {
@@ -73,26 +74,35 @@ export function reduceBargeIn(state: BargeInState, action: BargeInAction): Barge
     }
     case "speech_started":
       if (state.phase !== "speaking") {
-        return state.phase === "interrupted"
-          ? state
-          : { phase: "listening", status: "Listening…", hotMs: 0, speakingElapsedMs: 0 };
+        // Never resurrect an idle session or clobber an active interrupted state on late VAD events.
+        if (state.phase === "idle" || state.phase === "interrupted") return state;
+        return { phase: "listening", status: "Listening…", hotMs: 0, speakingElapsedMs: 0 };
       }
       // Server VAD during playback — honor only after echo-guard so TTS does not barge itself in.
       if (isInEchoGuard(state)) return state;
       return { phase: "interrupted", status: "Interrupted — listening", hotMs: 0, speakingElapsedMs: 0 };
     case "manual_interrupt":
       if (state.phase !== "speaking" && state.phase !== "interrupted") return state;
+      if (
+        state.phase === "interrupted" &&
+        state.hotMs === 0 &&
+        state.speakingElapsedMs === 0 &&
+        state.status === "Interrupted — listening"
+      ) {
+        return state;
+      }
       return { phase: "interrupted", status: "Interrupted — listening", hotMs: 0, speakingElapsedMs: 0 };
     case "local_rms": {
       if (state.phase !== "speaking") {
-        return { ...state, hotMs: 0, speakingElapsedMs: safeNonNegMs(state.speakingElapsedMs) };
+        if (state.hotMs === 0 && state.speakingElapsedMs === 0) return state;
+        return { ...state, hotMs: 0, speakingElapsedMs: 0 };
       }
       const prevElapsed = safeNonNegMs(state.speakingElapsedMs);
       const dt = safeNonNegMs(action.dtMs);
       const speakingElapsedMs = safeAddMs(prevElapsed, dt);
       const nextBase = { ...state, speakingElapsedMs };
       if (isInEchoGuard(nextBase)) return { ...nextBase, hotMs: 0 };
-      if (!Number.isFinite(action.level) || action.level < BARGE_IN_RMS_THRESHOLD) {
+      if (typeof action.level !== "number" || !Number.isFinite(action.level) || action.level < BARGE_IN_RMS_THRESHOLD) {
         return { ...nextBase, hotMs: 0 };
       }
       // Only count time spent after the echo-guard window toward the barge-in hold.
@@ -116,5 +126,6 @@ export function reduceBargeIn(state: BargeInState, action: BargeInAction): Barge
 
 /** True when the machine just crossed into interrupted and playback must be cut. */
 export function shouldCutPlayback(prev: BargeInState, next: BargeInState): boolean {
-  return prev?.phase === "speaking" && next?.phase === "interrupted";
+  if (!prev || typeof prev !== "object" || !next || typeof next !== "object") return false;
+  return prev.phase === "speaking" && next.phase === "interrupted";
 }

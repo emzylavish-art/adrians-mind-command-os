@@ -125,4 +125,39 @@ describe("dictation state machine", () => {
     assert.equal(empty.draft, "Keep");
     assert.match(empty.status ?? "", /No speech detected/);
   });
+
+  it("guards nullish state, malformed draft/peakLevel, and clamps oversized stop_inserted and stop_error payloads (cycle 668)", () => {
+    // Null/primitive state recovers to fresh idle machine
+    const recovered = reduceDictation(null as never, { type: "start" });
+    assert.equal(recovered.phase, "idle");
+    assert.equal(recovered.draft, "");
+
+    // Corrupted peakLevel and non-string draft are normalized
+    const corrupted = {
+      phase: "recording" as const,
+      draft: 123 as unknown as string,
+      status: null,
+      peakLevel: 99,
+    };
+    const levelled = reduceDictation(corrupted, { type: "level", level: 0.3 });
+    assert.equal(levelled.peakLevel, 1);
+    assert.equal(levelled.draft, "");
+
+    const transcribing = reduceDictation(corrupted, { type: "stop_begin" });
+    assert.equal(transcribing.peakLevel, 1);
+    assert.equal(transcribing.draft, "");
+
+    // Oversized transcript and error message are clamped without splitting surrogates
+    let rec = reduceDictation(createDictationMachine(""), { type: "start" });
+    const hugeTranscript = "a".repeat(3999) + "😀" + "b".repeat(500);
+    rec = reduceDictation(rec, { type: "stop_inserted", text: hugeTranscript });
+    assert.ok(rec.draft.length <= 4000);
+    assert.equal(rec.draft.endsWith("\uD83D"), false);
+
+    let errRec = reduceDictation(createDictationMachine("Keep"), { type: "start" });
+    const hugeErr = "e".repeat(499) + "😀" + "z".repeat(200);
+    errRec = reduceDictation(errRec, { type: "stop_error", message: hugeErr });
+    assert.ok((errRec.status ?? "").length <= 500);
+    assert.equal((errRec.status ?? "").endsWith("\uD83D"), false);
+  });
 });

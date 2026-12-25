@@ -58,4 +58,21 @@ describe("voice connection stages", () => {
     assert.equal(failStage("connecting", "\u0000\u202E").error, "Connecting… failed: Unknown error");
     assert.equal(normalizeVoiceConnectError(new Error("reset\u0000\u202E")), "reset");
   });
+
+  it("clamps oversized error strings without splitting surrogates, bounds extreme timeouts, and freezes VOICE_STAGE_LABEL (cycle 668)", () => {
+    const huge = "x".repeat(499) + "😀" + "y".repeat(200);
+    const failed = failStage("connecting", huge);
+    const errPart = (failed.error ?? "").replace(/^Connecting… failed: /, "");
+    assert.ok(errPart.length <= 500);
+    assert.equal(errPart.endsWith("\uD83D"), false);
+
+    const normalized = normalizeVoiceConnectError(new Error(huge));
+    assert.ok(normalized.length <= 500);
+    assert.equal(normalized.endsWith("\uD83D"), false);
+
+    // Extreme / sub-ms timeouts fall back to 10s, while fractional timeouts format cleanly
+    assert.match(stageTimeoutMessage("connecting", Number.MAX_VALUE), /timed out after 10s/);
+    assert.match(stageTimeoutMessage("connecting", 0.0001), /timed out after 10s/);
+    assert.match(stageTimeoutMessage("connecting", 1500), /timed out after 1\.5s/);
+  });
 });

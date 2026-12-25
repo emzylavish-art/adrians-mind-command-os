@@ -165,4 +165,31 @@ describe("barge-in cutoff state machine", () => {
     assert.equal(cut.phase, "interrupted");
     assert.equal(shouldCutPlayback(state, cut), true);
   });
+
+  it("guards idle speech_started resurrection, extreme finite ms saturation, non-speaking RMS cleanup, and non-object shouldCutPlayback (cycle 668)", () => {
+    // Late server VAD speech_started must not resurrect an idle session
+    const idle = createBargeInState();
+    assert.equal(reduceBargeIn(idle, { type: "speech_started" }), idle);
+
+    // Extreme finite dtMs saturates at MAX_SAFE_INTEGER
+    let speaking = reduceBargeIn(idle, { type: "session_speaking" });
+    speaking = reduceBargeIn(speaking, { type: "tick", dtMs: 1e300 });
+    assert.equal(speaking.speakingElapsedMs, Number.MAX_SAFE_INTEGER);
+    assert.equal(isInEchoGuard(speaking), false);
+
+    // Non-speaking local_rms zeroes stale speakingElapsedMs and avoids reallocating clean state
+    const dirtyListening = { phase: "listening" as const, status: "Listening…", hotMs: 40, speakingElapsedMs: 500 };
+    const cleaned = reduceBargeIn(dirtyListening, { type: "local_rms", level: 0.9, dtMs: 50 });
+    assert.equal(cleaned.hotMs, 0);
+    assert.equal(cleaned.speakingElapsedMs, 0);
+    assert.equal(reduceBargeIn(cleaned, { type: "local_rms", level: 0.9, dtMs: 50 }), cleaned);
+
+    // manual_interrupt on clean interrupted state is idempotent without reallocation
+    const interrupted = reduceBargeIn(speaking, { type: "manual_interrupt" });
+    assert.equal(reduceBargeIn(interrupted, { type: "manual_interrupt" }), interrupted);
+
+    // shouldCutPlayback rejects primitive inputs
+    assert.equal(shouldCutPlayback("speaking" as never, interrupted), false);
+    assert.equal(shouldCutPlayback(speaking, "interrupted" as never), false);
+  });
 });
