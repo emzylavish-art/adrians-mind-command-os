@@ -505,4 +505,91 @@ describe("LiveMicStream lifecycle and teardown hardening", () => {
       (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
     }
   });
+
+  it("coerces setMuted(), survives sync ctx.resume() throw, and cleans up partial track listeners if addEventListener throws (cycle 662)", async () => {
+    const origCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
+    let ctxClosed = 0;
+    class FakeSyncResumeCtx {
+      state = "suspended";
+      sampleRate = 24_000;
+      destination = {};
+      resume() {
+        throw new Error("sync resume failed");
+      }
+      createMediaStreamSource() {
+        return { connect() {}, disconnect() {} };
+      }
+      createScriptProcessor() {
+        return { onaudioprocess: null, connect() {}, disconnect() {} };
+      }
+      createGain() {
+        return { gain: { value: 1 }, connect() {}, disconnect() {} };
+      }
+      async close() {
+        ctxClosed += 1;
+        this.state = "closed";
+      }
+    }
+
+    (globalThis as { AudioContext?: unknown }).AudioContext = FakeSyncResumeCtx;
+    try {
+      const t1Removed: string[] = [];
+      const t1 = {
+        readyState: "live",
+        stopped: false,
+        stop() {
+          this.stopped = true;
+        },
+        addEventListener() {},
+        removeEventListener(ev: string) {
+          t1Removed.push(ev);
+        },
+      };
+      const t2 = {
+        readyState: "live",
+        stopped: false,
+        stop() {
+          this.stopped = true;
+        },
+        addEventListener() {
+          throw new Error("addEventListener boom");
+        },
+        removeEventListener() {},
+      };
+
+      const errors: unknown[] = [];
+      const micFail = new LiveMicStream(
+        { onError: (e) => errors.push(e) },
+        {
+          getUserMediaImpl: async () =>
+            ({ getTracks: () => [t1, t2] }) as unknown as MediaStream,
+        },
+      );
+      micFail.setMuted(1 as unknown as boolean);
+      assert.equal(micFail.isMuted, true);
+      micFail.setMuted(0 as unknown as boolean);
+      assert.equal(micFail.isMuted, false);
+
+      await assert.rejects(() => micFail.start(), /addEventListener boom/);
+      assert.equal(micFail.isRunning, false);
+      assert.deepEqual(t1Removed, ["ended"]);
+      assert.equal(t1.stopped, true);
+      assert.equal(t2.stopped, true);
+      assert.equal(ctxClosed, 1);
+      assert.equal(errors.length, 1);
+
+      // Also verify sync ctx.resume() throw alone does not abort a valid single-track start
+      const tOk = makeFakeTrack();
+      const micOk = new LiveMicStream(
+        {},
+        { getUserMediaImpl: async () => makeFakeStream(tOk) },
+      );
+      await micOk.start();
+      assert.equal(micOk.isRunning, true);
+      micOk.stop();
+      assert.equal(tOk.stopped, true);
+    } finally {
+      (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
+    }
+  });
 });

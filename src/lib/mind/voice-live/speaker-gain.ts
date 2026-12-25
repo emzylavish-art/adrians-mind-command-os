@@ -14,7 +14,8 @@ const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 export function readStoredVolume(storage?: Pick<Storage, "getItem"> | null): number {
   try {
     const raw = storage?.getItem(SPEAKER_VOLUME_KEY);
-    const n = raw == null ? 1 : Number(raw);
+    if (raw == null || raw.trim() === "") return 1;
+    const n = Number(raw);
     if (!Number.isFinite(n)) return 1;
     return Math.max(0, Math.min(1, n));
   } catch {
@@ -194,7 +195,11 @@ export class LiveSpeakerGain {
         /* ignore */
       }
     }
-    sharedAudioOutput.interrupt();
+    try {
+      sharedAudioOutput.interrupt();
+    } catch {
+      /* ignore */
+    }
   }
 
   async playPcm16Base64(b64: string, sampleRate: number = REALTIME_SAMPLE_RATE) {
@@ -204,7 +209,11 @@ export class LiveSpeakerGain {
     const { ctx, gain } = this.ensure();
     const myGen = this.playGen;
     if (ctx.state === "suspended") {
-      await ctx.resume().catch(() => undefined);
+      try {
+        await ctx.resume();
+      } catch {
+        /* ignore */
+      }
     }
     // Barge-in interrupt() or dispose() occurred while waiting for AudioContext.resume().
     if (this.playGen !== myGen || this.ctx !== ctx || ctx.state === "closed") return;

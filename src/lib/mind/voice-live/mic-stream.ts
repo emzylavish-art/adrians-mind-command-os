@@ -107,7 +107,7 @@ export class LiveMicStream {
   }
 
   setMuted(next: boolean) {
-    this.muted = next;
+    this.muted = Boolean(next);
   }
 
   /** Update downsampling target rate in-place without restarting getUserMedia. */
@@ -176,6 +176,7 @@ export class LiveMicStream {
     let source: MediaStreamAudioSourceNode | null = null;
     let processor: ScriptProcessorNode | null = null;
     let silent: GainNode | null = null;
+    const trackCleanups: Array<() => void> = [];
 
     try {
       const tracks = typeof media.getTracks === "function" ? media.getTracks() : [];
@@ -189,7 +190,11 @@ export class LiveMicStream {
       if (!Ctx) throw new Error("This browser has no AudioContext.");
       ctx = new Ctx();
       if (ctx.state === "suspended") {
-        await ctx.resume().catch(() => undefined);
+        try {
+          await ctx.resume();
+        } catch {
+          /* ignore */
+        }
       }
 
       // Cancelled via stop() while AudioContext.resume() was pending.
@@ -236,13 +241,6 @@ export class LiveMicStream {
       processor.connect(silent);
       silent.connect(ctx.destination);
 
-      this.media = media;
-      this.audioCtx = ctx;
-      this.source = source;
-      this.processor = processor;
-      this.silentGain = silent;
-      this.trackCleanups = [];
-
       const onTrackEnded = () => {
         if (this.runGen !== myGen || !this.running) return;
         this.stop();
@@ -257,7 +255,7 @@ export class LiveMicStream {
       for (const track of tracks) {
         if (typeof track.addEventListener === "function") {
           track.addEventListener("ended", onTrackEnded);
-          this.trackCleanups.push(() => {
+          trackCleanups.push(() => {
             try {
               track.removeEventListener?.("ended", onTrackEnded);
             } catch {
@@ -267,8 +265,15 @@ export class LiveMicStream {
         }
       }
 
+      this.media = media;
+      this.audioCtx = ctx;
+      this.source = source;
+      this.processor = processor;
+      this.silentGain = silent;
+      this.trackCleanups = trackCleanups;
       this.running = true;
     } catch (err) {
+      for (const cleanup of trackCleanups) cleanup();
       if (processor) {
         processor.onaudioprocess = null;
         try {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { LiveSpeakerGain, readStoredVolume, writeStoredVolume, SPEAKER_VOLUME_KEY } from "./speaker-gain.ts";
+import { sharedAudioOutput } from "../voice/audio-output.ts";
 
 describe("speaker-gain volume store", () => {
   it("clamps and recovers corrupted stored volume", () => {
@@ -16,6 +17,10 @@ describe("speaker-gain volume store", () => {
     mem.set(SPEAKER_VOLUME_KEY, "not-a-number");
     assert.equal(readStoredVolume(storage), 1);
     mem.set(SPEAKER_VOLUME_KEY, "NaN");
+    assert.equal(readStoredVolume(storage), 1);
+    mem.set(SPEAKER_VOLUME_KEY, "");
+    assert.equal(readStoredVolume(storage), 1);
+    mem.set(SPEAKER_VOLUME_KEY, "   \t\n ");
     assert.equal(readStoredVolume(storage), 1);
     mem.set(SPEAKER_VOLUME_KEY, "2.5");
     assert.equal(readStoredVolume(storage), 1);
@@ -440,6 +445,70 @@ describe("LiveSpeakerGain sample-rate propagation and barge-in hardening", () =>
       assert.equal(sp.isPlaying, false);
       sp.dispose();
     } finally {
+      (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
+    }
+  });
+
+  it("isolates throwing sharedAudioOutput.interrupt() during dispose() and synchronous ctx.resume() throws (cycle 662)", async () => {
+    const origCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
+    const origSharedInterrupt = sharedAudioOutput.interrupt.bind(sharedAudioOutput);
+    let gainDisconnected = false;
+    let ctxClosed = false;
+    let started = 0;
+    class FakeSyncThrowResumeCtx {
+      state = "suspended";
+      currentTime = 0;
+      destination = {};
+      resume() {
+        throw new Error("sync resume boom");
+      }
+      createGain() {
+        return {
+          gain: { value: 1 },
+          connect() {},
+          disconnect() {
+            gainDisconnected = true;
+          },
+        };
+      }
+      createBuffer(_ch: number, len: number, sr: number) {
+        const data = new Float32Array(len);
+        return { duration: len / sr, getChannelData: () => data };
+      }
+      createBufferSource() {
+        const src = {
+          buffer: null as unknown,
+          onended: null as null | (() => void),
+          connect() {},
+          disconnect() {},
+          start() {
+            started += 1;
+            queueMicrotask(() => src.onended?.());
+          },
+          stop() {},
+        };
+        return src;
+      }
+      async close() {
+        ctxClosed = true;
+        this.state = "closed";
+      }
+    }
+
+    (globalThis as { AudioContext?: unknown }).AudioContext = FakeSyncThrowResumeCtx;
+    (sharedAudioOutput as { interrupt: () => void }).interrupt = () => {
+      throw new Error("sharedAudioOutput boom");
+    };
+    try {
+      const sp = new LiveSpeakerGain(1);
+      const pcm = Buffer.from(new Int16Array(120).buffer).toString("base64");
+      await sp.playPcm16Base64(pcm, 24_000);
+      assert.equal(started, 1);
+      assert.doesNotThrow(() => sp.dispose());
+      assert.equal(gainDisconnected, true);
+      assert.equal(ctxClosed, true);
+    } finally {
+      (sharedAudioOutput as { interrupt: () => void }).interrupt = origSharedInterrupt;
       (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
     }
   });
