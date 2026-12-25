@@ -365,10 +365,11 @@ async def run_bargein_to_resumption_profile(
                 nonlocal chunks_dropped, bargein_inject_t
                 t0 = time.perf_counter()
                 idx = 0
+                first_sent = False
                 zero_chunk = bytes(chunk_bytes)
 
                 async def _send_chunk(raw_chunk: bytes) -> bool:
-                    nonlocal idx, chunks_dropped
+                    nonlocal idx, chunks_dropped, first_sent
                     target = t0 + idx * 0.020
                     idx += 1
                     if jitter_ms > 0:
@@ -381,7 +382,8 @@ async def run_bargein_to_resumption_profile(
                     if loss_pct > 0.0 and rng.random() < (loss_pct / 100.0):
                         chunks_dropped += 1
                         return True
-                    if one_way_ms > 0 and idx == 1:
+                    if one_way_ms > 0 and not first_sent:
+                        first_sent = True
                         await asyncio.sleep(one_way_ms / 1000.0)
                     try:
                         await ws.send(mixed_chunk)
@@ -461,12 +463,14 @@ async def run_bargein_to_resumption_profile(
                             if mtype == "stt.final":
                                 text = str(msg.get("text", "")).strip()
                                 stt_final_texts.append(text)
-                                if len(stt_final_texts) == 1:
+                                if t1_stt_final_t is None:
                                     t1_stt_final_t = now
-                                elif len(stt_final_texts) == 2:
-                                    t2_stt_final_t = now
-                                elif len(stt_final_texts) == 3:
-                                    t3_stt_final_t = now
+                                elif t2_stt_final_t is None:
+                                    if bargein_inject_t is not None:
+                                        t2_stt_final_t = now
+                                elif t3_stt_final_t is None:
+                                    if bargein_inject_t is not None:
+                                        t3_stt_final_t = now
                             elif mtype == "tts.start":
                                 if t2_stt_final_t is None:
                                     t1_tts_start_count += 1
@@ -475,9 +479,10 @@ async def run_bargein_to_resumption_profile(
                                 else:
                                     t3_tts_start_count += 1
                             elif mtype == "interrupted":
-                                if t2_stt_final_t is None and t1_interrupted_t is None:
-                                    t1_interrupted_t = now
+                                if t2_stt_final_t is None:
                                     t1_interrupted_msgs += 1
+                                    if t1_interrupted_t is None and bargein_inject_t is not None:
+                                        t1_interrupted_t = now
                                 else:
                                     post_bargein_interrupted_msgs += 1
                         elif isinstance(raw, (bytes, bytearray, memoryview)):
@@ -502,7 +507,7 @@ async def run_bargein_to_resumption_profile(
                                 if t3_first_audio_t is None:
                                     t3_first_audio_t = now
                                 t3_last_audio_t = now
-                                t3_audio_bytes += len(raw)
+                                t3_audio_bytes += len(raw_bytes)
                                 t3_audio_frames += 1
                 finally:
                     recv_done.set()
@@ -694,3 +699,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

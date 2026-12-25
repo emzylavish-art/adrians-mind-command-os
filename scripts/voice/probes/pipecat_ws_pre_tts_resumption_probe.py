@@ -349,6 +349,7 @@ async def run_pre_tts_resumption_profile(
                 nonlocal chunks_dropped
                 t0 = time.perf_counter()
                 idx = 0
+                first_sent = False
                 try:
                     for off in range(0, len(full_pcm), chunk_bytes):
                         if recv_done.is_set():
@@ -368,7 +369,8 @@ async def run_pre_tts_resumption_profile(
                         if loss_pct > 0.0 and rng.random() < (loss_pct / 100.0):
                             chunks_dropped += 1
                             continue
-                        if one_way_ms > 0 and idx == 1:
+                        if one_way_ms > 0 and not first_sent:
+                            first_sent = True
                             await asyncio.sleep(one_way_ms / 1000.0)
                         try:
                             await ws.send(mixed_chunk)
@@ -648,3 +650,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

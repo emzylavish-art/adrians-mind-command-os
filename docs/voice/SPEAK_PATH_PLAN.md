@@ -5055,3 +5055,24 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test scripts/voice/voice-shell-scripts.test.mjs scripts/voice/voice-scripts.test.mjs`: **13 passed** (0 failures, 0 skips).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 399.4 ms, `pipecat_ws`: 10.2 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 49.4 ms).
 - **Honest scope note**: Cycle 646 verification ran locally on pytest suites (including local WebSocket loopback tests), Node tests, and `dry_construct_all.py` (no live network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 41.6% < 90%; not pushed).
+
+### Cycle 647 (20261225T123141Z) — Harden Multiturn-3G, Barge-In-to-Resumption, Pre-TTS-Resumption & Reconnect WS Probes
+- **Scope**: Audited and hardened `scripts/voice/probes/pipecat_ws_multiturn_3g_acoustic_bargein_probe.py`, `scripts/voice/probes/pipecat_ws_bargein_to_resumption_probe.py`, `scripts/voice/probes/pipecat_ws_pre_tts_resumption_probe.py`, and `scripts/voice/probes/pipecat_ws_reconnect_probe.py`:
+  - `pipecat_ws_multiturn_3g_acoustic_bargein_probe.py`:
+    - In `run_multiturn_case`, guarded Phase-1 and Phase-2 acoustic `interrupted` latching (`bargein1_inter_t`, `bargein2_inter_t`, `speaker_muted`, `echo_pending.clear()`) and Turn-2 / Turn-3 `stt.final` phase transitions with `t2_speech_start_t is not None` and `t3_speech_start_t is not None`.
+    - In `run_3g_case`, guarded `acoustic_inter_t`, `speaker_muted`, `echo_pending.clear()`, `dl_heap.clear()`, and Turn-2 `stt.final` latching (`turn2_stt_final_t`, `in_turn2_phase`) with `t2_speech_start_t is not None`, while preserving `clip2 is None` (`echo_only`) failure detection without flipping `in_turn2_phase`.
+  - `pipecat_ws_bargein_to_resumption_probe.py`:
+    - Replaced `one_way_ms > 0 and idx == 1` with a `first_sent` flag so dropping chunk 1 under `loss_pct > 0` still applies the initial propagation delay on the first sent chunk.
+    - Guarded `t1_interrupted_t` and Turn-2 / Turn-3 `stt.final` timestamp latching with `bargein_inject_t is not None` (while still incrementing `t1_interrupted_msgs` and recording `stt_final_texts`) and standardized `t3_audio_bytes += len(raw_bytes)`.
+  - `pipecat_ws_pre_tts_resumption_probe.py`:
+    - Replaced `one_way_ms > 0 and idx == 1` with a `first_sent` flag so dropping chunk 1 under `loss_pct > 0` still applies the initial propagation delay on the first sent chunk.
+  - `pipecat_ws_reconnect_probe.py`:
+    - Replaced `self.one_way_ms > 0.0 and self.idx == 1` in `_PacedSender.send` with `self._first_sent` so dropping chunk 1 under `loss_pct > 0` still applies `one_way_ms`.
+    - Guarded `c2_first_audio_t` latching in `_c2_recv` with `c2_stt_final_t is not None` so pre-STT leaked audio cannot latch `c2_first_audio_t` early and clamp `c2_stt_to_audio_ms` to `0.0`.
+- **Tests**:
+  - Added Cycle 647 unit test `test_cycle_647_resumption_reconnect_and_3g_probe_guards` in `scripts/voice/probes/test_dry_construct_and_ws_probes.py`.
+- **Verification**:
+  - `server/pipecat/.venv/bin/pytest -q server/whisper_loop/test_turn_gate.py server/whisper_loop/test_echo_guard.py server/whisper_loop/test_echo_cancel.py server/whisper_loop/test_local_llm.py server/whisper_loop/test_piper_tts.py server/whisper_loop/test_whisper_stt_guard.py server/whisper_loop/test_whisper_loop.py server/whisper_loop/test_run_file.py server/pipecat/test_pipecat_streaming.py server/pipecat/test_ws_server.py server/xai_realtime/test_adapter.py server/speak_state/ scripts/voice/probes/test_echo_probes.py scripts/voice/probes/test_standalone_probes.py scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py scripts/voice/probes/test_dry_construct_and_ws_probes.py scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_live_xai_realtime_probe.py`: **384 passed** (0 failures, 0 skips, 80.98s).
+  - `node --test scripts/voice/voice-shell-scripts.test.mjs scripts/voice/voice-scripts.test.mjs`: **13 passed** (0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 418.5 ms, `pipecat_ws`: 10.7 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 54.2 ms).
+- **Honest scope note**: Cycle 647 verification ran locally on pytest suites (including local WebSocket loopback tests), Node tests, and `dry_construct_all.py` (no live network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 42% < 90%; not pushed).

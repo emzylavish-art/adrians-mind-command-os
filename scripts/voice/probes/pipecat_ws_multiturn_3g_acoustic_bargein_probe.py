@@ -359,11 +359,11 @@ async def run_multiturn_case(
                             mtype = data.get("type")
                             if mtype == "interrupted" and data.get("source") == "acoustic":
                                 acoustic_inter_count += 1
-                                if phase == 1 and bargein1_inter_t is None:
+                                if phase == 1 and bargein1_inter_t is None and t2_speech_start_t is not None:
                                     bargein1_inter_t = now
                                     speaker_muted = True
                                     echo_pending.clear()
-                                elif phase == 2 and bargein2_inter_t is None:
+                                elif phase == 2 and bargein2_inter_t is None and t3_speech_start_t is not None:
                                     bargein2_inter_t = now
                                     speaker_muted = True
                                     echo_pending.clear()
@@ -374,15 +374,17 @@ async def run_multiturn_case(
                                 if t1_stt_text is None:
                                     t1_stt_text = text
                                 elif t2_stt_final_t is None:
-                                    t2_stt_final_t = now
-                                    t2_stt_text = text
-                                    phase = 2
-                                    speaker_muted = False
+                                    if t2_speech_start_t is not None:
+                                        t2_stt_final_t = now
+                                        t2_stt_text = text
+                                        phase = 2
+                                        speaker_muted = False
                                 elif t3_stt_final_t is None:
-                                    t3_stt_final_t = now
-                                    t3_stt_text = text
-                                    phase = 3
-                                    speaker_muted = False
+                                    if t3_speech_start_t is not None:
+                                        t3_stt_final_t = now
+                                        t3_stt_text = text
+                                        phase = 3
+                                        speaker_muted = False
                                 else:
                                     if c3_done_t is not None and (now - c3_done_t) > 1.5:
                                         post_t3_echo_stt_texts.append(str(text))
@@ -742,7 +744,7 @@ async def run_3g_case(
                             mtype = data.get("type")
                             if mtype == "interrupted" and data.get("source") == "acoustic":
                                 acoustic_inter_count += 1
-                                if acoustic_inter_t is None:
+                                if acoustic_inter_t is None and t2_speech_start_t is not None:
                                     acoustic_inter_t = now
                                     speaker_muted = True
                                     echo_pending.clear()
@@ -750,7 +752,10 @@ async def run_3g_case(
                             elif mtype == "stt.final":
                                 if turn1_stt_text is None:
                                     turn1_stt_text = data.get("text")
-                                elif turn2_stt_final_t is None:
+                                elif clip2 is None:
+                                    if turn2_stt_text is None:
+                                        turn2_stt_text = data.get("text")
+                                elif turn2_stt_final_t is None and t2_speech_start_t is not None:
                                     turn2_stt_final_t = now
                                     turn2_stt_text = data.get("text")
                                     in_turn2_phase = True
@@ -1048,3 +1053,4 @@ async def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(asyncio.run(main()))
+

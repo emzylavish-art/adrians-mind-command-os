@@ -1706,3 +1706,226 @@ def test_cycle_646_acoustic_bargein_probe_guards(monkeypatch):
     assert res_ha["lag_tracks_handoff"] is False
     assert res_ha["turn1_audio_bytes"] == 320
     assert res_ha["turn1_bleed_after_ack_bytes"] == 0
+
+def test_cycle_647_resumption_reconnect_and_3g_probe_guards(monkeypatch, tmp_path):
+    """Cycle 647: pre-inject interrupted/stt.final guards & first_sent one_way_ms under packet loss."""
+    import asyncio
+    import json
+    import random
+    import numpy as np
+    import pipecat_ws_multiturn_3g_acoustic_bargein_probe as mt3g
+    import pipecat_ws_bargein_to_resumption_probe as b2r
+    import pipecat_ws_reconnect_probe as reconn
+
+    clip1 = np.zeros(320, dtype=np.float32)
+    clip2 = np.zeros(320, dtype=np.float32)
+    clip3 = np.zeros(320, dtype=np.float32)
+
+    class _FakeTransport:
+        def __init__(self):
+            self._handlers = {}
+
+        def event_handler(self, name):
+            def _dec(fn):
+                self._handlers[name] = fn
+                return fn
+            return _dec
+
+    class _FakePipeline:
+        _processors = []
+
+    class _FakeWorker:
+        def __init__(self, end_ev):
+            self._end_ev = end_ev
+
+        async def queue_frame(self, _frame):
+            self._end_ev.set()
+
+    class _FakeRunner:
+        def __init__(self, transport, end_ev):
+            self._transport = transport
+            self._end_ev = end_ev
+
+        async def add_workers(self, *_workers):
+            return None
+
+        async def run(self, _worker=None):
+            fn = self._transport._handlers.get("on_websocket_ready") or self._transport._handlers.get("on_ready")
+            if fn is not None:
+                await fn(self._transport)
+            await self._end_ev.wait()
+
+        async def cancel(self):
+            self._end_ev.set()
+
+    class _FakeWS:
+        def __init__(self, frames, closed_exc_cls):
+            self._frames = list(frames)
+            self._closed_exc_cls = closed_exc_cls
+            self.sent = []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_a):
+            return False
+
+        async def send(self, data):
+            self.sent.append(data)
+
+        async def recv(self):
+            if self._frames:
+                return self._frames.pop(0)
+            raise self._closed_exc_cls(None, None)
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if self._frames:
+                return self._frames.pop(0)
+            raise StopAsyncIteration
+
+    def _patch(mod, ws_obj):
+        end_ev = asyncio.Event()
+        tr = _FakeTransport()
+        wk = _FakeWorker(end_ev)
+        rn = _FakeRunner(tr, end_ev)
+        monkeypatch.setattr(mod, "build_ws_worker", lambda **_kw: (tr, _FakePipeline(), wk))
+        monkeypatch.setattr(mod, "WorkerRunner", lambda **_kw: rn)
+        monkeypatch.setattr(mod.websockets, "connect", lambda *_a, **_kw: ws_obj)
+
+    pre_inject_frames = [
+        json.dumps({"type": "stt.final", "text": "turn one"}),
+        json.dumps({"type": "stt.final", "text": "spurious split before t2"}),
+        json.dumps({"type": "interrupted", "source": "acoustic"}),
+        b"\x01\x00" * 160,
+    ]
+
+    # 1) pipecat_ws_multiturn_3g_acoustic_bargein_probe.run_multiturn_case
+    _patch(mt3g, _FakeWS(pre_inject_frames, mt3g.websockets.exceptions.ConnectionClosed))
+    res_mt = asyncio.run(
+        mt3g.run_multiturn_case(
+            profile="mt-c647",
+            wire_sr=8000,
+            rt60_ms=0.0,
+            echo_db=-10.0,
+            echo_delay_ms=20.0,
+            clip1=clip1,
+            clip2=clip2,
+            clip3=clip3,
+            bargein_after_ms=500.0,
+        )
+    )
+    assert res_mt["acoustic_interrupted_count"] == 1
+    assert res_mt["bargein1_from_clip_start_ms"] is None
+    assert res_mt["turn2_stt_text"] is None
+    assert res_mt["turn1_audio_bytes"] == 320
+    assert res_mt["turn1_bleed_after_ack_bytes"] == 0
+
+    # 2) pipecat_ws_multiturn_3g_acoustic_bargein_probe.run_3g_case (barge-in & echo_only)
+    _patch(mt3g, _FakeWS(pre_inject_frames, mt3g.websockets.exceptions.ConnectionClosed))
+    res_3g = asyncio.run(
+        mt3g.run_3g_case(
+            profile="3g-c647",
+            name="3g-bargein-c647",
+            wire_sr=8000,
+            rt60_ms=0.0,
+            echo_db=-10.0,
+            echo_delay_ms=20.0,
+            one_way_ms=0.0,
+            jitter_ms=0.0,
+            loss_pct=0.0,
+            clip1=clip1,
+            clip2=clip2,
+            bargein_after_ms=500.0,
+        )
+    )
+    assert res_3g["acoustic_interrupted_count"] == 1
+    assert res_3g["acoustic_bargein_from_clip_start_ms"] is None
+    assert res_3g["turn2_stt_text"] is None
+    assert res_3g["turn1_audio_bytes"] == 320
+    assert res_3g["turn1_bleed_after_ack_bytes"] == 0
+
+    _patch(
+        mt3g,
+        _FakeWS(
+            [
+                json.dumps({"type": "stt.final", "text": "turn one"}),
+                json.dumps({"type": "stt.final", "text": "leaked echo"}),
+                b"\x01\x00" * 160,
+            ],
+            mt3g.websockets.exceptions.ConnectionClosed,
+        ),
+    )
+    res_3g_eo = asyncio.run(
+        mt3g.run_3g_case(
+            profile="3g-eo-c647",
+            name="3g-eo-c647",
+            wire_sr=8000,
+            rt60_ms=0.0,
+            echo_db=-10.0,
+            echo_delay_ms=20.0,
+            one_way_ms=0.0,
+            jitter_ms=0.0,
+            loss_pct=0.0,
+            clip1=clip1,
+            clip2=None,
+        )
+    )
+    assert res_3g_eo["turn2_stt_text"] == "leaked echo"
+    assert res_3g_eo["turn1_audio_bytes"] == 320
+    assert res_3g_eo["ok"] is False
+
+    # 3) pipecat_ws_bargein_to_resumption_probe: pre-inject interrupted/stt.final do not latch Turn 2
+    _patch(b2r, _FakeWS(pre_inject_frames, b2r.websockets.exceptions.ConnectionClosed))
+    monkeypatch.setattr(b2r, "_load_slice_at_sr", lambda *_a, **_kw: b"\x00\x00" * 160)
+    res_b2r = asyncio.run(
+        b2r.run_bargein_to_resumption_profile(
+            name="b2r-c647",
+            wire_sr=8000,
+            one_way_ms=0.0,
+            jitter_ms=0.0,
+            loss_pct=0.0,
+            echo_db=-10.0,
+            echo_delay_ms=20.0,
+            rt60_ms=0.0,
+            bargein_after_ms=500.0,
+            pause_ms=420.0,
+            seed=1,
+            clip1_path=tmp_path / "t1.wav",
+            clip2_path=tmp_path / "t23.wav",
+        )
+    )
+    assert res_b2r["turn1"]["interrupted_ws_msgs"] == 1
+    assert res_b2r["turn1"]["bargein_inject_to_interrupted_ms"] is None
+    assert res_b2r["turn1"]["audio_bytes_on_wire"] == 320
+    assert res_b2r["turn2_pre_tts_cancelled"]["audio_bytes_on_wire"] == 0
+    assert res_b2r["passed"] is False
+
+    # 4) pipecat_ws_reconnect_probe._PacedSender applies one_way_ms even when chunk 1 is dropped
+    sleeps: list[float] = []
+    real_sleep = reconn.asyncio.sleep
+
+    async def _fake_sleep(dt: float):
+        sleeps.append(dt)
+
+    monkeypatch.setattr(reconn.asyncio, "sleep", _fake_sleep)
+    fake_ws = _FakeWS([], reconn.websockets.exceptions.ConnectionClosed)
+
+    class _DropFirstRng(random.Random):
+        def __init__(self):
+            super().__init__(0)
+            self._calls = 0
+
+        def random(self):
+            self._calls += 1
+            return 0.0 if self._calls == 1 else 0.99
+
+    pacer = reconn._PacedSender(fake_ws, one_way_ms=150.0, jitter_ms=0.0, loss_pct=50.0, rng=_DropFirstRng(), mix_fn=lambda b: b)
+    asyncio.run(pacer.send(b"\x00\x00" * 160))
+    asyncio.run(pacer.send(b"\x01\x00" * 160))
+    assert pacer.dropped == 1
+    assert len(fake_ws.sent) == 1
+    assert any(abs(s - 0.15) < 1e-6 for s in sleeps)
+    monkeypatch.setattr(reconn.asyncio, "sleep", real_sleep)

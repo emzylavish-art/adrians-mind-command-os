@@ -176,6 +176,7 @@ class _PacedSender:
         self.t0 = time.perf_counter()
         self.idx = 0
         self.dropped = 0
+        self._first_sent = False
 
     async def send(self, raw_chunk: bytes) -> bool:
         target = self.t0 + self.idx * 0.020
@@ -190,7 +191,8 @@ class _PacedSender:
         if self.loss_pct > 0.0 and self.rng.random() < (self.loss_pct / 100.0):
             self.dropped += 1
             return True
-        if self.one_way_ms > 0.0 and self.idx == 1:
+        if self.one_way_ms > 0.0 and not self._first_sent:
+            self._first_sent = True
             await asyncio.sleep(self.one_way_ms / 1000.0)
         try:
             await self.ws.send(mixed_chunk)
@@ -465,7 +467,7 @@ async def _run_profile(
                                 c2_pre_speech_leaked_audio_frames += 1
                                 c2_pre_speech_leaked_audio_bytes += len(raw_b)
                             else:
-                                if c2_first_audio_t is None:
+                                if c2_first_audio_t is None and c2_stt_final_t is not None:
                                     c2_first_audio_t = now
                                 c2_last_audio_t = now
                                 c2_audio_frames += 1
@@ -720,3 +722,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
