@@ -5259,3 +5259,16 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 635.9 ms, `pipecat_ws`: 17.4 ms, `whisper_loop`: 3.7 ms, `xai_realtime`: 0.9 ms, `whisper_loop_fast`: 223.9 ms).
 - **Honest scope note**: Cycle 659 verification ran locally on Node/TypeScript unit tests (including local `ws_server.py --real-local` loopback suites) and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 44.5% < 90%; not pushed).
 
+### Cycle 660 (2026-12-25) — Harden PipecatVoiceSession Config, Runtime Input, Mute Level, Barge-In ID & Phase Guards
+- **Pipecat session hardening (`src/lib/mind/voice-live/pipecat-session.ts`)**:
+  - **Config & timeout validation**: Normalized blank/whitespace `deps.url` to `DEFAULT_PIPECAT_WS_URL`, guarded non-finite/non-positive `deps.connectTimeoutMs` back to `WS_OPEN_TIMEOUT_MS`, and guarded negative/non-finite `deps.echoGuardMs` back to `BARGE_IN_ECHO_GUARD_MS`.
+  - **Runtime input & state guards**: Guarded non-string `sendText()`, invalid `setPipelineMode()` (preventing invalid modes from poisoning `requestedPipelineMode` and dropping subsequent valid acks), non-finite/out-of-range `sendWireConfig()`, and inactive/empty `sendPcm16()`.
+  - **Mute level & late mic callback hygiene**: Reset `this.level = 0` immediately inside `setMuted(true)` so the UI meter clears on mute, and guarded `handleMicLevel()` when `stopped` or `phase` is `"off"`/`"error"`.
+  - **Barge-in ID normalization & send-failure phase sync**: Normalized blank/whitespace `sendBargeIn(id)` inputs to auto-generated `bi-*` IDs so `pendingBargeIns` can never hold a falsy/unmatchable key that permanently blocks `tts.start`; resynced `phase` out of `"assistant_speaking"` if `ws.send` fails after local playback was interrupted; guarded binary PCM and `interrupted` handlers against `"error"` phase.
+- **Tests**:
+  - Added 2 Cycle 660 unit tests in `src/lib/mind/voice-live/pipecat-session.test.ts` (35 total, all passing including live `ws_server.py --real-local` loopback suites).
+- **Verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/pipecat-session.test.ts`: **35 passed** (0 failures, 0 skips, 12.61 s).
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/transport-selector.test.ts`: **54 passed** (0 failures, 0 skips, 49.81 s, including live `ws_server.py --real-local` loopback suites).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 501.8 ms, `pipecat_ws`: 12.6 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.7 ms, `whisper_loop_fast`: 46.2 ms).
+- **Honest scope note**: Cycle 660 verification ran locally on Node/TypeScript unit tests (including local `ws_server.py --real-local` loopback suites) and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 44.7% < 90%; not pushed).

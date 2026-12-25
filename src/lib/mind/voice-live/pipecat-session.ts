@@ -248,8 +248,15 @@ export class PipecatVoiceSession {
     this.resetTransientState();
     this.setPhase("connecting");
 
-    const url = this.deps.url ?? DEFAULT_PIPECAT_WS_URL;
-    const timeoutMs = this.deps.connectTimeoutMs ?? WS_OPEN_TIMEOUT_MS;
+    const url =
+      typeof this.deps.url === "string" && this.deps.url.trim().length > 0
+        ? this.deps.url.trim()
+        : DEFAULT_PIPECAT_WS_URL;
+    const rawTimeout = this.deps.connectTimeoutMs;
+    const timeoutMs =
+      typeof rawTimeout === "number" && Number.isFinite(rawTimeout) && rawTimeout > 0
+        ? rawTimeout
+        : WS_OPEN_TIMEOUT_MS;
     const abortController = new AbortController();
     this.connectAbort = abortController;
     let localWs: PipecatSocketLike | null = null;
@@ -603,6 +610,7 @@ export class PipecatVoiceSession {
   setMuted(next: boolean) {
     if (this.phase === "off" || this.phase === "error") return;
     this.muted = next;
+    if (next) this.level = 0;
     this.mic?.setMuted(next);
     if (this.phase === "listening" && next) {
       this.setPhase("muted");
@@ -625,12 +633,22 @@ export class PipecatVoiceSession {
 
   /** Send raw mono PCM16 audio frame directly over binary WebSocket (no intermediate write). */
   sendPcm16(pcm: ArrayBuffer | Uint8Array): boolean {
-    if (this.muted) return false;
+    if (
+      this.stopped ||
+      this.muted ||
+      this.phase === "off" ||
+      this.phase === "error" ||
+      !pcm ||
+      pcm.byteLength === 0
+    ) {
+      return false;
+    }
     return this.safeSend(pcm);
   }
 
   /** Inject a text turn (ws_server.py converts to TranscriptionFrame). */
   sendText(text: string): boolean {
+    if (typeof text !== "string") return false;
     const trimmed = text.trim();
     if (
       !trimmed ||
@@ -645,6 +663,7 @@ export class PipecatVoiceSession {
 
   /** Request a runtime pipeline.mode switch on the Pipecat server. */
   setPipelineMode(mode: PipelineMode): boolean {
+    if (!isPipelineMode(mode)) return false;
     if (!this.ws || this.ws.readyState !== 1) {
       if (this.phase === "connecting") {
         this.desiredPipelineMode = mode;
@@ -661,6 +680,14 @@ export class PipecatVoiceSession {
 
   /** Negotiate per-connection PCM16 wire sample rate (8000 or 16000 Hz) with ws_server.py. */
   sendWireConfig(sampleRate: number = this.wireSampleRate): boolean {
+    if (
+      typeof sampleRate !== "number" ||
+      !Number.isFinite(sampleRate) ||
+      sampleRate <= 0 ||
+      sampleRate > MAX_PIPECAT_SAMPLE_RATE
+    ) {
+      return false;
+    }
     return this.safeSend(JSON.stringify({ type: "wire.config", sample_rate: sampleRate }));
   }
 
@@ -717,12 +744,16 @@ export class PipecatVoiceSession {
     ) {
       return null;
     }
-    const bargeId = id ?? `bi-${++this.bargeInSeq}`;
+    const cleanId = typeof id === "string" && id.trim().length > 0 ? id.trim() : null;
+    const bargeId = cleanId ?? `bi-${++this.bargeInSeq}`;
     this.playback?.interrupt();
     this.assistantSpeakingStartedAt = null;
     this.activeUtteranceId = null;
     this.audioEpoch += 1;
     if (!this.safeSend(JSON.stringify({ type: "bargein", id: bargeId }))) {
+      if (this.phase === "assistant_speaking") {
+        this.setPhase(this.muted ? "muted" : "listening");
+      }
       return null;
     }
     this.dropAudioUntilNextTurn = true;
@@ -757,7 +788,12 @@ export class PipecatVoiceSession {
       speakingStartedAtMs: this.assistantSpeakingStartedAt,
       nowMs,
       cancelAllowed: () => allowCancel(this.cancelBudget, nowMs),
-      echoGuardMs: this.deps.echoGuardMs ?? BARGE_IN_ECHO_GUARD_MS,
+      echoGuardMs:
+        typeof this.deps.echoGuardMs === "number" &&
+        Number.isFinite(this.deps.echoGuardMs) &&
+        this.deps.echoGuardMs >= 0
+          ? this.deps.echoGuardMs
+          : BARGE_IN_ECHO_GUARD_MS,
     });
     if (!decision.cut) {
       return { cut: false, reason: decision.reason, bargeId: null };
@@ -770,7 +806,7 @@ export class PipecatVoiceSession {
   }
 
   private handleMicLevel(lvl: number) {
-    if (this.muted) return;
+    if (this.stopped || this.muted || this.phase === "off" || this.phase === "error") return;
     const nowMs = this.now();
     const next = throttleLiveLevel(this.lastLevelAt, nowMs, lvl);
     if (!next.emit) return;
@@ -847,7 +883,12 @@ export class PipecatVoiceSession {
     }
     if (!pcm || pcm.byteLength === 0) return;
 
-    if (this.dropAudioUntilNextTurn || this.wireConfigPending) {
+    if (
+      this.dropAudioUntilNextTurn ||
+      this.wireConfigPending ||
+      this.phase === "off" ||
+      this.phase === "error"
+    ) {
       return;
     }
 
@@ -980,7 +1021,7 @@ export class PipecatVoiceSession {
         this.assistantSpeakingStartedAt = null;
         this.activeUtteranceId = null;
         this.handlers.onInterrupted?.({ id, ackMs });
-        if (this.phase !== "off" && this.pendingBargeIns.size === 0) {
+        if (this.phase !== "off" && this.phase !== "error" && this.pendingBargeIns.size === 0) {
           this.setPhase(this.muted ? "muted" : "listening");
         }
         break;

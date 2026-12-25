@@ -2567,4 +2567,113 @@ describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py
     session.stop();
     setLiveVoiceOccupied(false);
   });
+
+  it("guards blank/invalid config deps, runtime sendText/setPipelineMode/sendWireConfig/sendPcm16 inputs, and resets level on mute (cycle 660)", async () => {
+    setLiveVoiceOccupied(false);
+    let capturedUrl = "";
+    let wsRef: FakePipecatSocket | null = null;
+    const states: Array<{ phase: string; level: number; muted: boolean }> = [];
+    const pb = makeFakePlayback();
+
+    const session = new PipecatVoiceSession(
+      {
+        onState: (s) => states.push({ phase: s.phase, level: s.level, muted: s.muted }),
+      },
+      {
+        url: "   ",
+        connectTimeoutMs: Number.NaN,
+        echoGuardMs: -50,
+        skipMic: true,
+        playback: pb.playback,
+        socketFactory: (url) => {
+          capturedUrl = url;
+          wsRef = new FakePipecatSocket();
+          queueMicrotask(() => wsRef!.openNow());
+          return wsRef;
+        },
+      },
+    );
+
+    assert.equal(await session.start(), true);
+    assert.equal(capturedUrl, "ws://127.0.0.1:8765");
+    assert.ok(wsRef);
+
+    // Non-string sendText, invalid pipeline.mode, non-finite/out-of-range sendWireConfig, and 0-byte sendPcm16 must return false without throwing or sending.
+    const sentBefore = wsRef!.sentText.length + wsRef!.sentBinary.length;
+    assert.equal(session.sendText(null as unknown as string), false);
+    assert.equal(session.sendText(123 as unknown as string), false);
+    assert.equal(session.setPipelineMode("bogus_mode" as unknown as "pipecat"), false);
+    assert.equal(session.sendWireConfig(Number.NaN), false);
+    assert.equal(session.sendWireConfig(0), false);
+    assert.equal(session.sendWireConfig(999_999), false);
+    assert.equal(session.sendPcm16(new Uint8Array(0)), false);
+    assert.equal(session.sendPcm16(null as unknown as ArrayBuffer), false);
+    assert.equal(wsRef!.sentText.length + wsRef!.sentBinary.length, sentBefore);
+
+    // Invalid setPipelineMode must NOT have poisoned requestedPipelineMode: server announcements still apply.
+    wsRef!.emitJson({ type: "pipeline.mode", mode: "whisper_loop" });
+    assert.equal(session.mode, "whisper_loop");
+
+    // Simulate non-zero mic level, then mute -> level immediately drops to 0.
+    (session as unknown as { handleMicLevel: (lvl: number) => void }).handleMicLevel(0.75);
+    assert.ok(session.getPublicState().level > 0);
+    session.setMuted(true);
+    assert.equal(session.getPublicState().level, 0);
+    assert.equal(session.currentPhase, "muted");
+
+    // Late handleMicLevel after stop() must not emit a non-zero level while off.
+    session.stop();
+    const statesAfterStop = states.length;
+    (session as unknown as { handleMicLevel: (lvl: number) => void }).handleMicLevel(0.9);
+    assert.equal(states.length, statesAfterStop);
+    assert.equal(session.getPublicState().level, 0);
+    setLiveVoiceOccupied(false);
+  });
+
+  it("normalizes blank/whitespace sendBargeIn IDs and resyncs phase if ws.send fails during barge-in (cycle 660)", async () => {
+    setLiveVoiceOccupied(false);
+    let wsRef: FakePipecatSocket | null = null;
+    const pb = makeFakePlayback();
+
+    const session = new PipecatVoiceSession(
+      {},
+      {
+        url: "ws://127.0.0.1:1/ws",
+        skipMic: true,
+        playback: pb.playback,
+        socketFactory: () => {
+          wsRef = new FakePipecatSocket();
+          queueMicrotask(() => wsRef!.openNow());
+          return wsRef;
+        },
+      },
+    );
+
+    assert.equal(await session.start(), true);
+    assert.ok(wsRef);
+
+    // Empty/whitespace barge-in ID must auto-generate a non-empty ID so interrupted ack clears pendingBargeIns cleanly.
+    wsRef!.emitJson({ type: "tts.start", utterance_id: "u-660-1" });
+    assert.equal(session.currentPhase, "assistant_speaking");
+    const generatedId = session.sendBargeIn("   ");
+    assert.ok(generatedId && generatedId.startsWith("bi-"), `expected generated bi-* id, got ${generatedId}`);
+    assert.equal(session.currentPhase, "interrupted");
+    wsRef!.emitJson({ type: "interrupted", id: generatedId, source: "client" });
+    assert.equal(session.currentPhase, "listening");
+    wsRef!.emitJson({ type: "tts.start", utterance_id: "u-660-2" });
+    assert.equal(session.currentPhase, "assistant_speaking");
+
+    // If ws.send throws during sendBargeIn, playback is cut and phase returns to listening instead of sticking in assistant_speaking.
+    const origSend = wsRef!.send.bind(wsRef!);
+    wsRef!.send = () => {
+      throw new Error("socket send failed");
+    };
+    const failedBarge = session.sendBargeIn("bi-fail-660");
+    assert.equal(failedBarge, null);
+    assert.equal(session.currentPhase, "listening");
+    wsRef!.send = origSend;
+
+    session.stop();
+    setLiveVoiceOccupied(false);
+  });
 });
