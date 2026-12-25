@@ -463,7 +463,7 @@ class SpeakStateForwarder(FrameProcessor):
     def record(self, event: dict[str, Any]) -> None:
         if not isinstance(event, dict):
             return
-        if self._emit is not None:
+        if callable(self._emit):
             self._emit(event)
         ev_copy = dict(event)
         if ev_copy.get("type") == "pipeline.mode":
@@ -494,10 +494,14 @@ class SpeakStateForwarder(FrameProcessor):
     async def _flush(self) -> None:
         while self._pending:
             ev = self._pending.pop(0)
-            await self.push_frame(
-                self._make_msg_frame(ev),
-                FrameDirection.DOWNSTREAM,
-            )
+            try:
+                await self.push_frame(
+                    self._make_msg_frame(ev),
+                    FrameDirection.DOWNSTREAM,
+                )
+            except BaseException:
+                self._pending.insert(0, ev)
+                raise
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
@@ -1052,8 +1056,13 @@ def build_ws_processors(
                     if _mon is not None:
                         _mon.on_wire_audio_out(len(raw), sr)
 
+                def _on_interruption(_ref=ec_proc.ref, _mon=monitor) -> None:
+                    _ref.cut()
+                    if _mon is not None:
+                        _mon.speaking = False
+
                 ser.on_audio_out = _on_audio_out
-                ser.on_interruption = ec_proc.ref.cut
+                ser.on_interruption = _on_interruption
 
                 def _on_wire_config(_sr: int, _ec=ec_proc, _bi=bargein_proc, _mon=monitor) -> None:
                     if hasattr(_ec, "reset"):
@@ -1068,6 +1077,11 @@ def build_ws_processors(
                 ser.on_wire_config = _on_wire_config
             elif isinstance(ser, RawPcmSpeakSerializer) and monitor is not None:
                 ser.on_audio_out = lambda raw, sr, _mon=monitor: _mon.on_wire_audio_out(len(raw), sr)
+
+                def _on_interruption_no_ec(_mon=monitor) -> None:
+                    _mon.speaking = False
+
+                ser.on_interruption = _on_interruption_no_ec
 
                 def _on_wire_config_no_ec(_sr: int, _bi=bargein_proc, _mon=monitor) -> None:
                     _mon.speaking = False

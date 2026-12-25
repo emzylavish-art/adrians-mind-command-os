@@ -5265,3 +5265,15 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 413.9 ms, `pipecat_ws`: 10.8 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 58.1 ms).
 - **Honest scope note**: Cycle 685 verification ran locally on Python/pytest unit suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 49.6% < 90%; not pushed).
 
+
+### Cycle 686 — Wire WS Server on_interruption Monitor Reset & SpeakStateForwarder Guards (2026-12-25)
+- **Changes**:
+  - **Pipecat WebSocket server (`server/pipecat/ws_server.py`)**:
+    - In `build_ws_processors()` (`use_real_local=True`), updated `ser.on_interruption` to clear `monitor.speaking = False` alongside `ec_proc.ref.cut()` when `EchoCancelIn` is present, and wired `ser.on_interruption` to clear `monitor.speaking = False` in the non-`EchoCancelIn` branch as well. This closes an async output-queue race where a queued `OutputAudioRawFrame` serialized right after upstream `monitor.mark_interrupted()` re-arms `monitor._play_end` via `ser.on_audio_out` and could otherwise leave `monitor.speaking == True` after `InterruptionFrame` is serialized on the wire.
+    - In `SpeakStateForwarder.record()`, guarded `self._emit` with `if callable(self._emit):` so mutated/non-callable callbacks cannot crash event forwarding.
+    - In `SpeakStateForwarder._flush()`, wrapped `await self.push_frame(...)` in `try ... except BaseException:` to requeue the popped event at index 0 on cancellation instead of silently dropping it.
+- **Tests & verification**:
+  - Added `test_cycle686_ws_interruption_clears_monitor_and_forwarder_guards` in `server/pipecat/test_ws_server.py`.
+  - `server/pipecat/.venv/bin/python -m pytest -q server/pipecat/test_ws_server.py server/pipecat/test_pipecat_streaming.py`: **80 passed** (0 failures, 49.05 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 418.0 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 49.0 ms).
+- **Honest scope note**: Cycle 686 verification ran locally on Python/pytest unit/loopback suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 49.8% < 90%; not pushed).

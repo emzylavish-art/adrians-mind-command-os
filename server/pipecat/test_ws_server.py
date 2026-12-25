@@ -4482,3 +4482,140 @@ def test_cycle676_ws_server_lifecycle_callback_and_validation_guards(monkeypatch
         except ValueError:
             pass
     assert preload_called == []
+
+
+def test_cycle686_ws_interruption_clears_monitor_and_forwarder_guards(monkeypatch):
+    """Cycle 686:
+    1. build_ws_processors(use_real_local=True) wires ser.on_interruption to clear
+       BotSpeechMonitor.speaking in both EchoCancelIn and non-EchoCancelIn branches so
+       late wire audio chunks serialized before InterruptionFrame cannot leave speaking=True.
+    2. SpeakStateForwarder.record() guards callable(self._emit) against mutated callbacks.
+    3. SpeakStateForwarder._flush() requeues the popped event on CancelledError instead of dropping it.
+    """
+    import asyncio
+    import sys
+    import types
+    from pipecat.frames.frames import (
+        InterruptionFrame,
+        OutputAudioRawFrame,
+        OutputTransportMessageUrgentFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+    import ws_server
+    from ws_server import (
+        AcousticBargeIn,
+        RawPcmSpeakSerializer,
+        SpeakStateForwarder,
+        build_ws_processors,
+        build_ws_transport,
+    )
+
+    class _DummyRef:
+        def __init__(self):
+            self.cuts = 0
+            self.writes = 0
+
+        def write(self, _raw: bytes, _sr: int) -> None:
+            self.writes += 1
+
+        def cut(self) -> None:
+            self.cuts += 1
+
+    class AudioFrameIn(FrameProcessor):
+        pass
+
+    class EchoCancelIn(FrameProcessor):
+        def __init__(self):
+            super().__init__()
+            self.ref = _DummyRef()
+
+    class VADProcessor(FrameProcessor):
+        pass
+
+    class AudioFrameOut(FrameProcessor):
+        def __init__(self):
+            super().__init__()
+            self._on_frame = None
+
+    class SpeakStateBridge(FrameProcessor):
+        pass
+
+    async def _run():
+        # 1a. Real-local branch WITH EchoCancelIn: InterruptionFrame cuts ref AND clears monitor.speaking
+        ec_holder: list[EchoCancelIn] = []
+
+        def _fake_build_with_ec(emit=None, mode="whisper_loop"):
+            ec = EchoCancelIn()
+            ec_holder.append(ec)
+            return [AudioFrameIn(), ec, VADProcessor(), SpeakStateBridge(), AudioFrameOut()]
+
+        fake_loop = types.ModuleType("loop")
+        fake_loop.build_processors = _fake_build_with_ec  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "loop", fake_loop)
+
+        t1 = build_ws_transport(host="127.0.0.1", port=0)
+        procs1 = build_ws_processors(t1, mode="pipecat", use_real_local=True, acoustic_bargein=True)
+        ser1 = t1._params.serializer
+        assert isinstance(ser1, RawPcmSpeakSerializer)
+        bi1 = next(p for p in procs1 if isinstance(p, AcousticBargeIn))
+        mon1 = bi1.monitor
+
+        await ser1.serialize(OutputAudioRawFrame(audio=b"\x01\x00" * 160, sample_rate=16000, num_channels=1))
+        assert mon1.speaking is True
+        assert ec_holder[0].ref.writes == 1
+
+        inter_json = await ser1.serialize(InterruptionFrame())
+        assert isinstance(inter_json, str) and '"interrupted"' in inter_json
+        assert ec_holder[0].ref.cuts == 1
+        assert mon1.speaking is False
+
+        # 1b. Real-local branch WITHOUT EchoCancelIn: InterruptionFrame still clears monitor.speaking
+        def _fake_build_no_ec(emit=None, mode="whisper_loop"):
+            return [AudioFrameIn(), VADProcessor(), SpeakStateBridge(), AudioFrameOut()]
+
+        fake_loop.build_processors = _fake_build_no_ec  # type: ignore[attr-defined]
+        t2 = build_ws_transport(host="127.0.0.1", port=0)
+        procs2 = build_ws_processors(t2, mode="pipecat", use_real_local=True, acoustic_bargein=True)
+        ser2 = t2._params.serializer
+        assert isinstance(ser2, RawPcmSpeakSerializer)
+        bi2 = next(p for p in procs2 if isinstance(p, AcousticBargeIn))
+        mon2 = bi2.monitor
+
+        await ser2.serialize(OutputAudioRawFrame(audio=b"\x01\x00" * 160, sample_rate=16000, num_channels=1))
+        assert mon2.speaking is True
+
+        inter_json2 = await ser2.serialize(InterruptionFrame())
+        assert isinstance(inter_json2, str) and '"interrupted"' in inter_json2
+        assert mon2.speaking is False
+
+        # 2. SpeakStateForwarder.record() tolerates mutated non-callable _emit
+        fwd = SpeakStateForwarder()
+        fwd._emit = "not-callable"  # type: ignore[assignment]
+        fwd.record({"type": "stt.final", "text": "hello"})
+        fwd.record({"type": "tts.start", "utterance_id": "u1"})
+        assert len(fwd._pending) == 2
+
+        # 3. SpeakStateForwarder._flush() requeues popped event on CancelledError
+        pushed: list[dict] = []
+        cancel_once = {"armed": True}
+
+        async def _flaky_push(frame, direction=FrameDirection.DOWNSTREAM):
+            if cancel_once["armed"]:
+                cancel_once["armed"] = False
+                raise asyncio.CancelledError()
+            if isinstance(frame, OutputTransportMessageUrgentFrame):
+                pushed.append(frame.message)
+
+        fwd.push_frame = _flaky_push  # type: ignore[method-assign]
+        try:
+            await fwd._flush()
+            raise AssertionError("expected CancelledError")
+        except asyncio.CancelledError:
+            pass
+        assert [ev["type"] for ev in fwd._pending] == ["stt.final", "tts.start"]
+
+        await fwd._flush()
+        assert [ev["type"] for ev in pushed] == ["stt.final", "tts.start"]
+        assert fwd._pending == []
+
+    asyncio.run(_run())
