@@ -1,11 +1,14 @@
 import { clampOllamaTranscript, stripControlChars } from "./limits.ts";
 import { ollamaAllowRemoteFromEnv, resolveSafeOllamaBase } from "./ollama-host.ts";
+import { createRequestSignal } from "./request-signal.ts";
 
 export type OllamaConductorConfig = {
   baseUrl?: string;
   model?: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  /** Optional caller cancellation signal (e.g. barge-in or session teardown). */
+  signal?: AbortSignal;
   /** When true, non-loopback hosts are allowed. Defaults from MIND_OLLAMA_ALLOW_REMOTE. */
   allowRemote?: boolean;
   env?: Record<string, string | undefined>;
@@ -54,6 +57,9 @@ export async function runOllamaConductor(
   transcript: string,
   config: OllamaConductorConfig = {},
 ): Promise<OllamaConductorResult> {
+  if (config.signal?.aborted) {
+    return { ok: false, error: "Orchestrator request was canceled.", unreachable: false };
+  }
   const text = clampOllamaTranscript(transcript);
   if (!text) return { ok: false, error: "Nothing to conduct.", unreachable: false };
   const resolved = resolveBase(config);
@@ -62,80 +68,111 @@ export async function runOllamaConductor(
   const fetchImpl = config.fetchImpl ?? fetch;
   const timeoutMs = normalizeTimeoutMs(config.timeoutMs, 20_000);
   const base = resolved.base;
-  let response: Response;
+  const reqSignal = createRequestSignal(timeoutMs, config.signal);
   try {
-    response = await fetchImpl(`${base}/api/chat`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      signal: AbortSignal.timeout(timeoutMs),
-      body: JSON.stringify({
-        model,
-        stream: false,
-        messages: [
-          {
-            role: "system",
-            content: "You are a terse voice conductor. Reply in one short spoken sentence.",
-          },
-          { role: "user", content: text },
-        ],
-      }),
-    });
-  } catch {
-    return { ok: false, error: ollamaUnreachableMessage(base), unreachable: true };
+    let response: Response;
+    try {
+      response = await fetchImpl(`${base}/api/chat`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        signal: reqSignal.signal,
+        body: JSON.stringify({
+          model,
+          stream: false,
+          messages: [
+            {
+              role: "system",
+              content: "You are a terse voice conductor. Reply in one short spoken sentence.",
+            },
+            { role: "user", content: text },
+          ],
+        }),
+      });
+    } catch {
+      if (config.signal?.aborted) {
+        return { ok: false, error: "Orchestrator request was canceled.", unreachable: false };
+      }
+      return { ok: false, error: ollamaUnreachableMessage(base), unreachable: true };
+    }
+    if (config.signal?.aborted) {
+      void response.body?.cancel?.().catch(() => undefined);
+      return { ok: false, error: "Orchestrator request was canceled.", unreachable: false };
+    }
+    if (!response.ok) {
+      void response.body?.cancel?.().catch(() => undefined);
+      const status = typeof response.status === "number" && Number.isFinite(response.status) ? response.status : 0;
+      return {
+        ok: false,
+        error: `Ollama returned ${status} at ${base}. Orchestrator did not complete. Switch Voice mode to Direct, or fix Ollama and try again.`,
+        unreachable: status === 0 || status >= 500,
+      };
+    }
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch {
+      if (config.signal?.aborted) {
+        void response.body?.cancel?.().catch(() => undefined);
+        return { ok: false, error: "Orchestrator request was canceled.", unreachable: false };
+      }
+      return { ok: false, error: "Ollama returned a response that could not be read.", unreachable: false };
+    }
+    if (config.signal?.aborted) {
+      return { ok: false, error: "Orchestrator request was canceled.", unreachable: false };
+    }
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      return { ok: false, error: "Ollama returned a response that could not be read.", unreachable: false };
+    }
+    const record = payload as { message?: unknown; model?: unknown };
+    const message =
+      record.message && typeof record.message === "object" && !Array.isArray(record.message)
+        ? (record.message as { content?: unknown })
+        : null;
+    const rawContent = message && typeof message.content === "string" ? message.content : "";
+    const reply = stripControlChars(rawContent).trim();
+    if (!reply) return { ok: false, error: "Ollama returned an empty reply.", unreachable: false };
+    const responseModel =
+      typeof record.model === "string" && stripControlChars(record.model).trim()
+        ? stripControlChars(record.model).replace(/[\r\n\t]+/g, " ").trim()
+        : model;
+    return { ok: true, text: reply, model: responseModel };
+  } finally {
+    reqSignal.cleanup();
   }
-  if (!response.ok) {
-    void response.body?.cancel?.().catch(() => undefined);
-    const status = typeof response.status === "number" && Number.isFinite(response.status) ? response.status : 0;
-    return {
-      ok: false,
-      error: `Ollama returned ${status} at ${base}. Orchestrator did not complete. Switch Voice mode to Direct, or fix Ollama and try again.`,
-      unreachable: status === 0 || status >= 500,
-    };
-  }
-  let payload: unknown;
-  try {
-    payload = await response.json();
-  } catch {
-    return { ok: false, error: "Ollama returned a response that could not be read.", unreachable: false };
-  }
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-    return { ok: false, error: "Ollama returned a response that could not be read.", unreachable: false };
-  }
-  const record = payload as { message?: unknown; model?: unknown };
-  const message =
-    record.message && typeof record.message === "object" && !Array.isArray(record.message)
-      ? (record.message as { content?: unknown })
-      : null;
-  const rawContent = message && typeof message.content === "string" ? message.content : "";
-  const reply = stripControlChars(rawContent).trim();
-  if (!reply) return { ok: false, error: "Ollama returned an empty reply.", unreachable: false };
-  const responseModel =
-    typeof record.model === "string" && stripControlChars(record.model).trim()
-      ? stripControlChars(record.model).replace(/[\r\n\t]+/g, " ").trim()
-      : model;
-  return { ok: true, text: reply, model: responseModel };
 }
 
 /** Lightweight reachability check (GET /api/tags). Does not spend a chat turn. */
 export async function probeOllamaConductor(
   config: OllamaConductorConfig = {},
 ): Promise<OllamaConductorResult> {
+  if (config.signal?.aborted) {
+    return { ok: false, error: "Orchestrator probe was canceled.", unreachable: false };
+  }
   const resolved = resolveBase(config);
   if (!resolved.ok) return { ok: false, error: resolved.error, unreachable: false };
   const fetchImpl = config.fetchImpl ?? fetch;
   const timeoutMs = normalizeTimeoutMs(config.timeoutMs, 3_000);
   const base = resolved.base;
+  const reqSignal = createRequestSignal(timeoutMs, config.signal);
   try {
     const response = await fetchImpl(`${base}/api/tags`, {
       method: "GET",
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: reqSignal.signal,
     });
     void response.body?.cancel?.().catch(() => undefined);
+    if (config.signal?.aborted) {
+      return { ok: false, error: "Orchestrator probe was canceled.", unreachable: false };
+    }
     if (!response.ok) {
       return { ok: false, error: ollamaUnreachableMessage(base), unreachable: true };
     }
     return { ok: true, text: "ok", model: normalizeModel(config.model) };
   } catch {
+    if (config.signal?.aborted) {
+      return { ok: false, error: "Orchestrator probe was canceled.", unreachable: false };
+    }
     return { ok: false, error: ollamaUnreachableMessage(base), unreachable: true };
+  } finally {
+    reqSignal.cleanup();
   }
 }

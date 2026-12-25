@@ -4664,3 +4664,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --experimental-strip-types --test src/lib/mind/voice-live/live-session.test.ts src/lib/mind/voice-live/pipecat-session.test.ts`: **53/53 passed in 13.25 s** (3 suites, including live WebSocket loopback against `server/pipecat/ws_server.py`, 0 failures, 0 skips).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 387.2 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.7 ms, `whisper_loop_fast`: 47.4 ms).
 - **Honest scope note**: Cycle 623 verification ran locally on Node `--test` suites (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 36.1% < 90%; not pushed).
+
+### Cycle 624 (20261225T063119Z) — `createRequestSignal` & Caller `AbortSignal` Cancellation Hygiene Across Voice HTTP Helpers
+- **Root-cause fixes**:
+  - Added `src/lib/mind/voice/request-signal.ts` (`createRequestSignal(timeoutMs, callerSignal?)`) combining bounded timeouts with optional caller `AbortSignal`s and a `cleanup()` teardown that immediately clears the timeout timer and detaches the caller `abort` listener in `finally`, eliminating dangling timeout timers and listener leaks.
+  - Wired optional `signal?: AbortSignal` with pre-abort fast-path, mid-flight cancellation, and post-header/mid-body `response.body?.cancel()` guards across all 5 voice HTTP helpers:
+    - `src/lib/mind/voice/stt.ts` (`transcribeWavBytes`, plus non-finite HTTP status sanitization via `formatHttpStatus`).
+    - `src/lib/mind/voice/realtime.ts` (`mintRealtimeClientSecret`, `transcribeWithXai`).
+    - `src/lib/mind/voice/client-secret.ts` (`mintRealtimeClientSecret`).
+    - `src/lib/mind/voice/ollama-conductor.ts` (`runOllamaConductor`, `probeOllamaConductor`), classifying caller aborts as canceled with `unreachable: false` so barge-in/cancel never falsely flags Ollama as unreachable.
+    - `src/lib/mind/voice/ollama-probe.ts` (`probeOllama`), classifying caller aborts with `hint: "Canceled"`.
+- **Tests & verification**:
+  - Added `src/lib/mind/voice/request-signal.test.ts` (4 tests covering pre-abort, mid-flight abort, post-headers/mid-body abort, timeout, cleanup listener removal, non-finite status formatting, and Ollama `unreachable: false` classification).
+  - `node --experimental-strip-types --test src/lib/mind/voice/request-signal.test.ts`: **4/4 passed in 0.26 s** (1 suite, 0 failures, 0 skips).
+  - `node --experimental-strip-types --test src/lib/mind/voice/*.test.ts`: **233/233 passed in 0.83 s** (39 suites, 0 failures, 0 skips).
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/live-session.test.ts src/lib/mind/voice-live/pipecat-session.test.ts`: **53/53 passed in 13.32 s** (3 suites, including live WebSocket loopback against `server/pipecat/ws_server.py`, 0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 390.7 ms, `pipecat_ws`: 10.7 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.8 ms, `whisper_loop_fast`: 48.2 ms).
+- **Honest scope note**: Cycle 624 verification ran locally on Node `--test` suites (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 36.3% < 90%; not pushed).

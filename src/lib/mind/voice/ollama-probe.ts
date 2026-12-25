@@ -1,6 +1,7 @@
 import { stripControlChars } from "./limits.ts";
 import { DEFAULT_OLLAMA_BASE, ollamaUnreachableMessage } from "./ollama-conductor.ts";
 import { ollamaAllowRemoteFromEnv, resolveSafeOllamaBase } from "./ollama-host.ts";
+import { createRequestSignal } from "./request-signal.ts";
 
 export type OllamaProbeResult =
   | { ok: true; baseUrl: string }
@@ -18,6 +19,7 @@ export async function probeOllama(options?: {
   baseUrl?: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  signal?: AbortSignal;
   allowRemote?: boolean;
   env?: Record<string, string | undefined>;
 }): Promise<OllamaProbeResult> {
@@ -48,14 +50,31 @@ export async function probeOllama(options?: {
     };
   }
   const baseUrl = resolved.base;
+  if (options?.signal?.aborted) {
+    return {
+      ok: false,
+      baseUrl,
+      error: "Ollama probe was canceled.",
+      hint: "Canceled",
+    };
+  }
   const fetchImpl = options?.fetchImpl ?? fetch;
   const timeoutMs = normalizeProbeTimeoutMs(options?.timeoutMs, 1500);
+  const reqSignal = createRequestSignal(timeoutMs, options?.signal);
   try {
     const response = await fetchImpl(`${baseUrl}/api/tags`, {
       method: "GET",
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: reqSignal.signal,
     });
     void response.body?.cancel?.().catch(() => undefined);
+    if (options?.signal?.aborted) {
+      return {
+        ok: false,
+        baseUrl,
+        error: "Ollama probe was canceled.",
+        hint: "Canceled",
+      };
+    }
     if (!response.ok) {
       return {
         ok: false,
@@ -66,11 +85,21 @@ export async function probeOllama(options?: {
     }
     return { ok: true, baseUrl };
   } catch {
+    if (options?.signal?.aborted) {
+      return {
+        ok: false,
+        baseUrl,
+        error: "Ollama probe was canceled.",
+        hint: "Canceled",
+      };
+    }
     return {
       ok: false,
       baseUrl,
       error: ollamaUnreachableMessage(baseUrl),
       hint: "Ollama not reachable",
     };
+  } finally {
+    reqSignal.cleanup();
   }
 }

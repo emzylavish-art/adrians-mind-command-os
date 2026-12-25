@@ -1,5 +1,6 @@
 import { resolveVoiceApiKey } from "./keys.ts";
 import { stripControlChars } from "./limits.ts";
+import { createRequestSignal } from "./request-signal.ts";
 
 export const CLIENT_SECRETS_URL = "https://api.x.ai/v1/realtime/client_secrets";
 const DEFAULT_EXPIRES_SECONDS = 300;
@@ -55,7 +56,11 @@ export async function mintRealtimeClientSecret(input: {
   expiresSeconds?: number;
   timeoutMs?: number;
   secretsPath?: string;
+  signal?: AbortSignal;
 }): Promise<ClientSecretResult> {
+  if (input.signal?.aborted) {
+    return { ok: false, error: "Voice start canceled." };
+  }
   const apiKey = resolveVoiceApiKey(input.env ?? process.env, input.secretsPath);
   if (!apiKey) {
     return {
@@ -66,43 +71,62 @@ export async function mintRealtimeClientSecret(input: {
   const fetchImpl = input.fetchImpl ?? fetch;
   const expiresSeconds = normalizeExpiresSeconds(input.expiresSeconds);
   const timeoutMs = normalizeTimeoutMs(input.timeoutMs);
-  let response: Response;
+  const reqSignal = createRequestSignal(timeoutMs, input.signal);
   try {
-    response = await fetchImpl(CLIENT_SECRETS_URL, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      signal: AbortSignal.timeout(timeoutMs),
-      body: JSON.stringify({
-        expires_after: { seconds: expiresSeconds },
-      }),
-    });
-  } catch {
-    return { ok: false, error: "Voice secret service did not answer in time." };
+    let response: Response;
+    try {
+      response = await fetchImpl(CLIENT_SECRETS_URL, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        signal: reqSignal.signal,
+        body: JSON.stringify({
+          expires_after: { seconds: expiresSeconds },
+        }),
+      });
+    } catch {
+      if (input.signal?.aborted) {
+        return { ok: false, error: "Voice start canceled." };
+      }
+      return { ok: false, error: "Voice secret service did not answer in time." };
+    }
+    if (input.signal?.aborted) {
+      void response.body?.cancel?.().catch(() => undefined);
+      return { ok: false, error: "Voice start canceled." };
+    }
+    if (!response.ok) {
+      void response.body?.cancel?.().catch(() => undefined);
+      return { ok: false, error: formatClientSecretHttpError(response.status) };
+    }
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch {
+      if (input.signal?.aborted) {
+        void response.body?.cancel?.().catch(() => undefined);
+        return { ok: false, error: "Voice start canceled." };
+      }
+      return { ok: false, error: "Voice secret service returned a response that could not be read." };
+    }
+    if (input.signal?.aborted) {
+      return { ok: false, error: "Voice start canceled." };
+    }
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      return { ok: false, error: "Voice secret service returned a response that could not be read." };
+    }
+    const record = payload as { value?: unknown; expires_at?: unknown };
+    const value = typeof record.value === "string" ? stripControlChars(record.value).trim() : "";
+    if (!value || INVALID_WS_TOKEN_RE.test(value)) {
+      return { ok: false, error: "Voice secret service returned no token." };
+    }
+    const expiresAt =
+      typeof record.expires_at === "number" && Number.isFinite(record.expires_at) && record.expires_at > 0
+        ? record.expires_at
+        : 0;
+    return { ok: true, value, expiresAt };
+  } finally {
+    reqSignal.cleanup();
   }
-  if (!response.ok) {
-    void response.body?.cancel?.().catch(() => undefined);
-    return { ok: false, error: formatClientSecretHttpError(response.status) };
-  }
-  let payload: unknown;
-  try {
-    payload = await response.json();
-  } catch {
-    return { ok: false, error: "Voice secret service returned a response that could not be read." };
-  }
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-    return { ok: false, error: "Voice secret service returned a response that could not be read." };
-  }
-  const record = payload as { value?: unknown; expires_at?: unknown };
-  const value = typeof record.value === "string" ? stripControlChars(record.value).trim() : "";
-  if (!value || INVALID_WS_TOKEN_RE.test(value)) {
-    return { ok: false, error: "Voice secret service returned no token." };
-  }
-  const expiresAt =
-    typeof record.expires_at === "number" && Number.isFinite(record.expires_at) && record.expires_at > 0
-      ? record.expires_at
-      : 0;
-  return { ok: true, value, expiresAt };
 }
