@@ -146,6 +146,12 @@ export function buildVisionFallbackPrompt(caption: string, analysis: string): st
  * (preserving any future native-image hook without emitting a second
  * `(Attached image) ...` user turn).
  */
+export type VisionAttachmentResult = {
+  deliveredTo: "live" | "chat";
+  prompt: string;
+  captionSent: boolean;
+};
+
 export function dispatchVisionAttachment(params: {
   jpegBase64: string;
   caption: string;
@@ -155,7 +161,7 @@ export function dispatchVisionAttachment(params: {
   onChatAttachText?: (text: string, name: string) => void;
   onNotice?: (message: string) => void;
   fileName?: string;
-}): { deliveredTo: "live" | "chat"; prompt: string; captionSent: boolean } {
+}): VisionAttachmentResult {
   const prompt = buildVisionFallbackPrompt(params.caption, params.analysis);
   const sent = params.sendText(prompt);
   if (!sent) {
@@ -259,7 +265,11 @@ export function createScreenFrameDispatcher(params: {
         const ok = params.sendText(prompt);
         if (!ok) return { sent: false, reason: "send_failed", dropped: gate.dropped };
         lastSentFrame = jpegBase64;
-        params.attachImageContext?.(jpegBase64);
+        try {
+          params.attachImageContext?.(jpegBase64);
+        } catch {
+          /* ignore non-fatal image-context hook errors after text turn succeeded */
+        }
         return { sent: true, dropped: gate.dropped };
       } finally {
         endFrame(gate);
@@ -555,6 +565,7 @@ export async function dispatchVideoAttachment(params: {
 export interface ScreenShareTrackLike {
   stop(): void;
   addEventListener?(type: "ended", listener: () => void): void;
+  removeEventListener?(type: "ended", listener: () => void): void;
 }
 
 export interface ScreenShareStreamLike {
@@ -576,9 +587,15 @@ export type ScreenShareToggleResult =
 
 function stopStreamTracks(stream: ScreenShareStreamLike | null | undefined): void {
   if (!stream || typeof stream.getTracks !== "function") return;
-  for (const track of stream.getTracks()) {
+  let tracks: ReadonlyArray<{ stop(): void }>;
+  try {
+    tracks = stream.getTracks() ?? [];
+  } catch {
+    return;
+  }
+  for (const track of tracks) {
     try {
-      track.stop();
+      track?.stop();
     } catch {
       /* ignore track stop errors */
     }
@@ -606,6 +623,18 @@ export function createScreenShareController<S extends ScreenShareStreamLike>(par
   let disposed = false;
   let seq = 0;
   let handle: ScreenShareHandleLike | null = null;
+  let detachEndedListener: (() => void) | null = null;
+
+  const clearEndedListener = (): void => {
+    if (!detachEndedListener) return;
+    const detach = detachEndedListener;
+    detachEndedListener = null;
+    try {
+      detach();
+    } catch {
+      /* ignore listener detach errors */
+    }
+  };
 
   const safeStopHandle = (target: ScreenShareHandleLike): void => {
     try {
@@ -619,6 +648,7 @@ export function createScreenShareController<S extends ScreenShareStreamLike>(par
     seq += 1;
     starting = false;
     active = false;
+    clearEndedListener();
     if (handle) {
       const current = handle;
       handle = null;
@@ -634,6 +664,7 @@ export function createScreenShareController<S extends ScreenShareStreamLike>(par
     seq += 1;
     starting = false;
     active = false;
+    clearEndedListener();
     if (handle) {
       const current = handle;
       handle = null;
@@ -725,7 +756,7 @@ export function createScreenShareController<S extends ScreenShareStreamLike>(par
     }
 
     if (isCancelled()) {
-      nextHandle.stop();
+      safeStopHandle(nextHandle);
       stopStreamTracks(opened.stream);
       return { status: "cancelled" };
     }
@@ -734,9 +765,20 @@ export function createScreenShareController<S extends ScreenShareStreamLike>(par
     starting = false;
     active = true;
     params.onScreenOnChange(true);
-    opened.stream.getVideoTracks()[0]?.addEventListener?.("ended", () => {
-      if (!disposed && seq === mySeq) stop();
-    });
+    try {
+      const videoTrack = opened.stream.getVideoTracks?.()[0];
+      if (videoTrack && typeof videoTrack.addEventListener === "function") {
+        const onEnded = () => {
+          if (!disposed && seq === mySeq) stop();
+        };
+        videoTrack.addEventListener("ended", onEnded);
+        detachEndedListener = () => {
+          videoTrack.removeEventListener?.("ended", onEnded);
+        };
+      }
+    } catch {
+      /* ignore non-fatal video track listener errors */
+    }
     return { status: "started" };
   };
 
@@ -773,10 +815,11 @@ export async function runVisionFallback(params: {
   ensureLive: () => Promise<EnsureLiveResult>;
   analyzeImage: (jpegBase64: string) => Promise<string>;
   sendText: (text: string) => boolean;
-  attachImageContext?: (jpegBase64: string, caption: string) => boolean;
+  attachImageContext?: (jpegBase64: string, caption?: string) => ImageContextResult;
   onChatAttachText?: (text: string, name: string) => void;
   onNotice?: (message: string) => void;
   realtimeNativeInputImage?: boolean;
+  fileName?: string;
 }): Promise<VisionFallbackResult> {
   if (params.isCancelled()) {
     return { status: "cancelled", stage: "before_start" };
@@ -787,7 +830,12 @@ export async function runVisionFallback(params: {
     params.onNotice?.(
       "Not live yet — starting live voice, then attaching via chat/vision fallback (realtime has no native input_image).",
     );
-    const started = await params.ensureLive();
+    let started: EnsureLiveResult;
+    try {
+      started = await params.ensureLive();
+    } catch {
+      started = { ok: false, status: "failed", phase: "error", started: false };
+    }
     if (params.isCancelled()) {
       return { status: "cancelled", stage: "after_ensure_live" };
     }
@@ -819,6 +867,7 @@ export async function runVisionFallback(params: {
     attachImageContext: params.attachImageContext,
     onChatAttachText: params.onChatAttachText,
     onNotice: params.onNotice,
+    fileName: params.fileName,
   });
 
   return { status: "dispatched", result };

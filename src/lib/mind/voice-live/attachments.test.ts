@@ -1173,4 +1173,128 @@ describe("live-voice attachments", () => {
     assert.equal(screenOn, false);
     assert.ok(stopped >= 1);
   });
+
+  it("createScreenShareController stops stream tracks when cancelled handle.stop() throws and detaches ended listener on stop/dispose", async () => {
+    let resolveStart!: (h: { stop(): void }) => void;
+    let tracksStopped = 0;
+    const ctrlCancel = createScreenShareController({
+      openScreenStream: async () => ({
+        ok: true,
+        stream: {
+          getTracks: () => [{ stop: () => { tracksStopped += 1; } }],
+          getVideoTracks: () => [],
+        },
+      }),
+      getLiveActive: () => true,
+      ensureLive: async () => ({ ok: true, status: "already_ready", phase: "listening", started: false }),
+      startFrameStream: () => new Promise<{ stop(): void }>((r) => { resolveStart = r; }),
+      onScreenOnChange: () => {},
+    });
+
+    const togglePromise = ctrlCancel.toggle();
+    await new Promise((r) => setTimeout(r, 0));
+    ctrlCancel.stop();
+    resolveStart({
+      stop() {
+        throw new Error("late handle stop boom");
+      },
+    });
+    assert.deepEqual(await togglePromise, { status: "cancelled" });
+    assert.equal(tracksStopped, 1, "stream tracks must still be stopped when cancelled handle.stop() throws");
+
+    // Listener detach on stop() and resilience against throwing getVideoTracks()
+    const added: Array<() => void> = [];
+    const removed: Array<() => void> = [];
+    const ctrlListen = createScreenShareController({
+      openScreenStream: async () => ({
+        ok: true,
+        stream: {
+          getTracks: () => [{ stop() {} }],
+          getVideoTracks: () => [
+            {
+              stop() {},
+              addEventListener(_type, fn) { added.push(fn); },
+              removeEventListener(_type, fn) { removed.push(fn); },
+            },
+          ],
+        },
+      }),
+      getLiveActive: () => true,
+      ensureLive: async () => ({ ok: true, status: "already_ready", phase: "listening", started: false }),
+      startFrameStream: async () => ({ stop() {} }),
+      onScreenOnChange: () => {},
+    });
+    assert.deepEqual(await ctrlListen.toggle(), { status: "started" });
+    assert.equal(added.length, 1);
+    ctrlListen.stop();
+    assert.equal(removed.length, 1);
+    assert.equal(removed[0], added[0], "stop() must detach the exact ended listener");
+
+    // Throwing getVideoTracks() must not reject toggle() after start
+    const ctrlBadTracks = createScreenShareController({
+      openScreenStream: async () => ({
+        ok: true,
+        stream: {
+          getTracks: () => { throw new Error("getTracks boom"); },
+          getVideoTracks: () => { throw new Error("getVideoTracks boom"); },
+        },
+      }),
+      getLiveActive: () => true,
+      ensureLive: async () => ({ ok: true, status: "already_ready", phase: "listening", started: false }),
+      startFrameStream: async () => ({ stop() {} }),
+      onScreenOnChange: () => {},
+    });
+    assert.deepEqual(await ctrlBadTracks.toggle(), { status: "started" });
+    assert.doesNotThrow(() => ctrlBadTracks.stop());
+  });
+
+  it("runVisionFallback handles ensureLive() rejection cleanly and forwards fileName to chat fallback", async () => {
+    // Without chat fallback -> returns live_failed instead of unhandled rejection
+    const failed = await runVisionFallback({
+      jpegBase64: "ZmFrZQ==",
+      caption: "Photo",
+      isCancelled: () => false,
+      getLiveActive: () => false,
+      ensureLive: async () => { throw new Error("ensureLive crashed"); },
+      analyzeImage: async () => "should not run",
+      sendText: () => false,
+    });
+    assert.deepEqual(failed, { status: "live_failed" });
+
+    // With chat fallback -> degrades to chat attachment with forwarded fileName
+    const chatCalls: Array<{ text: string; name: string }> = [];
+    const fallback = await runVisionFallback({
+      jpegBase64: "ZmFrZQ==",
+      caption: "Photo",
+      fileName: "whiteboard.jpg",
+      isCancelled: () => false,
+      getLiveActive: () => false,
+      ensureLive: async () => { throw new Error("ensureLive crashed"); },
+      analyzeImage: async () => "Diagram of speak path",
+      sendText: () => false,
+      onChatAttachText: (text, name) => chatCalls.push({ text, name }),
+    });
+    assert.equal(fallback.status, "dispatched");
+    if (fallback.status === "dispatched") {
+      assert.equal(fallback.result.deliveredTo, "chat");
+    }
+    assert.equal(chatCalls.length, 1);
+    assert.equal(chatCalls[0].name, "whiteboard.jpg");
+  });
+
+  it("createScreenFrameDispatcher isolates non-fatal attachImageContext throws after sendText succeeds", () => {
+    const sent: string[] = [];
+    const dispatcher = createScreenFrameDispatcher({
+      getLiveState: () => ({ active: true, phase: "listening" }),
+      sendText: (t) => { sent.push(t); return true; },
+      attachImageContext: () => { throw new Error("hook boom"); },
+    });
+    const res = dispatcher.dispatch("ZnJhbWUx");
+    assert.deepEqual(res, { sent: true, dropped: 0 });
+    assert.equal(sent.length, 1);
+    assert.equal(dispatcher.gate.inflight, false);
+    // Identical consecutive frame is still deduplicated
+    assert.deepEqual(dispatcher.dispatch("ZnJhbWUx"), { sent: false, reason: "unchanged", dropped: 0 });
+  });
 });
+
