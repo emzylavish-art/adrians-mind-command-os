@@ -317,6 +317,7 @@ class FasterWhisperSTT(FrameProcessor):
         self.spec_misses = 0
         self.spec_skipped = 0
         self.spec_promoted = 0
+        self.spec_reused = 0  # spec job absorbed by a pause (prefix) commit over the same range
         self.spec_promote = os.environ.get("VS_WHISPER_SPEC_PROMOTE", "").strip() == "1"  # opt-in
         self._skip_noted = False
         self._stale: list[asyncio.Task] = []  # stale spec jobs whose thread may still be busy
@@ -553,6 +554,7 @@ class FasterWhisperSTT(FrameProcessor):
             if self._spec is not None and self._spec[0] == self._commit:
                 job = self._spec[2]  # same range, only silence after it: reuse
                 self._spec = None
+                self.spec_reused += 1
             else:
                 seg = bytes(self._buf[self._commit:])
                 job = asyncio.ensure_future(asyncio.to_thread(self._transcribe, to_16k(seg, self._rate)))

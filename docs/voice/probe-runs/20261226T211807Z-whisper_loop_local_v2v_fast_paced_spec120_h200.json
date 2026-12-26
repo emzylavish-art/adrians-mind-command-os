@@ -1,0 +1,715 @@
+2026-12-26 21:15:11.178 | INFO     | pipecat:<module>:54 - ᓚᘏᗢ Pipecat 1.15.0 (Python 3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]) ᓚᘏᗢ
+2026-12-26 21:15:12.908 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#0::Source -> FasterWhisperSTT#0
+2026-12-26 21:15:12.908 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#0 -> LocalLLM#0
+2026-12-26 21:15:12.908 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#0 -> PiperTTS#0
+2026-12-26 21:15:12.908 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#0 -> SpeakStateBridge#0
+2026-12-26 21:15:12.908 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#0 -> Pipeline#0::Sink
+2026-12-26 21:15:12.908 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#1::Source -> QueuedFrameProcessor#0
+2026-12-26 21:15:12.908 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#0 -> Pipeline#0
+2026-12-26 21:15:12.908 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#0 -> QueuedFrameProcessor#1
+2026-12-26 21:15:12.908 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#1 -> Pipeline#1::Sink
+2026-12-26 21:15:12.908 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#0::Source -> Pipeline#1
+2026-12-26 21:15:12.908 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#1 -> PipelineWorker#0::Sink
+2026-12-26 21:15:12.909 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-591d9510': added worker 'PipelineWorker#0'
+2026-12-26 21:15:12.909 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-591d9510': started running
+2026-12-26 21:15:12.909 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-591d9510': starting worker 'PipelineWorker#0'
+2026-12-26 21:15:12.910 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#0: Starting. Waiting for StartFrame#0 to reach the end of the pipeline...
+2026-12-26 21:15:12.910 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#0' ready (local)
+2026-12-26 21:15:12.910 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-591d9510': broadcasting registry: ['PipelineWorker#0']
+2026-12-26 21:15:12.911 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#0': activated
+2026-12-26 21:15:12.911 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#0: StartFrame#0 reached the end of the pipeline, pipeline is now ready.
+2026-12-26 21:15:18.260 | DEBUG    | pipecat.processors.frame_processor:broadcast_interruption:1050 - SpeakStateBridge#0: broadcasting interruption
+2026-12-26 21:15:21.753 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#0: Closing. Waiting for EndFrame#0(reason: None) to reach the end of the pipeline...
+2026-12-26 21:15:21.753 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#0: EndFrame#0(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-26 21:15:21.753 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#0: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-26 21:15:21.754 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#0 is finishing...
+2026-12-26 21:15:21.754 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#0 has finished
+2026-12-26 21:15:21.754 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-591d9510': finished running
+2026-12-26 21:15:21.756 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#3::Source -> FasterWhisperSTT#1
+2026-12-26 21:15:21.756 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#1 -> LocalLLM#1
+2026-12-26 21:15:21.756 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#1 -> PiperTTS#1
+2026-12-26 21:15:21.756 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#1 -> SpeakStateBridge#1
+2026-12-26 21:15:21.756 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#1 -> Pipeline#3::Sink
+2026-12-26 21:15:21.757 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#4::Source -> QueuedFrameProcessor#2
+2026-12-26 21:15:21.757 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#2 -> Pipeline#3
+2026-12-26 21:15:21.757 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#3 -> QueuedFrameProcessor#3
+2026-12-26 21:15:21.757 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#3 -> Pipeline#4::Sink
+2026-12-26 21:15:21.757 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#1::Source -> Pipeline#4
+2026-12-26 21:15:21.757 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#4 -> PipelineWorker#1::Sink
+2026-12-26 21:15:21.757 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-1a6a040d': added worker 'PipelineWorker#1'
+2026-12-26 21:15:21.757 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-1a6a040d': started running
+2026-12-26 21:15:21.757 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-1a6a040d': starting worker 'PipelineWorker#1'
+2026-12-26 21:15:21.758 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#1: Starting. Waiting for StartFrame#1 to reach the end of the pipeline...
+2026-12-26 21:15:21.759 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#1' ready (local)
+2026-12-26 21:15:21.759 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-1a6a040d': broadcasting registry: ['PipelineWorker#1']
+2026-12-26 21:15:21.759 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#1': activated
+2026-12-26 21:15:21.759 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#1: StartFrame#1 reached the end of the pipeline, pipeline is now ready.
+2026-12-26 21:15:27.039 | DEBUG    | pipecat.processors.frame_processor:broadcast_interruption:1050 - SpeakStateBridge#1: broadcasting interruption
+2026-12-26 21:15:30.598 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#1: Closing. Waiting for EndFrame#1(reason: None) to reach the end of the pipeline...
+2026-12-26 21:15:30.598 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#1: EndFrame#1(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-26 21:15:30.598 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#1: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-26 21:15:30.599 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#1 is finishing...
+2026-12-26 21:15:30.599 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#1 has finished
+2026-12-26 21:15:30.599 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-1a6a040d': finished running
+2026-12-26 21:15:30.601 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#6::Source -> FasterWhisperSTT#2
+2026-12-26 21:15:30.601 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#2 -> LocalLLM#2
+2026-12-26 21:15:30.601 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#2 -> PiperTTS#2
+2026-12-26 21:15:30.601 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#2 -> SpeakStateBridge#2
+2026-12-26 21:15:30.601 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#2 -> Pipeline#6::Sink
+2026-12-26 21:15:30.602 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#7::Source -> QueuedFrameProcessor#4
+2026-12-26 21:15:30.602 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#4 -> Pipeline#6
+2026-12-26 21:15:30.602 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#6 -> QueuedFrameProcessor#5
+2026-12-26 21:15:30.602 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#5 -> Pipeline#7::Sink
+2026-12-26 21:15:30.602 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#2::Source -> Pipeline#7
+2026-12-26 21:15:30.602 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#7 -> PipelineWorker#2::Sink
+2026-12-26 21:15:30.602 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-a19649a7': added worker 'PipelineWorker#2'
+2026-12-26 21:15:30.602 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-a19649a7': started running
+2026-12-26 21:15:30.602 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-a19649a7': starting worker 'PipelineWorker#2'
+2026-12-26 21:15:30.603 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#2: Starting. Waiting for StartFrame#2 to reach the end of the pipeline...
+2026-12-26 21:15:30.603 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#2' ready (local)
+2026-12-26 21:15:30.604 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-a19649a7': broadcasting registry: ['PipelineWorker#2']
+2026-12-26 21:15:30.604 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#2': activated
+2026-12-26 21:15:30.604 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#2: StartFrame#2 reached the end of the pipeline, pipeline is now ready.
+2026-12-26 21:15:35.973 | DEBUG    | pipecat.processors.frame_processor:broadcast_interruption:1050 - SpeakStateBridge#2: broadcasting interruption
+2026-12-26 21:15:39.442 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#2: Closing. Waiting for EndFrame#2(reason: None) to reach the end of the pipeline...
+2026-12-26 21:15:39.443 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#2: EndFrame#2(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-26 21:15:39.443 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#2: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-26 21:15:39.443 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#2 is finishing...
+2026-12-26 21:15:39.443 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#2 has finished
+2026-12-26 21:15:39.443 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-a19649a7': finished running
+2026-12-26 21:15:39.445 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#9::Source -> FasterWhisperSTT#3
+2026-12-26 21:15:39.445 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#3 -> LocalLLM#3
+2026-12-26 21:15:39.446 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#3 -> PiperTTS#3
+2026-12-26 21:15:39.446 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#3 -> SpeakStateBridge#3
+2026-12-26 21:15:39.446 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#3 -> Pipeline#9::Sink
+2026-12-26 21:15:39.446 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#10::Source -> QueuedFrameProcessor#6
+2026-12-26 21:15:39.446 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#6 -> Pipeline#9
+2026-12-26 21:15:39.446 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#9 -> QueuedFrameProcessor#7
+2026-12-26 21:15:39.446 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#7 -> Pipeline#10::Sink
+2026-12-26 21:15:39.446 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#3::Source -> Pipeline#10
+2026-12-26 21:15:39.446 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#10 -> PipelineWorker#3::Sink
+2026-12-26 21:15:39.446 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-8b4b95e3': added worker 'PipelineWorker#3'
+2026-12-26 21:15:39.446 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-8b4b95e3': started running
+2026-12-26 21:15:39.446 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-8b4b95e3': starting worker 'PipelineWorker#3'
+2026-12-26 21:15:39.447 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#3: Starting. Waiting for StartFrame#3 to reach the end of the pipeline...
+2026-12-26 21:15:39.448 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#3' ready (local)
+2026-12-26 21:15:39.448 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-8b4b95e3': broadcasting registry: ['PipelineWorker#3']
+2026-12-26 21:15:39.448 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#3': activated
+2026-12-26 21:15:39.448 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#3: StartFrame#3 reached the end of the pipeline, pipeline is now ready.
+2026-12-26 21:15:44.703 | DEBUG    | pipecat.processors.frame_processor:broadcast_interruption:1050 - SpeakStateBridge#3: broadcasting interruption
+2026-12-26 21:15:48.294 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#3: Closing. Waiting for EndFrame#3(reason: None) to reach the end of the pipeline...
+2026-12-26 21:15:48.295 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#3: EndFrame#3(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-26 21:15:48.295 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#3: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-26 21:15:48.296 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#3 is finishing...
+2026-12-26 21:15:48.296 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#3 has finished
+2026-12-26 21:15:48.296 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-8b4b95e3': finished running
+2026-12-26 21:15:48.298 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#12::Source -> FasterWhisperSTT#4
+2026-12-26 21:15:48.298 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#4 -> LocalLLM#4
+2026-12-26 21:15:48.298 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#4 -> PiperTTS#4
+2026-12-26 21:15:48.298 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#4 -> SpeakStateBridge#4
+2026-12-26 21:15:48.298 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#4 -> Pipeline#12::Sink
+2026-12-26 21:15:48.298 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#13::Source -> QueuedFrameProcessor#8
+2026-12-26 21:15:48.298 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#8 -> Pipeline#12
+2026-12-26 21:15:48.299 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#12 -> QueuedFrameProcessor#9
+2026-12-26 21:15:48.299 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#9 -> Pipeline#13::Sink
+2026-12-26 21:15:48.299 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#4::Source -> Pipeline#13
+2026-12-26 21:15:48.299 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#13 -> PipelineWorker#4::Sink
+2026-12-26 21:15:48.299 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-1e60d33f': added worker 'PipelineWorker#4'
+2026-12-26 21:15:48.299 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-1e60d33f': started running
+2026-12-26 21:15:48.299 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-1e60d33f': starting worker 'PipelineWorker#4'
+2026-12-26 21:15:48.300 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#4: Starting. Waiting for StartFrame#4 to reach the end of the pipeline...
+2026-12-26 21:15:48.301 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#4' ready (local)
+2026-12-26 21:15:48.301 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-1e60d33f': broadcasting registry: ['PipelineWorker#4']
+2026-12-26 21:15:48.301 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#4': activated
+2026-12-26 21:15:48.301 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#4: StartFrame#4 reached the end of the pipeline, pipeline is now ready.
+2026-12-26 21:15:53.601 | DEBUG    | pipecat.processors.frame_processor:broadcast_interruption:1050 - SpeakStateBridge#4: broadcasting interruption
+2026-12-26 21:15:57.145 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#4: Closing. Waiting for EndFrame#4(reason: None) to reach the end of the pipeline...
+2026-12-26 21:15:57.145 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#4: EndFrame#4(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-26 21:15:57.146 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#4: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-26 21:15:57.146 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#4 is finishing...
+2026-12-26 21:15:57.146 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#4 has finished
+2026-12-26 21:15:57.147 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-1e60d33f': finished running
+2026-12-26 21:15:57.150 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#15::Source -> FasterWhisperSTT#5
+2026-12-26 21:15:57.150 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#5 -> LocalLLM#5
+2026-12-26 21:15:57.150 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#5 -> PiperTTS#5
+2026-12-26 21:15:57.150 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#5 -> SpeakStateBridge#5
+2026-12-26 21:15:57.150 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#5 -> Pipeline#15::Sink
+2026-12-26 21:15:57.150 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#16::Source -> QueuedFrameProcessor#10
+2026-12-26 21:15:57.150 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#10 -> Pipeline#15
+2026-12-26 21:15:57.150 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#15 -> QueuedFrameProcessor#11
+2026-12-26 21:15:57.150 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#11 -> Pipeline#16::Sink
+2026-12-26 21:15:57.151 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#5::Source -> Pipeline#16
+2026-12-26 21:15:57.151 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#16 -> PipelineWorker#5::Sink
+2026-12-26 21:15:57.151 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-ec3209db': added worker 'PipelineWorker#5'
+2026-12-26 21:15:57.151 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-ec3209db': started running
+2026-12-26 21:15:57.151 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-ec3209db': starting worker 'PipelineWorker#5'
+2026-12-26 21:15:57.157 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#5: Starting. Waiting for StartFrame#5 to reach the end of the pipeline...
+2026-12-26 21:15:57.157 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#5' ready (local)
+2026-12-26 21:15:57.157 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-ec3209db': broadcasting registry: ['PipelineWorker#5']
+2026-12-26 21:15:57.157 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#5': activated
+2026-12-26 21:15:57.158 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#5: StartFrame#5 reached the end of the pipeline, pipeline is now ready.
+2026-12-26 21:16:02.500 | DEBUG    | pipecat.processors.frame_processor:broadcast_interruption:1050 - SpeakStateBridge#5: broadcasting interruption
+2026-12-26 21:16:06.001 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#5: Closing. Waiting for EndFrame#5(reason: None) to reach the end of the pipeline...
+2026-12-26 21:16:06.001 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#5: EndFrame#5(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-26 21:16:06.001 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#5: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-26 21:16:06.002 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#5 is finishing...
+2026-12-26 21:16:06.002 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#5 has finished
+2026-12-26 21:16:06.002 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-ec3209db': finished running
+2026-12-26 21:16:06.005 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#18::Source -> FasterWhisperSTT#6
+2026-12-26 21:16:06.005 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#6 -> LocalLLM#6
+2026-12-26 21:16:06.005 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#6 -> PiperTTS#6
+2026-12-26 21:16:06.005 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#6 -> SpeakStateBridge#6
+2026-12-26 21:16:06.005 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#6 -> Pipeline#18::Sink
+2026-12-26 21:16:06.005 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#19::Source -> QueuedFrameProcessor#12
+2026-12-26 21:16:06.005 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#12 -> Pipeline#18
+2026-12-26 21:16:06.005 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#18 -> QueuedFrameProcessor#13
+2026-12-26 21:16:06.005 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#13 -> Pipeline#19::Sink
+2026-12-26 21:16:06.006 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#6::Source -> Pipeline#19
+2026-12-26 21:16:06.006 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#19 -> PipelineWorker#6::Sink
+2026-12-26 21:16:06.006 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-3b7e4013': added worker 'PipelineWorker#6'
+2026-12-26 21:16:06.006 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-3b7e4013': started running
+2026-12-26 21:16:06.006 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-3b7e4013': starting worker 'PipelineWorker#6'
+2026-12-26 21:16:06.007 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#6: Starting. Waiting for StartFrame#6 to reach the end of the pipeline...
+2026-12-26 21:16:06.007 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#6' ready (local)
+2026-12-26 21:16:06.007 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-3b7e4013': broadcasting registry: ['PipelineWorker#6']
+2026-12-26 21:16:06.007 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#6': activated
+2026-12-26 21:16:06.008 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#6: StartFrame#6 reached the end of the pipeline, pipeline is now ready.
+2026-12-26 21:16:11.351 | DEBUG    | pipecat.processors.frame_processor:broadcast_interruption:1050 - SpeakStateBridge#6: broadcasting interruption
+2026-12-26 21:16:14.854 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#6: Closing. Waiting for EndFrame#6(reason: None) to reach the end of the pipeline...
+2026-12-26 21:16:14.854 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#6: EndFrame#6(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-26 21:16:14.854 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#6: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-26 21:16:14.855 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#6 is finishing...
+2026-12-26 21:16:14.855 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#6 has finished
+2026-12-26 21:16:14.855 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-3b7e4013': finished running
+2026-12-26 21:16:14.857 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#21::Source -> FasterWhisperSTT#7
+2026-12-26 21:16:14.857 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#7 -> LocalLLM#7
+2026-12-26 21:16:14.857 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#7 -> PiperTTS#7
+2026-12-26 21:16:14.857 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#7 -> SpeakStateBridge#7
+2026-12-26 21:16:14.857 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#7 -> Pipeline#21::Sink
+2026-12-26 21:16:14.857 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#22::Source -> QueuedFrameProcessor#14
+2026-12-26 21:16:14.857 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#14 -> Pipeline#21
+2026-12-26 21:16:14.857 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#21 -> QueuedFrameProcessor#15
+2026-12-26 21:16:14.857 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#15 -> Pipeline#22::Sink
+2026-12-26 21:16:14.858 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#7::Source -> Pipeline#22
+2026-12-26 21:16:14.858 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#22 -> PipelineWorker#7::Sink
+2026-12-26 21:16:14.858 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-16db44e4': added worker 'PipelineWorker#7'
+2026-12-26 21:16:14.858 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-16db44e4': started running
+2026-12-26 21:16:14.858 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-16db44e4': starting worker 'PipelineWorker#7'
+2026-12-26 21:16:14.859 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#7: Starting. Waiting for StartFrame#7 to reach the end of the pipeline...
+2026-12-26 21:16:14.859 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#7' ready (local)
+2026-12-26 21:16:14.859 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-16db44e4': broadcasting registry: ['PipelineWorker#7']
+2026-12-26 21:16:14.859 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#7': activated
+2026-12-26 21:16:14.859 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#7: StartFrame#7 reached the end of the pipeline, pipeline is now ready.
+2026-12-26 21:16:20.201 | DEBUG    | pipecat.processors.frame_processor:broadcast_interruption:1050 - SpeakStateBridge#7: broadcasting interruption
+2026-12-26 21:16:23.723 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#7: Closing. Waiting for EndFrame#7(reason: None) to reach the end of the pipeline...
+2026-12-26 21:16:23.724 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#7: EndFrame#7(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-26 21:16:23.724 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#7: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-26 21:16:23.725 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#7 is finishing...
+2026-12-26 21:16:23.725 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#7 has finished
+2026-12-26 21:16:23.725 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-16db44e4': finished running
+2026-12-26 21:16:23.727 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#24::Source -> FasterWhisperSTT#8
+2026-12-26 21:16:23.727 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#8 -> LocalLLM#8
+2026-12-26 21:16:23.727 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#8 -> PiperTTS#8
+2026-12-26 21:16:23.727 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#8 -> SpeakStateBridge#8
+2026-12-26 21:16:23.727 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#8 -> Pipeline#24::Sink
+2026-12-26 21:16:23.727 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#25::Source -> QueuedFrameProcessor#16
+2026-12-26 21:16:23.727 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#16 -> Pipeline#24
+2026-12-26 21:16:23.727 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#24 -> QueuedFrameProcessor#17
+2026-12-26 21:16:23.727 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#17 -> Pipeline#25::Sink
+2026-12-26 21:16:23.727 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#8::Source -> Pipeline#25
+2026-12-26 21:16:23.728 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#25 -> PipelineWorker#8::Sink
+2026-12-26 21:16:23.728 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-688e04d2': added worker 'PipelineWorker#8'
+2026-12-26 21:16:23.728 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-688e04d2': started running
+2026-12-26 21:16:23.728 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-688e04d2': starting worker 'PipelineWorker#8'
+2026-12-26 21:16:23.729 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#8: Starting. Waiting for StartFrame#8 to reach the end of the pipeline...
+2026-12-26 21:16:23.729 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#8' ready (local)
+2026-12-26 21:16:23.729 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-688e04d2': broadcasting registry: ['PipelineWorker#8']
+2026-12-26 21:16:23.729 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#8': activated
+2026-12-26 21:16:23.729 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#8: StartFrame#8 reached the end of the pipeline, pipeline is now ready.
+2026-12-26 21:16:28.994 | DEBUG    | pipecat.processors.frame_processor:broadcast_interruption:1050 - SpeakStateBridge#8: broadcasting interruption
+2026-12-26 21:16:32.576 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#8: Closing. Waiting for EndFrame#8(reason: None) to reach the end of the pipeline...
+2026-12-26 21:16:32.577 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#8: EndFrame#8(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-26 21:16:32.577 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#8: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-26 21:16:32.577 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#8 is finishing...
+2026-12-26 21:16:32.578 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#8 has finished
+2026-12-26 21:16:32.578 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-688e04d2': finished running
+2026-12-26 21:16:32.580 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#27::Source -> FasterWhisperSTT#9
+2026-12-26 21:16:32.580 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#9 -> LocalLLM#9
+2026-12-26 21:16:32.580 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#9 -> PiperTTS#9
+2026-12-26 21:16:32.580 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#9 -> SpeakStateBridge#9
+2026-12-26 21:16:32.580 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#9 -> Pipeline#27::Sink
+2026-12-26 21:16:32.580 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#28::Source -> QueuedFrameProcessor#18
+2026-12-26 21:16:32.580 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#18 -> Pipeline#27
+2026-12-26 21:16:32.580 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#27 -> QueuedFrameProcessor#19
+2026-12-26 21:16:32.580 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#19 -> Pipeline#28::Sink
+2026-12-26 21:16:32.580 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#9::Source -> Pipeline#28
+2026-12-26 21:16:32.580 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#28 -> PipelineWorker#9::Sink
+2026-12-26 21:16:32.581 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-6503f732': added worker 'PipelineWorker#9'
+2026-12-26 21:16:32.581 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-6503f732': started running
+2026-12-26 21:16:32.581 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-6503f732': starting worker 'PipelineWorker#9'
+2026-12-26 21:16:32.582 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#9: Starting. Waiting for StartFrame#9 to reach the end of the pipeline...
+2026-12-26 21:16:32.582 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#9' ready (local)
+2026-12-26 21:16:32.582 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-6503f732': broadcasting registry: ['PipelineWorker#9']
+2026-12-26 21:16:32.582 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#9': activated
+2026-12-26 21:16:32.582 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#9: StartFrame#9 reached the end of the pipeline, pipeline is now ready.
+2026-12-26 21:16:37.981 | DEBUG    | pipecat.processors.frame_processor:broadcast_interruption:1050 - SpeakStateBridge#9: broadcasting interruption
+2026-12-26 21:16:41.429 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#9: Closing. Waiting for EndFrame#9(reason: None) to reach the end of the pipeline...
+2026-12-26 21:16:41.429 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#9: EndFrame#9(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-26 21:16:41.429 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#9: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-26 21:16:41.430 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#9 is finishing...
+2026-12-26 21:16:41.430 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#9 has finished
+2026-12-26 21:16:41.430 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-6503f732': finished running
+2026-12-26 21:16:41.432 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#30::Source -> FasterWhisperSTT#10
+2026-12-26 21:16:41.432 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#10 -> LocalLLM#10
+2026-12-26 21:16:41.432 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#10 -> PiperTTS#10
+2026-12-26 21:16:41.432 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#10 -> SpeakStateBridge#10
+2026-12-26 21:16:41.432 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#10 -> Pipeline#30::Sink
+2026-12-26 21:16:41.432 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#31::Source -> QueuedFrameProcessor#20
+2026-12-26 21:16:41.432 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#20 -> Pipeline#30
+2026-12-26 21:16:41.432 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#30 -> QueuedFrameProcessor#21
+2026-12-26 21:16:41.432 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#21 -> Pipeline#31::Sink
+2026-12-26 21:16:41.433 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#10::Source -> Pipeline#31
+2026-12-26 21:16:41.433 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#31 -> PipelineWorker#10::Sink
+2026-12-26 21:16:41.433 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-f349cea6': added worker 'PipelineWorker#10'
+2026-12-26 21:16:41.433 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-f349cea6': started running
+2026-12-26 21:16:41.433 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-f349cea6': starting worker 'PipelineWorker#10'
+2026-12-26 21:16:41.434 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#10: Starting. Waiting for StartFrame#10 to reach the end of the pipeline...
+2026-12-26 21:16:41.434 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#10' ready (local)
+2026-12-26 21:16:41.434 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-f349cea6': broadcasting registry: ['PipelineWorker#10']
+2026-12-26 21:16:41.434 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#10': activated
+2026-12-26 21:16:41.434 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#10: StartFrame#10 reached the end of the pipeline, pipeline is now ready.
+2026-12-26 21:16:46.772 | DEBUG    | pipecat.processors.frame_processor:broadcast_interruption:1050 - SpeakStateBridge#10: broadcasting interruption
+2026-12-26 21:16:50.287 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#10: Closing. Waiting for EndFrame#10(reason: None) to reach the end of the pipeline...
+2026-12-26 21:16:50.287 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#10: EndFrame#10(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-26 21:16:50.288 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#10: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-26 21:16:50.288 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#10 is finishing...
+2026-12-26 21:16:50.288 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#10 has finished
+2026-12-26 21:16:50.288 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-f349cea6': finished running
+2026-12-26 21:16:50.291 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#33::Source -> FasterWhisperSTT#11
+2026-12-26 21:16:50.291 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#11 -> LocalLLM#11
+2026-12-26 21:16:50.291 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#11 -> PiperTTS#11
+2026-12-26 21:16:50.291 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#11 -> SpeakStateBridge#11
+2026-12-26 21:16:50.291 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#11 -> Pipeline#33::Sink
+2026-12-26 21:16:50.291 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#34::Source -> QueuedFrameProcessor#22
+2026-12-26 21:16:50.291 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#22 -> Pipeline#33
+2026-12-26 21:16:50.291 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#33 -> QueuedFrameProcessor#23
+2026-12-26 21:16:50.291 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#23 -> Pipeline#34::Sink
+2026-12-26 21:16:50.291 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#11::Source -> Pipeline#34
+2026-12-26 21:16:50.291 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#34 -> PipelineWorker#11::Sink
+2026-12-26 21:16:50.291 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-ccb010a9': added worker 'PipelineWorker#11'
+2026-12-26 21:16:50.291 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-ccb010a9': started running
+2026-12-26 21:16:50.292 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-ccb010a9': starting worker 'PipelineWorker#11'
+2026-12-26 21:16:50.292 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#11: Starting. Waiting for StartFrame#11 to reach the end of the pipeline...
+2026-12-26 21:16:50.293 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#11' ready (local)
+2026-12-26 21:16:50.293 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-ccb010a9': broadcasting registry: ['PipelineWorker#11']
+2026-12-26 21:16:50.293 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#11': activated
+2026-12-26 21:16:50.293 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#11: StartFrame#11 reached the end of the pipeline, pipeline is now ready.
+2026-12-26 21:16:55.660 | DEBUG    | pipecat.processors.frame_processor:broadcast_interruption:1050 - SpeakStateBridge#11: broadcasting interruption
+2026-12-26 21:16:59.133 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#11: Closing. Waiting for EndFrame#11(reason: None) to reach the end of the pipeline...
+2026-12-26 21:16:59.133 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#11: EndFrame#11(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-26 21:16:59.133 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#11: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-26 21:16:59.134 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#11 is finishing...
+2026-12-26 21:16:59.134 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#11 has finished
+2026-12-26 21:16:59.134 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-ccb010a9': finished running
+2026-12-26 21:16:59.136 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#36::Source -> FasterWhisperSTT#12
+2026-12-26 21:16:59.136 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#12 -> LocalLLM#12
+2026-12-26 21:16:59.136 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#12 -> PiperTTS#12
+2026-12-26 21:16:59.136 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#12 -> SpeakStateBridge#12
+2026-12-26 21:16:59.136 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#12 -> Pipeline#36::Sink
+2026-12-26 21:16:59.136 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#37::Source -> QueuedFrameProcessor#24
+2026-12-26 21:16:59.136 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#24 -> Pipeline#36
+2026-12-26 21:16:59.136 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#36 -> QueuedFrameProcessor#25
+2026-12-26 21:16:59.136 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#25 -> Pipeline#37::Sink
+2026-12-26 21:16:59.137 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#12::Source -> Pipeline#37
+2026-12-26 21:16:59.137 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#37 -> PipelineWorker#12::Sink
+2026-12-26 21:16:59.137 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-f8640625': added worker 'PipelineWorker#12'
+2026-12-26 21:16:59.137 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-f8640625': started running
+2026-12-26 21:16:59.137 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-f8640625': starting worker 'PipelineWorker#12'
+2026-12-26 21:16:59.138 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#12: Starting. Waiting for StartFrame#12 to reach the end of the pipeline...
+2026-12-26 21:16:59.138 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#12' ready (local)
+2026-12-26 21:16:59.138 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-f8640625': broadcasting registry: ['PipelineWorker#12']
+2026-12-26 21:16:59.138 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#12': activated
+2026-12-26 21:16:59.138 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#12: StartFrame#12 reached the end of the pipeline, pipeline is now ready.
+2026-12-26 21:17:04.584 | DEBUG    | pipecat.processors.frame_processor:broadcast_interruption:1050 - SpeakStateBridge#12: broadcasting interruption
+2026-12-26 21:17:07.978 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#12: Closing. Waiting for EndFrame#12(reason: None) to reach the end of the pipeline...
+2026-12-26 21:17:07.979 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#12: EndFrame#12(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-26 21:17:07.979 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#12: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-26 21:17:07.979 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#12 is finishing...
+2026-12-26 21:17:07.980 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#12 has finished
+2026-12-26 21:17:07.980 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-f8640625': finished running
+2026-12-26 21:17:07.984 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#39::Source -> FasterWhisperSTT#13
+2026-12-26 21:17:07.985 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#13 -> LocalLLM#13
+2026-12-26 21:17:07.985 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#13 -> PiperTTS#13
+2026-12-26 21:17:07.985 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#13 -> SpeakStateBridge#13
+2026-12-26 21:17:07.985 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#13 -> Pipeline#39::Sink
+2026-12-26 21:17:07.985 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#40::Source -> QueuedFrameProcessor#26
+2026-12-26 21:17:07.985 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#26 -> Pipeline#39
+2026-12-26 21:17:07.985 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#39 -> QueuedFrameProcessor#27
+2026-12-26 21:17:07.985 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#27 -> Pipeline#40::Sink
+2026-12-26 21:17:07.986 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#13::Source -> Pipeline#40
+2026-12-26 21:17:07.986 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#40 -> PipelineWorker#13::Sink
+2026-12-26 21:17:07.987 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-a4b8cbd8': added worker 'PipelineWorker#13'
+2026-12-26 21:17:07.987 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-a4b8cbd8': started running
+2026-12-26 21:17:07.987 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-a4b8cbd8': starting worker 'PipelineWorker#13'
+2026-12-26 21:17:07.988 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#13: Starting. Waiting for StartFrame#13 to reach the end of the pipeline...
+2026-12-26 21:17:07.989 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#13' ready (local)
+2026-12-26 21:17:07.989 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-a4b8cbd8': broadcasting registry: ['PipelineWorker#13']
+2026-12-26 21:17:07.989 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#13': activated
+2026-12-26 21:17:07.989 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#13: StartFrame#13 reached the end of the pipeline, pipeline is now ready.
+2026-12-26 21:17:13.341 | DEBUG    | pipecat.processors.frame_processor:broadcast_interruption:1050 - SpeakStateBridge#13: broadcasting interruption
+2026-12-26 21:17:16.825 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#13: Closing. Waiting for EndFrame#13(reason: None) to reach the end of the pipeline...
+2026-12-26 21:17:16.825 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#13: EndFrame#13(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-26 21:17:16.825 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#13: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-26 21:17:16.826 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#13 is finishing...
+2026-12-26 21:17:16.826 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#13 has finished
+2026-12-26 21:17:16.826 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-a4b8cbd8': finished running
+2026-12-26 21:17:16.828 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#42::Source -> FasterWhisperSTT#14
+2026-12-26 21:17:16.828 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#14 -> LocalLLM#14
+2026-12-26 21:17:16.828 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#14 -> PiperTTS#14
+2026-12-26 21:17:16.828 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#14 -> SpeakStateBridge#14
+2026-12-26 21:17:16.828 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#14 -> Pipeline#42::Sink
+2026-12-26 21:17:16.829 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#43::Source -> QueuedFrameProcessor#28
+2026-12-26 21:17:16.829 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#28 -> Pipeline#42
+2026-12-26 21:17:16.829 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#42 -> QueuedFrameProcessor#29
+2026-12-26 21:17:16.829 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#29 -> Pipeline#43::Sink
+2026-12-26 21:17:16.829 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#14::Source -> Pipeline#43
+2026-12-26 21:17:16.829 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#43 -> PipelineWorker#14::Sink
+2026-12-26 21:17:16.829 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-2e4a5ae3': added worker 'PipelineWorker#14'
+2026-12-26 21:17:16.829 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-2e4a5ae3': started running
+2026-12-26 21:17:16.829 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-2e4a5ae3': starting worker 'PipelineWorker#14'
+2026-12-26 21:17:16.830 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#14: Starting. Waiting for StartFrame#14 to reach the end of the pipeline...
+2026-12-26 21:17:16.831 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#14' ready (local)
+2026-12-26 21:17:16.831 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-2e4a5ae3': broadcasting registry: ['PipelineWorker#14']
+2026-12-26 21:17:16.831 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#14': activated
+2026-12-26 21:17:16.831 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#14: StartFrame#14 reached the end of the pipeline, pipeline is now ready.
+2026-12-26 21:17:22.446 | DEBUG    | pipecat.processors.frame_processor:broadcast_interruption:1050 - SpeakStateBridge#14: broadcasting interruption
+2026-12-26 21:17:25.677 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#14: Closing. Waiting for EndFrame#14(reason: None) to reach the end of the pipeline...
+2026-12-26 21:17:25.678 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#14: EndFrame#14(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-26 21:17:25.678 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#14: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-26 21:17:25.679 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#14 is finishing...
+2026-12-26 21:17:25.679 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#14 has finished
+2026-12-26 21:17:25.679 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-2e4a5ae3': finished running
+2026-12-26 21:17:25.681 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#45::Source -> FasterWhisperSTT#15
+2026-12-26 21:17:25.681 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#15 -> LocalLLM#15
+2026-12-26 21:17:25.681 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#15 -> PiperTTS#15
+2026-12-26 21:17:25.681 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#15 -> SpeakStateBridge#15
+2026-12-26 21:17:25.681 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#15 -> Pipeline#45::Sink
+2026-12-26 21:17:25.681 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#46::Source -> QueuedFrameProcessor#30
+2026-12-26 21:17:25.681 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#30 -> Pipeline#45
+2026-12-26 21:17:25.681 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#45 -> QueuedFrameProcessor#31
+2026-12-26 21:17:25.681 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#31 -> Pipeline#46::Sink
+2026-12-26 21:17:25.681 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#15::Source -> Pipeline#46
+2026-12-26 21:17:25.681 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#46 -> PipelineWorker#15::Sink
+2026-12-26 21:17:25.682 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-d899abbf': added worker 'PipelineWorker#15'
+2026-12-26 21:17:25.682 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-d899abbf': started running
+2026-12-26 21:17:25.682 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-d899abbf': starting worker 'PipelineWorker#15'
+2026-12-26 21:17:25.683 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#15: Starting. Waiting for StartFrame#15 to reach the end of the pipeline...
+2026-12-26 21:17:25.683 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#15' ready (local)
+2026-12-26 21:17:25.683 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-d899abbf': broadcasting registry: ['PipelineWorker#15']
+2026-12-26 21:17:25.683 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#15': activated
+2026-12-26 21:17:25.683 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#15: StartFrame#15 reached the end of the pipeline, pipeline is now ready.
+2026-12-26 21:17:30.969 | DEBUG    | pipecat.processors.frame_processor:broadcast_interruption:1050 - SpeakStateBridge#15: broadcasting interruption
+2026-12-26 21:17:34.522 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#15: Closing. Waiting for EndFrame#15(reason: None) to reach the end of the pipeline...
+2026-12-26 21:17:34.523 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#15: EndFrame#15(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-26 21:17:34.523 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#15: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-26 21:17:34.523 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#15 is finishing...
+2026-12-26 21:17:34.524 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#15 has finished
+2026-12-26 21:17:34.524 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-d899abbf': finished running
+2026-12-26 21:17:34.526 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#48::Source -> FasterWhisperSTT#16
+2026-12-26 21:17:34.526 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#16 -> LocalLLM#16
+2026-12-26 21:17:34.526 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#16 -> PiperTTS#16
+2026-12-26 21:17:34.526 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#16 -> SpeakStateBridge#16
+2026-12-26 21:17:34.526 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#16 -> Pipeline#48::Sink
+2026-12-26 21:17:34.526 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#49::Source -> QueuedFrameProcessor#32
+2026-12-26 21:17:34.526 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#32 -> Pipeline#48
+2026-12-26 21:17:34.526 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#48 -> QueuedFrameProcessor#33
+2026-12-26 21:17:34.526 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking QueuedFrameProcessor#33 -> Pipeline#49::Sink
+2026-12-26 21:17:34.526 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#16::Source -> Pipeline#49
+2026-12-26 21:17:34.526 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#49 -> PipelineWorker#16::Sink
+2026-12-26 21:17:34.527 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-c794d74a': added worker 'PipelineWorker#16'
+2026-12-26 21:17:34.527 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-c794d74a': started running
+2026-12-26 21:17:34.527 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-c794d74a': starting worker 'PipelineWorker#16'
+2026-12-26 21:17:34.528 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#16: Starting. Waiting for StartFrame#16 to reach the end of the pipeline...
+2026-12-26 21:17:34.528 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#16' ready (local)
+2026-12-26 21:17:34.528 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-c794d74a': broadcasting registry: ['PipelineWorker#16']
+2026-12-26 21:17:34.528 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#16': activated
+2026-12-26 21:17:34.528 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#16: StartFrame#16 reached the end of the pipeline, pipeline is now ready.
+2026-12-26 21:17:39.874 | DEBUG    | pipecat.processors.frame_processor:broadcast_interruption:1050 - SpeakStateBridge#16: broadcasting interruption
+2026-12-26 21:17:43.371 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#16: Closing. Waiting for EndFrame#16(reason: None) to reach the end of the pipeline...
+2026-12-26 21:17:43.371 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#16: EndFrame#16(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-26 21:17:43.371 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#16: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-26 21:17:43.372 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#16 is finishing...
+2026-12-26 21:17:43.372 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#16 has finished
+2026-12-26 21:17:43.372 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-c794d74a': finished running
+{
+  "probe": "whisper_loop_local_v2v",
+  "status": "OK",
+  "timings_ms": {
+    "end_of_speech_to_first_audio_ms_p50": 329.3,
+    "end_of_speech_to_first_audio_ms_max": 383.2
+  },
+  "ts_unix_ms": 1798319863374,
+  "kind": "MEASURED LOCAL (real faster-whisper STT + real llama.cpp Qwen2.5-0.5B LLM + real Piper TTS on box CPU, recorded clip, no network)",
+  "llm_fallback_reason": null,
+  "components": {
+    "stt": "FasterWhisperSTT",
+    "llm": "LocalLLM",
+    "tts": "PiperTTS"
+  },
+  "llm": "qwen2.5-0.5b-instruct-q4_k_m.gguf (llama-cpp-python, 4 threads)",
+  "llm_ttft_ms": {
+    "n": 8,
+    "p50_ms": 42.3,
+    "max_ms": 107.8
+  },
+  "llm_first_clause_ms": {
+    "n": 8,
+    "p50_ms": 176.4,
+    "max_ms": 220.4
+  },
+  "input_paced": true,
+  "hangover_ms": 200,
+  "spec_hits_per_run": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+  ],
+  "spec_reused_per_run": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+  ],
+  "input_pcm": "probe_clip_24k.pcm",
+  "loop_profile": "fast",
+  "resolved_settings": {
+    "VS_WHISPER_PREFIX": "1",
+    "VS_WHISPER_CHUNK": "auto",
+    "VS_LLM_STRIP_END": "1"
+  },
+  "prefix_commits_per_run": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+  ],
+  "reply": "I'm here to assist you, ask me anything!",
+  "reply_cut_by_bargein": null,
+  "reply_note": "the probe barges in while Piper speaks, which cancels the LLM reply, so reply is empty when the cut lands before generation ends; reply_cut_by_bargein is the text generated up to the cut",
+  "cold_cache_runs": {
+    "note": "same pipeline, llama.cpp KV/prompt cache cleared before each reply (system + user prompt fully re-evaluated)",
+    "runs": 8,
+    "end_of_speech_to_first_audio_ms": {
+      "n": 8,
+      "p50_ms": 377.5,
+      "max_ms": 622.7
+    },
+    "llm_ttft_ms": {
+      "n": 8,
+      "p50_ms": 121.7,
+      "max_ms": 169.6
+    },
+    "llm_first_clause_ms": {
+      "n": 8,
+      "p50_ms": 253.7,
+      "max_ms": 280.6
+    },
+    "bargein_to_tts_stop_ms": {
+      "n": 8,
+      "p50_ms": 0.6,
+      "max_ms": 0.7
+    },
+    "audio_chunks_after_bargein": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "stt_ms": {
+      "n": 8,
+      "p50_ms": 48.6,
+      "max_ms": 367.5
+    },
+    "tts_first_audio_ms": {
+      "n": 8,
+      "p50_ms": 71.5,
+      "max_ms": 85.1
+    },
+    "per_run": [
+      {
+        "v2v_ms": 403.4,
+        "stt_ms": 47.9,
+        "llm_first_clause_ms": 275.7,
+        "tts_first_audio_ms": 79.8,
+        "commits": 1
+      },
+      {
+        "v2v_ms": 337.9,
+        "stt_ms": 43.4,
+        "llm_first_clause_ms": 223.0,
+        "tts_first_audio_ms": 71.5,
+        "commits": 1
+      },
+      {
+        "v2v_ms": 377.5,
+        "stt_ms": 55.5,
+        "llm_first_clause_ms": 240.7,
+        "tts_first_audio_ms": 81.3,
+        "commits": 1
+      },
+      {
+        "v2v_ms": 458.8,
+        "stt_ms": 100.7,
+        "llm_first_clause_ms": 272.9,
+        "tts_first_audio_ms": 85.1,
+        "commits": 1
+      },
+      {
+        "v2v_ms": 366.9,
+        "stt_ms": 48.6,
+        "llm_first_clause_ms": 253.7,
+        "tts_first_audio_ms": 64.5,
+        "commits": 1
+      },
+      {
+        "v2v_ms": 622.7,
+        "stt_ms": 367.5,
+        "llm_first_clause_ms": 211.7,
+        "tts_first_audio_ms": 43.5,
+        "commits": 1
+      },
+      {
+        "v2v_ms": 297.4,
+        "stt_ms": 8.1,
+        "llm_first_clause_ms": 233.1,
+        "tts_first_audio_ms": 56.2,
+        "commits": 1
+      },
+      {
+        "v2v_ms": 354.7,
+        "stt_ms": 2.7,
+        "llm_first_clause_ms": 280.6,
+        "tts_first_audio_ms": 71.4,
+        "commits": 1
+      }
+    ]
+  },
+  "per_run": [
+    {
+      "v2v_ms": 293.9,
+      "stt_ms": 44.7,
+      "llm_first_clause_ms": 199.9,
+      "tts_first_audio_ms": 49.3,
+      "commits": 1
+    },
+    {
+      "v2v_ms": 383.2,
+      "stt_ms": 68.9,
+      "llm_first_clause_ms": 220.4,
+      "tts_first_audio_ms": 93.9,
+      "commits": 1
+    },
+    {
+      "v2v_ms": 258.9,
+      "stt_ms": 44.0,
+      "llm_first_clause_ms": 139.0,
+      "tts_first_audio_ms": 75.9,
+      "commits": 1
+    },
+    {
+      "v2v_ms": 305.5,
+      "stt_ms": 53.4,
+      "llm_first_clause_ms": 184.3,
+      "tts_first_audio_ms": 67.9,
+      "commits": 1
+    },
+    {
+      "v2v_ms": 351.5,
+      "stt_ms": 60.1,
+      "llm_first_clause_ms": 137.7,
+      "tts_first_audio_ms": 153.7,
+      "commits": 1
+    },
+    {
+      "v2v_ms": 349.7,
+      "stt_ms": 107.3,
+      "llm_first_clause_ms": 142.5,
+      "tts_first_audio_ms": 99.8,
+      "commits": 1
+    },
+    {
+      "v2v_ms": 329.3,
+      "stt_ms": 47.8,
+      "llm_first_clause_ms": 141.4,
+      "tts_first_audio_ms": 140.1,
+      "commits": 1
+    },
+    {
+      "v2v_ms": 271.5,
+      "stt_ms": 46.4,
+      "llm_first_clause_ms": 176.4,
+      "tts_first_audio_ms": 48.7,
+      "commits": 1
+    }
+  ],
+  "model_load_ms": {
+    "stt": 468.4,
+    "tts": 288.4,
+    "llm": 555.4
+  },
+  "first_turn_after_start": {
+    "note": "the warm-up run: first reply after models are loaded in this process, before any other turn (what a fresh session's first answer costs, excluding model load)",
+    "v2v_ms": 359.2,
+    "stt_ms": 34.0,
+    "llm_first_clause_ms": 245.8,
+    "tts_first_audio_ms": 79.5,
+    "bargein_ms": 0.8,
+    "chunks_after": 0
+  },
+  "runs": 8,
+  "warmup_runs": 1,
+  "stt_ms": {
+    "n": 8,
+    "p50_ms": 53.4,
+    "max_ms": 107.3
+  },
+  "tts_first_audio_ms": {
+    "n": 8,
+    "p50_ms": 93.9,
+    "max_ms": 153.7
+  },
+  "bargein_to_tts_stop_ms": {
+    "n": 8,
+    "p50_ms": 0.6,
+    "max_ms": 0.8
+  },
+  "audio_chunks_after_bargein": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "transcript": "And so am I fellow America ask not!",
+  "note": "v2v here = STT latency + LLM first-clause latency (0 for the stub) + Piper first-audio latency, measured by each processor; the same transcript repeats each run, so llama.cpp may reuse its prompt cache after warm-up; input frames are unpaced; TTS output paced at playback rate. Not a live mic or speaker measurement. Box shared with other agents."
+}

@@ -214,7 +214,8 @@ def main() -> int:
             await asyncio.gather(*tasks, return_exceptions=True)
         res = {"commits": stt.prefix_commits, "stt_ms": stt.last_latency_ms, "transcript": (stt.transcripts or [""])[-1],
                "tts_first_audio_ms": (tts.first_audio_ms or [None])[0],
-               "spec_hits": getattr(stt, "spec_hits", 0), "spec_misses": getattr(stt, "spec_misses", 0)}
+               "spec_hits": getattr(stt, "spec_hits", 0), "spec_misses": getattr(stt, "spec_misses", 0),
+               "spec_reused": getattr(stt, "spec_reused", 0)}
         llm_ms = 0.0
         if real_llm:
             res["llm_ttft_ms"] = (llm.ttft_ms or [None])[0]
@@ -270,6 +271,7 @@ def main() -> int:
         "input_paced": paced,
         "hangover_ms": hangover_ms,
         "spec_hits_per_run": [r.get("spec_hits", 0) for r in out],
+        "spec_reused_per_run": [r.get("spec_reused", 0) for r in out],
         "input_pcm": os.path.basename(os.environ.get("VS_PROBE_PCM") or "probe_clip_24k.pcm"),
         "loop_profile": os.environ.get("VS_WHISPER_LOOP_PROFILE", "default"),
         "resolved_settings": {k: setting(k) for k in ("VS_WHISPER_PREFIX", "VS_WHISPER_CHUNK", "VS_LLM_STRIP_END")},

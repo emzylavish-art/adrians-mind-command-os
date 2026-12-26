@@ -6721,3 +6721,12 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - Barge-in to TTS stop was 0.7 ms in both, with 0 chunks after barge-in.
 - Reading: the trailing silence lets the pause/prefix commit transcribe most of the utterance before the VAD stop, which cuts post-stop STT from ~260 ms to ~96 ms (p50). Adding the speculative tail cuts the STT tail sharply (max 498 → 120 ms) and the cold p50 by ~120 ms. The `spec_hits` counter read 0 in both runs, so which path produced the cut is not separately confirmed (promoted specs may be counted elsewhere). LLM first clause was ~56 ms slower in the spec run; a shared-CPU contention cause is unverified.
 - **Honest framing**: these timings start at the VAD stop frame. True end of speech to first audio adds the 300 ms hangover, so the warm p50 is about 624–631 ms.
+
+### Cycle 775 (20261226T211807Z) — Why spec_hits read 0, plus a hangover sweep
+- Cause: in cycle 774, hangover (300 ms) equalled `pause_ms` (300). So the spec job launched at 200 ms was absorbed by the pause commit in `_maybe_commit` (counted as a prefix commit) before the VAD stop, and `spec_hits` only counts end-of-speech use. The STT cut was real, but it went through the reused-spec path.
+- Change: added a `spec_reused` counter in `server/whisper_loop/whisper_stt.py`, an assertion in `test_spec_tail.py`, and a `spec_reused_per_run` output in the v2v probe. Tests: whisper_loop spec/prefix/guard 42 passed; probe tests 17 passed.
+- Sweep with fast profile, paced input, SPEC_MS=120 + PROMOTE, n=8 (note: spec 120, not the 200 used in cycle 774):
+  - **hangover 150**: VAD stop to first audio p50 387.7, max 776.3; STT p50 115.1 / max 547.6; cold p50 388.3 / max 712.5; first turn 516.3; spec hits 1/run, reused 1/run. Transcript is correct.
+  - **hangover 200**: p50 329.3, max 383.2; STT p50 53.4 / max 107.3; cold p50 372.2 / max 622.7; first turn 359.2; hits 1/run, reused 1/run. **Transcript degraded**: "And so am I fellow America ask not!" vs the reference "And so my fellow Americans ask not".
+  - Barge-in to TTS stop was 0.6 ms in both, with 0 chunks after barge-in.
+- True end of speech to first audio (hangover + measured p50): 150 → ~538 ms, 200 → ~529 ms, cycle 774's 300 → ~624 ms. A 200 ms hangover with spec 120 is fastest, but it splits the utterance at an early gap and hurts accuracy. That needs a WER check across more clips before it could become the default.

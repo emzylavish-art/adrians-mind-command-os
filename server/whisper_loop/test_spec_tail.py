@@ -33,6 +33,7 @@ def test_spec_launch_then_reused_by_pause_commit(monkeypatch):
         spec_job = stt._spec[2]
         _feed(stt, [False] * 10)  # reach the 300 ms pause: commit reuses the spec job
         assert stt.prefix_commits == 1 and stt._spec is None and stt._jobs[-1] is spec_job
+        assert stt.spec_reused == 1 and stt.spec_hits == 0  # reuse is not an end-of-speech hit
         await asyncio.gather(*stt._jobs)
     asyncio.run(run())
 
