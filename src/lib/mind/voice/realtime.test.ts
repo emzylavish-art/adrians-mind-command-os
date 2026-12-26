@@ -257,4 +257,66 @@ describe("realtime voice helpers", () => {
     assert.equal(throwingCancelStt.ok, false);
     if (!throwingCancelStt.ok) assert.match(throwingCancelStt.error, /500/);
   });
+
+  it("single-reads hostile/flipping input, response, and payload getters and returns frozen results (cycle 704)", async () => {
+    let valueReads = 0;
+    let expiresReads = 0;
+    const mintRes = await mintRealtimeClientSecret({
+      apiKey: "test-key",
+      fetch: (async () =>
+        ({
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              get value() {
+                valueReads += 1;
+                return valueReads === 1 ? "tok-704" : "";
+              },
+              get expires_at() {
+                expiresReads += 1;
+                return expiresReads === 1 ? 123456 : -1;
+              },
+            };
+          },
+        }) as unknown as Response) as typeof fetch,
+    });
+    assert.equal(mintRes.ok, true);
+    assert.equal(Object.isFrozen(mintRes), true);
+    assert.equal(valueReads, 1);
+    assert.equal(expiresReads, 1);
+    if (mintRes.ok) {
+      assert.equal(mintRes.value, "tok-704");
+      assert.equal(mintRes.expiresAt, 123456);
+    }
+
+    let bytesReads = 0;
+    let textReads = 0;
+    const buf = new Uint8Array([1, 2, 3, 4]).buffer;
+    const sttRes = await transcribeWithXai({
+      apiKey: "test-key",
+      get bytes() {
+        bytesReads += 1;
+        return bytesReads === 1 ? buf : new ArrayBuffer(0);
+      },
+      fetch: (async () =>
+        ({
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              get text() {
+                textReads += 1;
+                return textReads === 1 ? "hello world" : "";
+              },
+            };
+          },
+        }) as unknown as Response) as typeof fetch,
+    });
+    assert.equal(sttRes.ok, true);
+    assert.equal(Object.isFrozen(sttRes), true);
+    assert.equal(bytesReads, 1);
+    assert.equal(textReads, 1);
+    if (sttRes.ok) assert.equal(sttRes.text, "hello world");
+  });
 });

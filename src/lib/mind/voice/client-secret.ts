@@ -15,6 +15,23 @@ export type ClientSecretResult =
   | { ok: true; value: string; expiresAt: number }
   | { ok: false; error: string };
 
+function safeReadProp<T>(obj: unknown, key: string): T | undefined {
+  if (!obj || (typeof obj !== "object" && typeof obj !== "function")) return undefined;
+  try {
+    return (obj as Record<string, unknown>)[key] as T;
+  } catch {
+    return undefined;
+  }
+}
+
+function isSignalAborted(signal: AbortSignal | undefined): boolean {
+  return safeReadProp<boolean>(signal, "aborted") === true;
+}
+
+function freezeResult<T extends ClientSecretResult>(result: T): T {
+  return Object.freeze(result);
+}
+
 export function formatClientSecretHttpError(status: number): string {
   if (typeof status !== "number" || !Number.isFinite(status) || status < 100 || status > 599) {
     return "Voice secret service returned an unexpected status.";
@@ -48,9 +65,10 @@ function normalizeTimeoutMs(raw: number | undefined): number {
 
 function safeCancelBody(response: Response | null | undefined): void {
   try {
-    const cancel = response?.body?.cancel;
+    const body = safeReadProp<ReadableStream<Uint8Array> | null>(response, "body");
+    const cancel = safeReadProp<() => unknown>(body, "cancel");
     if (typeof cancel === "function") {
-      void Promise.resolve(cancel.call(response.body)).catch(() => undefined);
+      void Promise.resolve(cancel.call(body)).catch(() => undefined);
     }
   } catch {
     /* ignore */
@@ -71,23 +89,27 @@ export async function mintRealtimeClientSecret(input: {
   signal?: AbortSignal;
 }): Promise<ClientSecretResult> {
   const opts = input && typeof input === "object" ? input : {};
-  if (opts.signal?.aborted) {
-    return { ok: false, error: "Voice start canceled." };
+  const signal = safeReadProp<AbortSignal>(opts, "signal");
+  if (isSignalAborted(signal)) {
+    return freezeResult({ ok: false, error: "Voice start canceled." });
   }
-  const apiKey = resolveVoiceApiKey(opts.env ?? process.env, opts.secretsPath);
+  const env = safeReadProp<Record<string, string | undefined>>(opts, "env") ?? process.env;
+  const secretsPath = safeReadProp<string>(opts, "secretsPath");
+  const apiKey = resolveVoiceApiKey(env, secretsPath);
   if (!apiKey || INVALID_HEADER_KEY_RE.test(apiKey)) {
-    return {
+    return freezeResult({
       ok: false,
       error: "No speech key is configured. The chat key is not used for voice. Nothing was started.",
-    };
+    });
   }
-  const fetchImpl = opts.fetchImpl ?? (typeof fetch === "function" ? fetch : undefined);
+  const customFetch = safeReadProp<typeof fetch>(opts, "fetchImpl");
+  const fetchImpl = customFetch ?? (typeof fetch === "function" ? fetch : undefined);
   if (typeof fetchImpl !== "function") {
-    return { ok: false, error: "Voice secret service is unavailable in this environment." };
+    return freezeResult({ ok: false, error: "Voice secret service is unavailable in this environment." });
   }
-  const expiresSeconds = normalizeExpiresSeconds(opts.expiresSeconds);
-  const timeoutMs = normalizeTimeoutMs(opts.timeoutMs);
-  const reqSignal = createRequestSignal(timeoutMs, opts.signal);
+  const expiresSeconds = normalizeExpiresSeconds(safeReadProp<number>(opts, "expiresSeconds"));
+  const timeoutMs = normalizeTimeoutMs(safeReadProp<number>(opts, "timeoutMs"));
+  const reqSignal = createRequestSignal(timeoutMs, signal);
   try {
     let response: Response;
     try {
@@ -103,51 +125,66 @@ export async function mintRealtimeClientSecret(input: {
         }),
       });
     } catch {
-      if (opts.signal?.aborted) {
-        return { ok: false, error: "Voice start canceled." };
+      if (isSignalAborted(signal)) {
+        return freezeResult({ ok: false, error: "Voice start canceled." });
       }
-      return { ok: false, error: "Voice secret service did not answer in time." };
+      return freezeResult({ ok: false, error: "Voice secret service did not answer in time." });
     }
     if (!response || typeof response !== "object") {
-      if (opts.signal?.aborted) {
-        return { ok: false, error: "Voice start canceled." };
+      if (isSignalAborted(signal)) {
+        return freezeResult({ ok: false, error: "Voice start canceled." });
       }
-      return { ok: false, error: "Voice secret service returned a response that could not be read." };
+      return freezeResult({ ok: false, error: "Voice secret service returned a response that could not be read." });
     }
-    if (opts.signal?.aborted) {
+    if (isSignalAborted(signal)) {
       safeCancelBody(response);
-      return { ok: false, error: "Voice start canceled." };
+      return freezeResult({ ok: false, error: "Voice start canceled." });
     }
-    if (!response.ok) {
+    let responseOk: unknown;
+    let responseStatus: unknown;
+    try {
+      responseOk = response.ok;
+      responseStatus = response.status;
+    } catch {
       safeCancelBody(response);
-      return { ok: false, error: formatClientSecretHttpError(response.status) };
+      return freezeResult({ ok: false, error: "Voice secret service returned a response that could not be read." });
+    }
+    if (!responseOk) {
+      safeCancelBody(response);
+      return freezeResult({ ok: false, error: formatClientSecretHttpError(responseStatus as number) });
     }
     let payload: unknown;
     try {
-      payload = await response.json();
-    } catch {
-      if (opts.signal?.aborted) {
+      const jsonFn = response.json;
+      if (typeof jsonFn !== "function") {
         safeCancelBody(response);
-        return { ok: false, error: "Voice start canceled." };
+        return freezeResult({ ok: false, error: "Voice secret service returned a response that could not be read." });
       }
-      return { ok: false, error: "Voice secret service returned a response that could not be read." };
+      payload = await jsonFn.call(response);
+    } catch {
+      if (isSignalAborted(signal)) {
+        safeCancelBody(response);
+        return freezeResult({ ok: false, error: "Voice start canceled." });
+      }
+      return freezeResult({ ok: false, error: "Voice secret service returned a response that could not be read." });
     }
-    if (opts.signal?.aborted) {
-      return { ok: false, error: "Voice start canceled." };
+    if (isSignalAborted(signal)) {
+      return freezeResult({ ok: false, error: "Voice start canceled." });
     }
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-      return { ok: false, error: "Voice secret service returned a response that could not be read." };
+      return freezeResult({ ok: false, error: "Voice secret service returned a response that could not be read." });
     }
-    const record = payload as { value?: unknown; expires_at?: unknown };
-    const value = typeof record.value === "string" ? stripControlChars(record.value).trim() : "";
+    const rawValue = safeReadProp<unknown>(payload, "value");
+    const value = typeof rawValue === "string" ? stripControlChars(rawValue).trim() : "";
     if (!value || INVALID_WS_TOKEN_RE.test(value)) {
-      return { ok: false, error: "Voice secret service returned no token." };
+      return freezeResult({ ok: false, error: "Voice secret service returned no token." });
     }
+    const rawExpiresAt = safeReadProp<unknown>(payload, "expires_at");
     const expiresAt =
-      typeof record.expires_at === "number" && Number.isFinite(record.expires_at) && record.expires_at > 0
-        ? record.expires_at
+      typeof rawExpiresAt === "number" && Number.isFinite(rawExpiresAt) && rawExpiresAt > 0
+        ? rawExpiresAt
         : 0;
-    return { ok: true, value, expiresAt };
+    return freezeResult({ ok: true, value, expiresAt });
   } finally {
     reqSignal.cleanup();
   }

@@ -5554,3 +5554,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test src/lib/mind/voice/mic-probe.test.ts src/lib/mind/voice/voice-input.test.ts src/lib/mind/voice/keys.test.ts`: **22 passed** (3 suites, 0 failures, 0.13 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 510.7 ms, `pipecat_ws`: 11.1 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 64.4 ms).
 - **Honest scope note**: Cycle 703 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 52.7% < 90%; not pushed).
+
+### Cycle 704 (20261226T030713Z) — Harden `client-secret`, `realtime` & `stt` Single-Read, Hostile-Getter & Freeze Guards
+- **Changes**:
+  - `src/lib/mind/voice/client-secret.ts`:
+    - Added `safeReadProp()`, `isSignalAborted()`, and `freezeResult()` so `mintRealtimeClientSecret()` single-reads `input.*` (`signal`, `env`, `secretsPath`, `fetchImpl`, `expiresSeconds`, `timeoutMs`), `response.body`/`cancel` (via `.call(body)`), `response.ok`/`status`/`json` (inside `try/catch`), and payload `value`/`expires_at` without flipping-getter TOCTOU or throwing-getter escapes.
+    - Returned `Object.freeze(...)` `ClientSecretResult` snapshots on all success and error paths.
+  - `src/lib/mind/voice/realtime.ts`:
+    - Added `safeReadProp()`, `isSignalAborted()`, and `freezeResult()` and fixed `safeCancelBody()` to single-read `response.body` before `.call(body)`.
+    - Hardened `mintRealtimeClientSecret()` and `transcribeWithXai()` to single-read `input.*` (including `bytes` and `fetch`), `response.ok`/`status`/`json`, and payload `value`/`expires_at`/`text`, returning `Object.freeze(...)` snapshots.
+  - `src/lib/mind/voice/stt.ts`:
+    - Added `safeReadProp()`, `isSignalAborted()`, and `freezeResult()` and fixed `safeCancelBody()` to single-read `response.body` before `.call(body)`.
+    - Single-read `input.*` (`signal`, `apiKey`, `bytes`, `fetchImpl`, `mime`, `filename`, `timeoutMs`), wrapped `FormData`/`Uint8Array` audio preparation and `response.ok`/`status`/`json` reads in `try/catch`, single-read payload `text`/`duration`, and returned `Object.freeze(...)` `SttResult` snapshots.
+- **Tests & verification**:
+  - Added 3 Cycle 704 unit tests across `src/lib/mind/voice/client-secret.test.ts`, `src/lib/mind/voice/realtime.test.ts`, and `src/lib/mind/voice/stt.test.ts`.
+  - `node --test src/lib/mind/voice/client-secret.test.ts src/lib/mind/voice/realtime.test.ts src/lib/mind/voice/stt.test.ts`: **29 passed** (3 suites, 0 failures, 0.15 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 419.3 ms, `pipecat_ws`: 10.7 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 56.1 ms).
+- **Honest scope note**: Cycle 704 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 52.8% < 90%; not pushed).

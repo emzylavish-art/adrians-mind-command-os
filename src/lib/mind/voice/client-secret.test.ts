@@ -191,4 +191,61 @@ describe("mintRealtimeClientSecret", () => {
     assert.equal(syncThrowCancel.ok, false);
     if (!syncThrowCancel.ok) assert.match(syncThrowCancel.error, /503/);
   });
+
+  it("single-reads hostile/flipping response and payload getters and returns frozen results (cycle 704)", async () => {
+    let bodyReads = 0;
+    const cancelThisValues: unknown[] = [];
+    const bodyObj = {
+      cancel(this: unknown) {
+        cancelThisValues.push(this);
+      },
+    };
+    const throwingOkResp = await mintRealtimeClientSecret({
+      env: { XAI_VOICE_API_KEY: "xai-test-key-not-real" },
+      fetchImpl: (async () => ({
+        get ok() {
+          throw new Error("hostile ok getter");
+        },
+        get body() {
+          bodyReads += 1;
+          return bodyReads === 1 ? bodyObj : { cancel() { throw new Error("should not be read twice"); } };
+        },
+      })) as unknown as typeof fetch,
+    });
+    assert.equal(throwingOkResp.ok, false);
+    assert.equal(Object.isFrozen(throwingOkResp), true);
+    assert.equal(bodyReads, 1);
+    assert.equal(cancelThisValues[0], bodyObj);
+
+    let valueReads = 0;
+    let expiresReads = 0;
+    const flippingPayload = {
+      get value() {
+        valueReads += 1;
+        return valueReads === 1 ? "ephemeral-secret-ok" : "flipped-bad";
+      },
+      get expires_at() {
+        expiresReads += 1;
+        return expiresReads === 1 ? 1_900_000_000 : Number.NaN;
+      },
+    };
+    const okRes = await mintRealtimeClientSecret({
+      env: { XAI_VOICE_API_KEY: "xai-test-key-not-real" },
+      fetchImpl: (async () => ({
+        ok: true,
+        status: 200,
+        async json() {
+          return flippingPayload;
+        },
+      })) as unknown as typeof fetch,
+    });
+    assert.equal(okRes.ok, true);
+    assert.equal(Object.isFrozen(okRes), true);
+    assert.equal(valueReads, 1);
+    assert.equal(expiresReads, 1);
+    if (okRes.ok) {
+      assert.equal(okRes.value, "ephemeral-secret-ok");
+      assert.equal(okRes.expiresAt, 1_900_000_000);
+    }
+  });
 });

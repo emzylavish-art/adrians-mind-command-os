@@ -209,4 +209,62 @@ describe("stt", () => {
     assert.equal(syncThrowCancel.ok, false);
     if (!syncThrowCancel.ok) assert.match(syncThrowCancel.error, /502/);
   });
+
+  it("single-reads hostile/flipping input, response, and payload getters and returns frozen results (cycle 704)", async () => {
+    let bodyReads = 0;
+    const bodyObj = { cancel() {} };
+    const hostileResp = await transcribeWavBytes({
+      bytes: new Uint8Array([1, 2, 3]),
+      apiKey: "xai-test-key",
+      fetchImpl: (async () => ({
+        get ok() {
+          throw new Error("hostile ok");
+        },
+        get body() {
+          bodyReads += 1;
+          return bodyObj;
+        },
+      })) as unknown as typeof fetch,
+    });
+    assert.equal(hostileResp.ok, false);
+    assert.equal(Object.isFrozen(hostileResp), true);
+    assert.equal(bodyReads, 1);
+
+    let bytesReads = 0;
+    let textReads = 0;
+    let durationReads = 0;
+    const audio = new Uint8Array([7, 8, 9]);
+    const okRes = await transcribeWavBytes({
+      apiKey: "xai-test-key",
+      get bytes() {
+        bytesReads += 1;
+        return bytesReads === 1 ? audio : new Uint8Array(0);
+      },
+      fetchImpl: (async () => ({
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            get text() {
+              textReads += 1;
+              return textReads === 1 ? "transcribed ok" : "";
+            },
+            get duration() {
+              durationReads += 1;
+              return durationReads === 1 ? 1.25 : Number.NaN;
+            },
+          };
+        },
+      })) as unknown as typeof fetch,
+    });
+    assert.equal(okRes.ok, true);
+    assert.equal(Object.isFrozen(okRes), true);
+    assert.equal(bytesReads, 1);
+    assert.equal(textReads, 1);
+    assert.equal(durationReads, 1);
+    if (okRes.ok) {
+      assert.equal(okRes.text, "transcribed ok");
+      assert.equal(okRes.duration, 1.25);
+    }
+  });
 });
