@@ -49,4 +49,12 @@ describe("routeVoiceModeTranscript", () => {
     assert.equal(capped.composerDraft, "");
     assert.equal(capped.sendAsChatTurn, true);
   });
+  it("bounds oversized raw scans and returns a frozen routing object (cycle 698)", () => {
+    const huge = "x".repeat(80_000);
+    const r = routeVoiceModeTranscript(huge);
+    assert.equal(r.overlayTranscript.length, 4_000);
+    assert.equal(r.composerDraft, "");
+    assert.equal(r.sendAsChatTurn, true);
+    assert.equal(Object.isFrozen(r), true);
+  });
 });

@@ -5456,3 +5456,19 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 442.7 ms, `pipecat_ws`: 12.7 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 58.8 ms).
 - **Honest scope note**: Cycle 697 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 52% < 90%; not pushed).
 
+### Cycle 698 (20261226T013700Z) — Harden Listen-Guard, Live-Transcript & Transcript-Routing Hostile-Getter, Single-Read & Bounded-Scan Guards
+- **Files hardened**:
+  - `src/lib/mind/voice/listen-guard.ts`:
+    - Explicitly rejected non-positive (`<= 0`) `expectedGeneration` values alongside non-safe-integer values in `end(expectedGeneration)`, ensuring stale/zero/negative/unsafe generation tokens cannot release an active session lock.
+  - `src/lib/mind/voice/live-transcript.ts`:
+    - Added `safeRead()` in `resolveLiveTranscriptDisplay()` so hostile/throwing getters on `input.final`, `input.interim`, or `input.max` never throw uncaught and fall back cleanly.
+    - Read `input.max` once into a local variable in `resolveLiveTranscriptDisplay()`, eliminating double-read TOCTOU when falling back from `final` to `interim`.
+    - Added `boundRawText()` capped at `MAX_RAW_VOICE_TRANSCRIPT_CHARS` (65,536, surrogate-safe) in `clampLiveTranscript()` and `shouldClearLiveTranscriptOnModeSwitch()` so runaway WebSocket/mode strings cannot trigger unbounded regex scans.
+  - `src/lib/mind/voice/transcript-routing.ts`:
+    - Re-exported `MAX_VOICE_TRANSCRIPT_CHARS` from `./limits.ts` (single source of truth) and bounded raw input scans to `MAX_RAW_VOICE_TRANSCRIPT_CHARS` (65,536, surrogate-safe) before control/BiDi stripping.
+    - Returned `Object.freeze(...)` from `routeVoiceModeTranscript()` with readonly fields so callers cannot mutate the routing result (e.g. `composerDraft`).
+- **Tests & verification**:
+  - Added 3 Cycle 698 unit tests across `src/lib/mind/voice/listen-guard.test.ts`, `src/lib/mind/voice/live-transcript.test.ts`, and `src/lib/mind/voice/transcript-routing.test.ts`.
+  - `node --test src/lib/mind/voice/listen-guard.test.ts src/lib/mind/voice/live-transcript.test.ts src/lib/mind/voice/transcript-routing.test.ts`: **19 passed** (3 suites, 0 failures, 0.18 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 485.2 ms, `pipecat_ws`: 11.7 ms, `whisper_loop`: 2.2 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 63.8 ms).
+- **Honest scope note**: Cycle 698 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 52.1% < 90%; not pushed).

@@ -25,6 +25,7 @@ export function createListenGuard(): ListenGuard {
         if (
           typeof expectedGeneration !== "number" ||
           !Number.isSafeInteger(expectedGeneration) ||
+          expectedGeneration <= 0 ||
           expectedGeneration !== generation
         ) {
           return;

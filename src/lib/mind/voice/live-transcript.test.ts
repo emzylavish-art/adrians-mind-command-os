@@ -52,4 +52,33 @@ describe("live transcript harden", () => {
     assert.equal(shouldClearLiveTranscriptOnModeSwitch("direct\u200E", "direct"), false);
     assert.equal(shouldClearLiveTranscriptOnModeSwitch("direct\u061C", "orchestrator"), true);
   });
+  it("guards hostile getters, reads input.max once, and bounds oversized raw scans (cycle 698)", () => {
+    let maxReads = 0;
+    const hostileInput = {
+      get final(): string {
+        throw new Error("hostile final");
+      },
+      get interim(): string {
+        return "  fallback interim  ";
+      },
+      get max(): number {
+        maxReads += 1;
+        return 8;
+      },
+    };
+    assert.equal(resolveLiveTranscriptDisplay(hostileInput), "fallback");
+    assert.equal(maxReads, 1);
+
+    const throwingMax = {
+      final: "hello world",
+      get max(): number {
+        throw new Error("hostile max");
+      },
+    };
+    assert.equal(resolveLiveTranscriptDisplay(throwingMax), "hello world");
+
+    const huge = "a".repeat(80_000);
+    assert.equal(clampLiveTranscript(huge, 10), "aaaaaaaaaa");
+    assert.equal(shouldClearLiveTranscriptOnModeSwitch("a".repeat(80_000), "b".repeat(80_000)), true);
+  });
 });

@@ -72,4 +72,16 @@ describe("listen guard (spam / single-flight)", () => {
     assert.equal(resolveListenAction("toggle", true), "stop");
     assert.equal(resolveListenAction("start", true), "ignore");
   });
+  it("rejects zero/negative/unsafe-integer expectedGeneration and supports destructured begin/end (cycle 698)", () => {
+    const g = createListenGuard();
+    const { begin, end } = g;
+    assert.equal(begin(), true);
+    const gen = g.generation;
+    end(0);
+    end(-1);
+    end(Number.MAX_SAFE_INTEGER + 1);
+    assert.equal(g.busy, true);
+    end(gen);
+    assert.equal(g.busy, false);
+  });
 });

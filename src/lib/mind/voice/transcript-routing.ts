@@ -1,15 +1,16 @@
 /** Where a voice-overlay transcript should go (not dictation). */
+import { MAX_RAW_VOICE_TRANSCRIPT_CHARS, MAX_VOICE_TRANSCRIPT_CHARS } from "./limits.ts";
+
+export { MAX_VOICE_TRANSCRIPT_CHARS };
 
 export type VoiceTranscriptRouting = {
   /** Overlay / notice copy of what was heard. */
-  overlayTranscript: string;
+  readonly overlayTranscript: string;
   /** Composer draft must stay empty — voice turns belong in chat. */
-  composerDraft: string;
+  readonly composerDraft: string;
   /** True when Direct/Orchestrator should create chat turns. */
-  sendAsChatTurn: boolean;
+  readonly sendAsChatTurn: boolean;
 };
-
-export const MAX_VOICE_TRANSCRIPT_CHARS = 4_000;
 
 const CONTROL_AND_BIDI_RE =
   /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
@@ -23,11 +24,15 @@ function sliceWithoutSplitSurrogate(text: string, max: number): string {
 }
 
 export function routeVoiceModeTranscript(transcript: string | null | undefined): VoiceTranscriptRouting {
-  const cleaned = typeof transcript === "string" ? transcript.replace(CONTROL_AND_BIDI_RE, "").trim() : "";
+  const bounded =
+    typeof transcript === "string"
+      ? sliceWithoutSplitSurrogate(transcript, MAX_RAW_VOICE_TRANSCRIPT_CHARS)
+      : "";
+  const cleaned = bounded ? bounded.replace(CONTROL_AND_BIDI_RE, "").trim() : "";
   const text = sliceWithoutSplitSurrogate(cleaned, MAX_VOICE_TRANSCRIPT_CHARS).trim();
-  return {
+  return Object.freeze({
     overlayTranscript: text,
     composerDraft: "",
     sendAsChatTurn: Boolean(text),
-  };
+  });
 }
