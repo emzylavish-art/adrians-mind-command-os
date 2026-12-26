@@ -102,6 +102,8 @@ export function OsCommandPalette() {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   const jumpToWorld = useCallback(
     (worldId: string) => {
@@ -396,6 +398,32 @@ export function OsCommandPalette() {
       if (event.key === "Escape") {
         event.preventDefault();
         setOpen(false);
+      } else if (event.key === "Tab") {
+        event.preventDefault();
+        if (filtered.length === 0) {
+          inputRef.current?.focus();
+          return;
+        }
+        const focusables = dialogRef.current
+          ? Array.from(
+              dialogRef.current.querySelectorAll<HTMLElement>(
+                'input:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+              ),
+            )
+          : [];
+        if (focusables.length === 0) {
+          inputRef.current?.focus();
+          return;
+        }
+        const currentIdx = focusables.indexOf(document.activeElement as HTMLElement);
+        const nextIdx = event.shiftKey
+          ? currentIdx <= 0
+            ? focusables.length - 1
+            : currentIdx - 1
+          : currentIdx === -1 || currentIdx >= focusables.length - 1
+            ? 0
+            : currentIdx + 1;
+        focusables[nextIdx]?.focus();
       } else if (event.key === "ArrowDown") {
         event.preventDefault();
         setSelected((idx) => (filtered.length ? (idx + 1) % filtered.length : 0));
@@ -424,7 +452,13 @@ export function OsCommandPalette() {
 
   useEffect(() => {
     if (open) {
+      previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       requestAnimationFrame(() => inputRef.current?.focus());
+      return () => {
+        const previous = previousFocusRef.current;
+        previousFocusRef.current = null;
+        if (previous?.isConnected) previous.focus();
+      };
     }
   }, [open]);
 
@@ -441,6 +475,7 @@ export function OsCommandPalette() {
       }}
     >
       <div
+        ref={dialogRef}
         className="os-cmd-dialog"
         role="dialog"
         aria-modal="true"
