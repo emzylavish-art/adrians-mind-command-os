@@ -13,6 +13,8 @@ import {
   setLiveVoiceOccupied,
 } from "./occupancy.ts";
 import {
+  DEFAULT_PIPECAT_SAMPLE_RATE,
+  DEFAULT_PIPECAT_WS_URL,
   PipecatVoiceSession,
   type PipecatSocketLike,
   type PipelineMode,
@@ -2822,6 +2824,168 @@ describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py
     assert.equal(session.currentPhase, "off");
 
     session.stop();
+    setLiveVoiceOccupied(false);
+  });
+
+  it("hardens single-read hostile/flipping deps & handlers, bounded payloads, and frozen snapshots (cycle 710)", async () => {
+    setLiveVoiceOccupied(false);
+    let wsRef: FakePipecatSocket | null = null;
+    let urlReads = 0;
+    let nowReads = 0;
+    let echoGuardReads = 0;
+    let playbackReads = 0;
+    let factoryReads = 0;
+    let clockMs = 1000;
+    let capturedUrl = "";
+    const interruptedPayloads: Array<{ id: string | null; ackMs: number | null }> = [];
+    const chunks: ArrayBuffer[] = [];
+
+    const hostilePlayback: LivePlayback = {
+      speaker: { dispose: () => { throw new Error("boom"); } } as unknown as LivePlayback["speaker"],
+      get isPlaying(): boolean {
+        throw new Error("hostile isPlaying getter");
+      },
+      playDeltaBase64: () => {
+        throw new Error("hostile playDeltaBase64");
+      },
+      interrupt: () => {
+        throw new Error("hostile interrupt");
+      },
+    };
+
+    const hostileDeps = {} as Record<string, unknown>;
+    Object.defineProperty(hostileDeps, "wireSampleRate", {
+      get: () => {
+        throw new Error("hostile wireSampleRate");
+      },
+    });
+    Object.defineProperty(hostileDeps, "url", {
+      get: () => {
+        urlReads += 1;
+        return urlReads === 1 ? "ws://127.0.0.1:8765/custom" : "ws://evil.invalid";
+      },
+    });
+    Object.defineProperty(hostileDeps, "now", {
+      get: () => {
+        nowReads += 1;
+        return nowReads % 2 === 1 ? () => clockMs : null;
+      },
+    });
+    Object.defineProperty(hostileDeps, "echoGuardMs", {
+      get: () => {
+        echoGuardReads += 1;
+        return echoGuardReads === 1 ? 0 : 99_999;
+      },
+    });
+    Object.defineProperty(hostileDeps, "playback", {
+      get: () => {
+        playbackReads += 1;
+        return playbackReads === 1 ? hostilePlayback : undefined;
+      },
+    });
+    Object.defineProperty(hostileDeps, "skipMic", {
+      get: () => true,
+    });
+    Object.defineProperty(hostileDeps, "socketFactory", {
+      get: () => {
+        factoryReads += 1;
+        if (factoryReads !== 1) return null;
+        return (url: string) => {
+          capturedUrl = url;
+          wsRef = new FakePipecatSocket();
+          queueMicrotask(() => wsRef!.openNow());
+          return wsRef;
+        };
+      },
+    });
+
+    const hostileHandlers = {
+      onState: () => {
+        throw new Error("throwing consumer onState");
+      },
+      onServerEvent: () => {
+        throw new Error("throwing consumer onServerEvent");
+      },
+      onAudioChunk: (pcm: ArrayBuffer) => {
+        chunks.push(pcm);
+        throw new Error("throwing consumer onAudioChunk");
+      },
+      onInterrupted: (info: { id: string | null; ackMs: number | null }) => {
+        interruptedPayloads.push(info);
+        throw new Error("throwing consumer onInterrupted");
+      },
+    };
+
+    const session = new PipecatVoiceSession(hostileHandlers, hostileDeps as never);
+    // Throwing wireSampleRate getter falls back cleanly to default
+    assert.equal(session.wireSampleRate, DEFAULT_PIPECAT_SAMPLE_RATE);
+
+    // Frozen public state snapshot
+    const initialSnap = session.getPublicState();
+    assert.equal(Object.isFrozen(initialSnap), true);
+
+    assert.equal(await session.start(), true);
+    assert.equal(capturedUrl, "ws://127.0.0.1:8765/custom");
+    assert.equal(urlReads, 1);
+    assert.equal(playbackReads, 1);
+    assert.equal(factoryReads, 1);
+    assert.equal(session.currentPhase, "listening");
+
+    // Bounded sendText (> 32768 chars rejected) & bounded sendPcm16 (> 1 MiB rejected)
+    const sentBefore = wsRef!.sentText.length;
+    assert.equal(session.sendText("x".repeat(32_769)), false);
+    assert.equal(wsRef!.sentText.length, sentBefore);
+    assert.equal(session.sendText("hello bounded"), true);
+    assert.equal(wsRef!.sentText.length, sentBefore + 1);
+    assert.equal(session.sendPcm16(new Uint8Array(1_048_578)), false);
+
+    // Oversized inbound JSON (> 65536 chars) and oversized inbound binary (> 1 MiB) are dropped
+    wsRef!.emitJson({ type: "stt.partial", text: "z".repeat(65_540) });
+    wsRef!.emitBinary(new ArrayBuffer(1_048_578));
+    assert.equal(chunks.length, 0);
+
+    // Normal inbound binary survives throwing onAudioChunk and hostile playback
+    wsRef!.emitBinary(new Uint8Array([1, 2, 3, 4]).buffer);
+    assert.equal(chunks.length, 1);
+    assert.equal(session.currentPhase, "assistant_speaking");
+
+    // notifyLocalSpeechStarted single-reads echoGuardMs, survives hostile playback.isPlaying, returns frozen snapshot
+    clockMs = 1500;
+    const cutoff = session.notifyLocalSpeechStarted();
+    assert.equal(Object.isFrozen(cutoff), true);
+    assert.equal(cutoff.cut, true);
+    assert.equal(echoGuardReads, 1);
+    assert.equal(session.currentPhase, "interrupted");
+
+    // Bounded sendBargeIn ID (> 256 chars truncated to 256)
+    const longId = "b".repeat(400);
+    const sentBargeId = session.sendBargeIn(longId);
+    assert.equal(sentBargeId?.length, 256);
+
+    // Interrupted event delivers frozen payload and survives throwing onInterrupted
+    wsRef!.emitJson({ type: "interrupted", id: sentBargeId });
+    assert.equal(interruptedPayloads.length, 1);
+    assert.equal(Object.isFrozen(interruptedPayloads[0]), true);
+
+    // Oversized deps.url (> 2048 chars) falls back to DEFAULT_PIPECAT_WS_URL
+    session.stop();
+    let fallbackUrl = "";
+    const session2 = new PipecatVoiceSession(
+      {},
+      {
+        url: "ws://127.0.0.1:8765/" + "a".repeat(2100),
+        skipMic: true,
+        socketFactory: (u) => {
+          fallbackUrl = u;
+          const sock = new FakePipecatSocket();
+          queueMicrotask(() => sock.openNow());
+          return sock;
+        },
+      },
+    );
+    assert.equal(await session2.start(), true);
+    assert.equal(fallbackUrl, DEFAULT_PIPECAT_WS_URL);
+    session2.stop();
     setLiveVoiceOccupied(false);
   });
 });

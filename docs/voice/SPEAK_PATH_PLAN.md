@@ -5664,3 +5664,15 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 580.7 ms, `pipecat_ws`: 14.2 ms, `whisper_loop`: 2.2 ms, `xai_realtime`: 0.6 ms, `whisper_loop_fast`: 125.0 ms).
 - **Honest scope note**: Cycle 709 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 53.8% < 90%; not pushed).
 
+### Cycle 710 (20261226T044452Z) — Harden `pipecat-session` Single-Read, Hostile-Getter, Bounded-Payload & Freeze Guards
+- **Changes**:
+  - `src/lib/mind/voice-live/pipecat-session.ts`:
+    - Added `safeReadProp()`, `safeFormatError()`, `isSocketOpen()`, `safeCloseSocket()`, `safeInterruptPlayback()`, `safeIsPlaybackPlaying()`, and bounded limits `MAX_PIPECAT_WS_URL_LEN = 2048`, `MAX_PIPECAT_TEXT_LEN = 32_768`, `MAX_PIPECAT_BARGE_IN_ID_LEN = 256`, `MAX_PIPECAT_INBOUND_JSON_LEN = 65_536`, `MAX_PIPECAT_PCM_FRAME_BYTES = 1_048_576`.
+    - Eliminated multi-reads on flipping/hostile `deps.wireSampleRate`, `deps.now`, `deps.url`, `deps.connectTimeoutMs`, `deps.playback`, `deps.skipMic`, `deps.echoGuardMs`, `deps.socketFactory`, `ws.readyState`/`send`/`close`, `playback.isPlaying`/`interrupt`/`dispose`/`playDeltaBase64`, `mic.setMuted`/`setSampleRate`, `event.data`, `ev.code`, `err.closeCode`, and inbound server event fields with explicit `.call()` receiver binding.
+    - Isolated all consumer handler callbacks via `callHandler()` so throwing handlers cannot corrupt session state, occupancy release, or teardown.
+    - Bounded outbound `sendText()` (`<= 32_768`), `sendPcm16()` (`<= 1 MiB`), `sendBargeIn()` ID (`<= 256`), `deps.url` (`<= 2048`), and inbound JSON (`<= 65_536`) / binary / Blob (`<= 1 MiB`) payloads, and returned `Object.freeze(...)` snapshots from `getPublicState()`, `notifyLocalSpeechStarted()`, and `onInterrupted`.
+- **Tests & verification**:
+  - Added Cycle 710 unit test in `src/lib/mind/voice-live/pipecat-session.test.ts` exercising hostile/flipping `deps`, throwing consumer handlers, hostile `playback`, bounded outbound/inbound payloads, oversized URL fallback, and frozen snapshots.
+  - `node --test src/lib/mind/voice-live/pipecat-session.test.ts`: **38 passed** (2 suites, 0 failures, 12.4 s, including live loopback against `server/pipecat/ws_server.py`).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 396.8 ms, `pipecat_ws`: 18.0 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 46.0 ms).
+- **Honest scope note**: Cycle 710 verification ran locally on Node unit tests + local loopback against `server/pipecat/ws_server.py` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 54% < 90%; not pushed).
