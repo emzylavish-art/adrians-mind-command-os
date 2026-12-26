@@ -5808,3 +5808,19 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python -m pytest scripts/voice/probes -q`: **125 passed** (0 failures, 7.19 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 405.5 ms, `pipecat_ws`: 9.9 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 48.1 ms).
 - **Honest scope note**: Cycle 718 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 55.8% < 90%; not pushed).
+
+### Cycle 719 — Harden `scripts/voice/_harness_utils.mjs` Bounds, Serialization Safety & Control-Char Guards (2026-12-26)
+- **Changes**:
+  - `scripts/voice/_harness_utils.mjs`:
+    - Added explicit caps: `MAX_WAV_BYTES`, `MAX_WAV_CHUNKS = 1024`, `MAX_CHUNKS = 65_536`, `MAX_ENV_FILE_BYTES = 256 * 1024`, `MAX_VAR_NAME_CHARS = 128`, `MAX_URL_CHARS = 4096`, and `MAX_WS_PAYLOAD_BYTES = 4 * 1024 * 1024`; froze `SECRET_ENVS`.
+    - Made `redactSecret()` coercion-safe for `Symbol` and null-prototype objects without throwing.
+    - Hardened `parseEnvSecret()` and `loadVoiceKey()` with `varName` length/control-char checks, content/file size caps, `isFile()` checks, NUL-byte rejection, and iterable `paths` validation.
+    - Hardened `wavToPcm16()` to reject NUL-byte paths, non-regular files, oversized `Uint8Array` buffers, and crafted WAVs exceeding `MAX_WAV_CHUNKS`.
+    - Hardened `chunkPcm()` to enforce `MAX_PCM_BYTES` and `MAX_CHUNKS` before allocating chunk arrays.
+    - Hardened `safeWsSend()` by moving `JSON.stringify()` inside `try/catch`, rejecting non-string serialization results (e.g. `undefined`), and enforcing `MAX_WS_PAYLOAD_BYTES`.
+    - Hardened `normalizeHttpBaseUrl()` to reject oversized URLs and ASCII control characters (`\x00-\x1f\x7f`) before WHATWG `URL` parsing.
+  - Unit tests: Added 6 Cycle 719 tests in `scripts/voice/voice-scripts.test.mjs`.
+- **Tests & verification**:
+  - `node --test scripts/voice/voice-scripts.test.mjs`: **24 passed** (0 failures, 220.46 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 626.0 ms, `pipecat_ws`: 15.7 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 107.3 ms).
+- **Honest scope note**: Cycle 719 verification ran locally on Node test runner and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 56% < 90%; not pushed).

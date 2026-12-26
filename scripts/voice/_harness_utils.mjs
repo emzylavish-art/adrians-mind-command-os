@@ -4,10 +4,50 @@ import { fileURLToPath } from "node:url";
 
 export const MAX_SAMPLE_RATE = 192_000;
 export const MAX_PCM_BYTES = 28_800_000; // 10 min of 24 kHz PCM16 mono
-const SECRET_ENVS = ["XAI_VOICE_API_KEY", "OPENAI_API_KEY", "XAI_MANAGEMENT_API_KEY"];
+export const MAX_WAV_BYTES = MAX_PCM_BYTES + 1024 * 1024;
+export const MAX_WAV_CHUNKS = 1024;
+export const MAX_CHUNKS = 65_536;
+export const MAX_ENV_FILE_BYTES = 256 * 1024;
+export const MAX_VAR_NAME_CHARS = 128;
+export const MAX_URL_CHARS = 4096;
+export const MAX_WS_PAYLOAD_BYTES = 4 * 1024 * 1024;
+
+const SECRET_ENVS = Object.freeze([
+  "XAI_VOICE_API_KEY",
+  "OPENAI_API_KEY",
+  "XAI_MANAGEMENT_API_KEY",
+]);
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+
+function validateVarName(varName) {
+  if (typeof varName !== "string" || !varName.trim()) {
+    throw new TypeError("varName must be a non-empty string");
+  }
+  const key = varName.trim();
+  if (key.length > MAX_VAR_NAME_CHARS) {
+    throw new RangeError(`varName length ${key.length} exceeds cap ${MAX_VAR_NAME_CHARS}`);
+  }
+  if (CONTROL_CHAR_RE.test(key)) {
+    throw new TypeError("varName must not contain ASCII control characters");
+  }
+  return key;
+}
 
 export function redactSecret(s) {
-  let out = String(s ?? "");
+  let out;
+  if (s == null) {
+    out = "";
+  } else if (typeof s === "string") {
+    out = s;
+  } else if (typeof s === "symbol") {
+    out = s.toString();
+  } else {
+    try {
+      out = String(s);
+    } catch {
+      out = "[unstringifiable]";
+    }
+  }
   for (const envName of SECRET_ENVS) {
     const val = typeof process.env?.[envName] === "string" ? process.env[envName].trim() : "";
     if (val && out.includes(val)) {
@@ -23,13 +63,14 @@ export function redactSecret(s) {
 }
 
 export function parseEnvSecret(content, varName = "XAI_VOICE_API_KEY") {
-  if (typeof varName !== "string" || !varName.trim()) {
-    throw new TypeError("varName must be a non-empty string");
+  const key = validateVarName(varName);
+  const text = String(content ?? "");
+  if (text.length > MAX_ENV_FILE_BYTES) {
+    throw new RangeError(`env content length ${text.length} exceeds cap ${MAX_ENV_FILE_BYTES}`);
   }
-  const key = varName.trim();
   const escaped = key.replace(/[.*+?^$()|[\]\\]/g, "\\$&");
   const re = new RegExp(`^\\s*(?:export\\s+)?${escaped}\\s*=\\s*(.*)$`);
-  for (const rawLine of String(content ?? "").split(/\r?\n/)) {
+  for (const rawLine of text.split(/\r?\n/)) {
     const trimmed = rawLine.trim();
     if (!trimmed || trimmed.startsWith("#")) continue;
     const m = rawLine.match(re);
@@ -41,7 +82,7 @@ export function parseEnvSecret(content, varName = "XAI_VOICE_API_KEY") {
     ) {
       val = val.slice(1, -1).trim();
     }
-    if (val) return val;
+    if (val && !val.includes("\0")) return val;
   }
   return null;
 }
@@ -51,14 +92,23 @@ export function loadVoiceKey({
   paths = ["/home/box/.secrets/xai_voice.env"],
   varName = "XAI_VOICE_API_KEY",
 } = {}) {
-  if (typeof varName !== "string" || !varName.trim()) {
-    throw new TypeError("varName must be a non-empty string");
+  const key = validateVarName(varName);
+  if (!paths || typeof paths[Symbol.iterator] !== "function") {
+    throw new TypeError("paths must be iterable");
   }
-  const key = varName.trim();
   const fromEnv = typeof env?.[key] === "string" ? env[key].trim() : "";
-  if (fromEnv) return fromEnv;
+  if (fromEnv && !fromEnv.includes("\0")) return fromEnv;
   for (const p of paths) {
-    if (typeof p === "string" && p.trim() && existsSync(p)) {
+    if (typeof p !== "string" || !p.trim()) continue;
+    if (p.includes("\0")) {
+      throw new RangeError("Secret file path must not contain NUL bytes");
+    }
+    if (existsSync(p)) {
+      const st = statSync(p);
+      if (!st.isFile()) continue;
+      if (st.size > MAX_ENV_FILE_BYTES) {
+        throw new RangeError(`Secret file size ${st.size} exceeds cap ${MAX_ENV_FILE_BYTES}`);
+      }
       const found = parseEnvSecret(readFileSync(p, "utf8"), key);
       if (found) return found;
     }
@@ -108,12 +158,21 @@ export function wavToPcm16(bufOrPath, defaultRate = 24000) {
     if (!bufOrPath.trim()) {
       throw new RangeError("WAV path must be a non-empty string");
     }
+    if (bufOrPath.includes("\0")) {
+      throw new RangeError("WAV path must not contain NUL bytes");
+    }
     const st = statSync(bufOrPath);
-    if (st.size > MAX_PCM_BYTES + 1024 * 1024) {
-      throw new RangeError(`WAV file size ${st.size} exceeds cap`);
+    if (!st.isFile()) {
+      throw new Error(`WAV path is not a regular file: ${bufOrPath}`);
+    }
+    if (st.size > MAX_WAV_BYTES) {
+      throw new RangeError(`WAV file size ${st.size} exceeds cap ${MAX_WAV_BYTES}`);
     }
     buf = readFileSync(bufOrPath);
   } else if (bufOrPath instanceof Uint8Array) {
+    if (bufOrPath.byteLength > MAX_WAV_BYTES) {
+      throw new RangeError(`WAV buffer size ${bufOrPath.byteLength} exceeds cap ${MAX_WAV_BYTES}`);
+    }
     buf = Buffer.isBuffer(bufOrPath)
       ? bufOrPath
       : Buffer.from(bufOrPath.buffer, bufOrPath.byteOffset, bufOrPath.byteLength);
@@ -127,7 +186,11 @@ export function wavToPcm16(bufOrPath, defaultRate = 24000) {
   let dataOffset = -1;
   let dataSize = 0;
   let rate = defaultRate;
+  let chunksSeen = 0;
   while (offset + 8 <= buf.length) {
+    if (++chunksSeen > MAX_WAV_CHUNKS) {
+      throw new RangeError(`WAV chunk count exceeds cap ${MAX_WAV_CHUNKS}`);
+    }
     const id = buf.toString("utf8", offset, offset + 4);
     const size = buf.readUInt32LE(offset + 4);
     offset += 8;
@@ -176,8 +239,15 @@ export function chunkPcm(pcm, bytesPerChunk) {
   if (!(pcm instanceof Uint8Array)) {
     throw new TypeError("pcm must be a Buffer or Uint8Array");
   }
+  if (pcm.byteLength > MAX_PCM_BYTES) {
+    throw new RangeError(`pcm byte length ${pcm.byteLength} exceeds cap ${MAX_PCM_BYTES}`);
+  }
   if (!Number.isInteger(bytesPerChunk) || bytesPerChunk <= 0) {
     throw new RangeError(`bytesPerChunk must be a positive integer, got ${bytesPerChunk}`);
+  }
+  const chunkCount = Math.ceil(pcm.byteLength / bytesPerChunk);
+  if (chunkCount > MAX_CHUNKS) {
+    throw new RangeError(`chunk count ${chunkCount} exceeds cap ${MAX_CHUNKS}`);
   }
   const buf = Buffer.isBuffer(pcm) ? pcm : Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength);
   const chunks = [];
@@ -193,7 +263,14 @@ export function chunkBase64(pcm, bytesPerChunk) {
 
 export function safeWsSend(ws, obj) {
   if (!ws || ws.readyState !== 1 || typeof ws.send !== "function") return false;
-  const payload = JSON.stringify(obj);
+  let payload;
+  try {
+    payload = JSON.stringify(obj);
+  } catch {
+    return false;
+  }
+  if (typeof payload !== "string") return false;
+  if (Buffer.byteLength(payload, "utf8") > MAX_WS_PAYLOAD_BYTES) return false;
   try {
     ws.send(payload);
     return true;
@@ -216,6 +293,12 @@ export function normalizeHttpBaseUrl(rawUrl, fallback = "http://127.0.0.1:8091")
     typeof rawUrl === "string" && rawUrl.trim() ? rawUrl.trim() : fallback;
   if (typeof candidate !== "string" || !candidate.trim()) {
     throw new TypeError("baseUrl must be a non-empty HTTP(S) URL");
+  }
+  if (candidate.length > MAX_URL_CHARS) {
+    throw new RangeError(`baseUrl length ${candidate.length} exceeds cap ${MAX_URL_CHARS}`);
+  }
+  if (CONTROL_CHAR_RE.test(candidate)) {
+    throw new TypeError("baseUrl must not contain ASCII control characters");
   }
   let parsed;
   try {

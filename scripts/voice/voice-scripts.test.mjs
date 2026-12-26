@@ -14,6 +14,13 @@ import {
   redactSecret,
   safeWsSend,
   wavToPcm16,
+  MAX_CHUNKS,
+  MAX_ENV_FILE_BYTES,
+  MAX_URL_CHARS,
+  MAX_VAR_NAME_CHARS,
+  MAX_WAV_BYTES,
+  MAX_WAV_CHUNKS,
+  MAX_WS_PAYLOAD_BYTES,
 } from "./_harness_utils.mjs";
 import { mintClientSecret } from "./live-roundtrip.mjs";
 import { synthesizePromptPcm } from "./roundtrip.mjs";
@@ -290,5 +297,93 @@ describe("scripts/voice browser harness guards (Cycle 657)", () => {
     assert.ok(src.includes("dictationErrors === 0"));
     assert.ok(src.includes("checkValues.length > 0 && checkValues.every"));
     assert.ok(src.includes("await context?.close().catch(() => {})"));
+  });
+});
+
+describe("scripts/voice/_harness_utils bounds, serialization safety & control-char guards (Cycle 719)", () => {
+  it("redactSecret safely coerces symbols and null-prototype objects without throwing", () => {
+    assert.equal(redactSecret(Symbol("xai-1234567890")), "Symbol([REDACTED])");
+    const nullProto = Object.create(null);
+    assert.equal(redactSecret(nullProto), "[unstringifiable]");
+    assert.equal(redactSecret(null), "");
+    assert.equal(redactSecret(undefined), "");
+  });
+
+  it("parseEnvSecret and loadVoiceKey enforce varName bounds/control-chars, content size caps, and path guards", () => {
+    assert.throws(() => parseEnvSecret("A=1", "A".repeat(MAX_VAR_NAME_CHARS + 1)), RangeError);
+    assert.throws(() => parseEnvSecret("A=1", "XAI\nKEY"), TypeError);
+    assert.throws(() => parseEnvSecret("A=1", "XAI\0KEY"), TypeError);
+    assert.throws(
+      () => parseEnvSecret("X".repeat(MAX_ENV_FILE_BYTES + 1), "XAI_VOICE_API_KEY"),
+      RangeError,
+    );
+    assert.equal(parseEnvSecret("XAI_VOICE_API_KEY=bad\0val", "XAI_VOICE_API_KEY"), null);
+
+    assert.throws(() => loadVoiceKey({ env: {}, paths: null }), TypeError);
+    assert.throws(
+      () => loadVoiceKey({ env: {}, paths: ["/tmp/bad\0path.env"] }),
+      RangeError,
+    );
+    const dir = mkdtempSync(join(tmpdir(), "voice-key-test-"));
+    try {
+      assert.throws(() => loadVoiceKey({ env: {}, paths: [dir] }), /missing from secrets files/i);
+      const huge = join(dir, "huge.env");
+      writeFileSync(huge, "X".repeat(MAX_ENV_FILE_BYTES + 10));
+      assert.throws(() => loadVoiceKey({ env: {}, paths: [huge] }), RangeError);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("wavToPcm16 rejects NUL paths, directories, oversized buffers, and excessive chunk counts", () => {
+    assert.throws(() => wavToPcm16("/tmp/bad\0.wav"), RangeError);
+    const dir = mkdtempSync(join(tmpdir(), "voice-wav-test-"));
+    try {
+      assert.throws(() => wavToPcm16(dir), /not a regular file/i);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+
+    const junkChunks = MAX_WAV_CHUNKS + 2;
+    const crafted = Buffer.alloc(12 + junkChunks * 8);
+    crafted.write("RIFF", 0);
+    crafted.writeUInt32LE(crafted.length - 8, 4);
+    crafted.write("WAVE", 8);
+    for (let i = 0; i < junkChunks; i++) {
+      crafted.write("JUNK", 12 + i * 8);
+      crafted.writeUInt32LE(0, 12 + i * 8 + 4);
+    }
+    assert.throws(() => wavToPcm16(crafted), RangeError);
+    assert.ok(MAX_WAV_BYTES > 28_800_000);
+  });
+
+  it("chunkPcm enforces MAX_CHUNKS cap before allocation", () => {
+    const buf = Buffer.alloc(MAX_CHUNKS + 1);
+    assert.throws(() => chunkPcm(buf, 1), RangeError);
+  });
+
+  it("safeWsSend returns false on circular JSON, BigInt, undefined, and oversized payloads", () => {
+    const sent = [];
+    const ws = { readyState: 1, send: (p) => sent.push(p) };
+    const circular = {};
+    circular.self = circular;
+    assert.equal(safeWsSend(ws, circular), false);
+    assert.equal(safeWsSend(ws, { n: 1n }), false);
+    assert.equal(safeWsSend(ws, undefined), false);
+    assert.equal(safeWsSend(ws, { blob: "a".repeat(MAX_WS_PAYLOAD_BYTES + 16) }), false);
+    assert.equal(sent.length, 0);
+    assert.equal(safeWsSend(ws, { ok: true }), true);
+    assert.equal(sent.length, 1);
+  });
+
+  it("normalizeHttpBaseUrl rejects oversized URLs and ASCII control characters", () => {
+    assert.throws(
+      () => normalizeHttpBaseUrl("http://127.0.0.1:8091/" + "a".repeat(MAX_URL_CHARS)),
+      RangeError,
+    );
+    assert.throws(() => normalizeHttpBaseUrl("http://127.0.0.1:8091/a\nb"), TypeError);
+    assert.throws(() => normalizeHttpBaseUrl("http://127.0.0.1:8091/a\rb"), TypeError);
+    assert.throws(() => normalizeHttpBaseUrl("http://127.0.0.1:8091/a\tb"), TypeError);
+    assert.throws(() => normalizeHttpBaseUrl("http://127.0.0.1:8091/a\0b"), TypeError);
   });
 });
