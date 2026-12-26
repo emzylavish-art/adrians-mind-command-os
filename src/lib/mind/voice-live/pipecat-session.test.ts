@@ -2988,4 +2988,120 @@ describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py
     session2.stop();
     setLiveVoiceOccupied(false);
   });
+
+  it("skips playback when onAudioChunk or onState synchronously triggers barge-in or wire rate switch (cycle 745)", async () => {
+    setLiveVoiceOccupied(false);
+
+    // Case A: onAudioChunk triggers sendBargeIn() synchronously -> playback must NOT receive that chunk
+    const playedA: Array<{ b64: string; sr: number }> = [];
+    let wsA: FakePipecatSocket | null = null;
+    const sessionA = new PipecatVoiceSession(
+      {
+        onAudioChunk: () => {
+          sessionA.sendBargeIn("sync-bi");
+        },
+      },
+      {
+        skipMic: true,
+        playback: {
+          playDeltaBase64: (b64: string, sr: number) => {
+            playedA.push({ b64, sr });
+          },
+          interrupt: () => {},
+          dispose: () => {},
+          get isPlaying() {
+            return false;
+          },
+        } as unknown as LivePlayback,
+        socketFactory: () => {
+          wsA = new FakePipecatSocket();
+          queueMicrotask(() => wsA!.openNow());
+          return wsA;
+        },
+      },
+    );
+    assert.equal(await sessionA.start(), true);
+    wsA!.emitBinary(new Uint8Array([1, 2, 3, 4]).buffer);
+    assert.equal(playedA.length, 0);
+    assert.equal(sessionA.currentPhase, "interrupted");
+    sessionA.stop();
+
+    // Case B: onAudioChunk triggers setWireSampleRate(8000) -> old 16k chunk must NOT be played at 8k
+    const playedB: Array<{ b64: string; sr: number }> = [];
+    let wsB: FakePipecatSocket | null = null;
+    const sessionB = new PipecatVoiceSession(
+      {
+        onAudioChunk: () => {
+          sessionB.setWireSampleRate(8_000);
+        },
+      },
+      {
+        skipMic: true,
+        wireSampleRate: 16_000,
+        playback: {
+          playDeltaBase64: (b64: string, sr: number) => {
+            playedB.push({ b64, sr });
+          },
+          interrupt: () => {},
+          dispose: () => {},
+          get isPlaying() {
+            return false;
+          },
+        } as unknown as LivePlayback,
+        socketFactory: () => {
+          wsB = new FakePipecatSocket();
+          queueMicrotask(() => wsB!.openNow());
+          return wsB;
+        },
+      },
+    );
+    assert.equal(await sessionB.start(), true);
+    wsB!.emitBinary(new Uint8Array([5, 6, 7, 8]).buffer);
+    assert.equal(playedB.length, 0);
+    assert.equal(sessionB.wireSampleRate, 8_000);
+    sessionB.stop();
+
+    // Case C: onState("assistant_speaking") triggers sendBargeIn() -> neither onAudioChunk nor playback runs
+    const playedC: Array<{ b64: string; sr: number }> = [];
+    let chunksC = 0;
+    let wsC: FakePipecatSocket | null = null;
+    const sessionC = new PipecatVoiceSession(
+      {
+        onState: (st) => {
+          if (st.phase === "assistant_speaking") {
+            sessionC.sendBargeIn("state-bi");
+          }
+        },
+        onAudioChunk: () => {
+          chunksC++;
+        },
+      },
+      {
+        skipMic: true,
+        playback: {
+          playDeltaBase64: (b64: string, sr: number) => {
+            playedC.push({ b64, sr });
+          },
+          interrupt: () => {},
+          dispose: () => {},
+          get isPlaying() {
+            return false;
+          },
+        } as unknown as LivePlayback,
+        socketFactory: () => {
+          wsC = new FakePipecatSocket();
+          queueMicrotask(() => wsC!.openNow());
+          return wsC;
+        },
+      },
+    );
+    assert.equal(await sessionC.start(), true);
+    wsC!.emitBinary(new Uint8Array([9, 10, 11, 12]).buffer);
+    assert.equal(chunksC, 0);
+    assert.equal(playedC.length, 0);
+    assert.equal(sessionC.currentPhase, "interrupted");
+    sessionC.stop();
+    setLiveVoiceOccupied(false);
+  });
 });
+

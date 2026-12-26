@@ -1031,13 +1031,35 @@ export class PipecatVoiceSession {
       return;
     }
 
+    const chunkAudioEpoch = this.audioEpoch;
+    const chunkSampleRate = this.wireSampleRate;
+
     if (this.phase !== "assistant_speaking") {
       this.assistantSpeakingStartedAt = this.now();
       this.setPhase("assistant_speaking");
+      if (
+        this.stopped ||
+        this.ws !== ws ||
+        this.audioEpoch !== chunkAudioEpoch ||
+        this.dropAudioUntilNextTurn ||
+        this.wireConfigPending ||
+        this.phase === "off" ||
+        this.phase === "error"
+      ) {
+        return;
+      }
     }
 
-    this.callHandler("onAudioChunk", pcm, this.wireSampleRate);
-    if (this.stopped || this.ws !== ws || this.phase === "off" || this.phase === "error") {
+    this.callHandler("onAudioChunk", pcm, chunkSampleRate);
+    if (
+      this.stopped ||
+      this.ws !== ws ||
+      this.audioEpoch !== chunkAudioEpoch ||
+      this.dropAudioUntilNextTurn ||
+      this.wireConfigPending ||
+      this.phase === "off" ||
+      this.phase === "error"
+    ) {
       return;
     }
     const pb = this.playback;
@@ -1049,7 +1071,7 @@ export class PipecatVoiceSession {
             (playFn as (b64: string, sr: number) => unknown).call(
               pb,
               bufferToBase64(pcm),
-              this.wireSampleRate,
+              chunkSampleRate,
             ),
           ).catch(() => {
             /* ignore playback failures when audio output is unavailable/blocked */
@@ -1193,7 +1215,12 @@ export class PipecatVoiceSession {
         this.assistantSpeakingStartedAt = null;
         this.activeUtteranceId = null;
         this.callHandler("onInterrupted", Object.freeze({ id, ackMs }));
-        if (this.phase !== "off" && this.phase !== "error" && this.pendingBargeIns.size === 0) {
+        if (
+          !this.stopped &&
+          this.phase !== "off" &&
+          this.phase !== "error" &&
+          this.pendingBargeIns.size === 0
+        ) {
           this.setPhase(this.muted ? "muted" : "listening");
         }
         break;

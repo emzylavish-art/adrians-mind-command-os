@@ -11,7 +11,9 @@ import {
   createSessionConfigCoordinator,
   isValidPipecatWireSampleRate,
   pipelineModeBadge,
+  MAX_PIPECAT_WS_URL_LEN,
   probePipecatWsHealth,
+  sanitizePipecatWsUrl,
   PIPELINE_MODE_STORAGE_KEY,
   PIPECAT_WS_URL_STORAGE_KEY,
   PIPECAT_WIRE_SAMPLE_RATE_STORAGE_KEY,
@@ -9271,4 +9273,66 @@ describe("VoiceTransportController fallback & occupancy hygiene (cycle 620)", ()
     assert.equal(Object.isFrozen(coord.pipelineMode), true);
     coord.dispose();
   });
+
+  it("bounds WS URL length and settles probePipecatWsHealth before sync close or throwing abort listener (cycle 745)", async () => {
+    const oversizedUrl = "ws://127.0.0.1:8765/" + "a".repeat(2100);
+    assert.equal(sanitizePipecatWsUrl(oversizedUrl), DEFAULT_PIPECAT_WS_URL);
+
+    const oversizedProbe = await probePipecatWsHealth(oversizedUrl);
+    assert.equal(oversizedProbe.ok, false);
+    assert.equal(oversizedProbe.url.length, 2048);
+    assert.match(oversizedProbe.error, /2048/);
+
+    // Sync-close WebSocketImpl: calling close(1000) inside onOpen fires "close" synchronously
+    class SyncCloseOnOpenWs {
+      private listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+      constructor(_url: string) {
+        queueMicrotask(() => {
+          for (const fn of [...(this.listeners.get("open") ?? [])]) fn();
+        });
+      }
+      addEventListener(type: string, fn: (...args: unknown[]) => void) {
+        if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+        this.listeners.get(type)!.add(fn);
+      }
+      removeEventListener(type: string, fn: (...args: unknown[]) => void) {
+        this.listeners.get(type)?.delete(fn);
+      }
+      close(code = 1000) {
+        for (const fn of [...(this.listeners.get("close") ?? [])]) fn({ code });
+      }
+    }
+    const syncOpenRes = await probePipecatWsHealth("ws://127.0.0.1:8765/sync-close", {
+      WebSocketImpl: SyncCloseOnOpenWs as unknown as typeof WebSocket,
+    });
+    assert.equal(syncOpenRes.ok, true);
+
+    // Hostile signal whose addEventListener throws while aborted flips true right after construction
+    class NeverOpenWs {
+      closed = false;
+      addEventListener() {}
+      removeEventListener() {}
+      close() {
+        this.closed = true;
+      }
+    }
+    let abortedReads = 0;
+    const hostileSignal = {
+      get aborted() {
+        abortedReads++;
+        return abortedReads >= 2;
+      },
+      addEventListener() {
+        throw new Error("addEventListener boom");
+      },
+    } as unknown as AbortSignal;
+    const canceledRes = await probePipecatWsHealth("ws://127.0.0.1:8765/hostile-abort", {
+      WebSocketImpl: NeverOpenWs as unknown as typeof WebSocket,
+      signal: hostileSignal,
+      timeoutMs: 5_000,
+    });
+    assert.equal(canceledRes.ok, false);
+    assert.equal(canceledRes.error, "Health check canceled.");
+  });
 });
+

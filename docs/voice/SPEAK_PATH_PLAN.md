@@ -6260,3 +6260,19 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test scripts/voice/voice-scripts.test.mjs scripts/voice/voice-shell-scripts.test.mjs`: **46 passed** (0 failures, 443.7 ms).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 417.2 ms, `pipecat_ws`: 11.0 ms, `whisper_loop`: 2.2 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 48.9 ms).
 - **Honest scope note**: Cycle 744 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 61% < 90%; not pushed).
+### Cycle 745 — Harden Pipecat Audio Re-entrancy & Transport Health-Probe Guards (`pipecat-session.ts`, `transport-selector.ts`) (2026-12-26)
+- **Changes**:
+  - `src/lib/mind/voice-live/pipecat-session.ts`:
+    - Captured `chunkAudioEpoch = this.audioEpoch` and `chunkSampleRate = this.wireSampleRate` in `handleMessage()` before phase transition and `onAudioChunk`. Added post-`setPhase("assistant_speaking")` and post-`onAudioChunk` guards checking `this.audioEpoch !== chunkAudioEpoch || this.dropAudioUntilNextTurn || this.wireConfigPending` so synchronous `sendBargeIn()` or `setWireSampleRate()` inside `onState` / `onAudioChunk` never plays stale/post-barge-in audio or wrong-rate PCM16.
+    - Added `!this.stopped` guard in `handleServerEvent()` `case "interrupted"` before transitioning phase after `onInterrupted`.
+  - `src/lib/mind/voice-live/transport-selector.ts`:
+    - Exported `MAX_PIPECAT_WS_URL_LEN = 2048` and enforced it in `isSafeWsUrl()` and `probePipecatWsHealth()` (truncating `url` in error results to 2048 chars and rejecting oversized URLs before `new URL()` / `new WebSocket()` / `localStorage`).
+    - Updated `probePipecatWsHealth()` to call `finish(...)` (marking `settled = true` and detaching listeners) *before* `ws?.close(...)` in `onOpen`, `onError`, timeout timer, and abort cancellation, preventing a `WebSocket` implementation that synchronously dispatches `close` inside `.close()` from turning a healthy open into a false-negative `Closed before open (code 1000)`.
+    - Added a dedicated `cancelHealthCheck()` helper so an already-aborted `callerSignal` whose `addEventListener` throws or is missing still settles immediately as `"Health check canceled."` instead of hanging until `timeoutMs`.
+  - **Tests**: Added Cycle 745 regression tests in `src/lib/mind/voice-live/pipecat-session.test.ts` and `src/lib/mind/voice-live/transport-selector.test.ts`.
+- **Tests & verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/pipecat-session.test.ts`: **39 passed** (0 failures, 12.7 s, including live `ws_server.py --real-local` loopback).
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/transport-selector.test.ts`: **63 passed** (0 failures, 49.9 s, including live `ws_server.py --real-local` loopback & phone-4G jitter tests).
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/barge-in.test.ts src/lib/mind/voice-live/use-live-voice-session.test.ts`: **15 passed** (0 failures, 145.4 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 390.4 ms, `pipecat_ws`: 10.2 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 46.4 ms).
+- **Honest scope note**: Cycle 745 verification ran locally with `node --test` (including live local `ws_server.py --real-local` PiperTTS loopback) and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 61.1% < 90%; not pushed).
