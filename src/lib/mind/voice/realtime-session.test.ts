@@ -5,6 +5,8 @@ import {
   MAX_CAPTURE_PCM_SAMPLES,
   MAX_REALTIME_MESSAGE_CHARS,
   MAX_REALTIME_TEXT_CHARS,
+  MAX_EPHEMERAL_SECRET_CHARS,
+  MAX_SPEAK_TEXT_CHARS,
   REALTIME_ENDPOINT,
   RealtimeVoiceSession,
 } from "./realtime-session.ts";
@@ -1220,6 +1222,59 @@ describe("RealtimeVoiceSession", () => {
     assert.equal(sockets.length, 3);
     assert.equal(playCalls, 0, "stale audio delta must not play after re-entrant reconnect in onStatus('speaking')");
 
+    session.close();
+  });
+  it("rejects array handlers/output/options and array error objects, bounds pre-trim scans, strict setMuted (cycle 770)", async () => {
+    // Array-as-handlers with attached props must be ignored (no throw, no calls).
+    const arrHandlers = Object.assign([], { onError: () => { throw new Error("must not be called"); } });
+    let ws!: FakeSocket;
+    const s1 = new RealtimeVoiceSession(
+      arrHandlers as never,
+      [] as never,
+      () => { ws = new FakeSocket(); queueMicrotask(() => ws.openNow()); return ws; },
+      Object.assign([], { voice: "evil" }) as never,
+    );
+    await s1.connect("ephemeral-test");
+    ws.emitMessage({ type: "error", error: { message: "x" } });
+    s1.close();
+
+    const errors: string[] = [];
+    const partials: string[] = [];
+    const transcripts: string[] = [];
+    const session = new RealtimeVoiceSession(
+      { onError: (m) => errors.push(m), onPartialTranscript: (p) => partials.push(p), onTranscript: (x) => transcripts.push(x) },
+      new SharedAudioOutput(),
+      () => { ws = new FakeSocket(); queueMicrotask(() => ws.openNow()); return ws; },
+    );
+    // Oversized secret is treated as missing.
+    await assert.rejects(session.connect(" ".repeat(MAX_EPHEMERAL_SECRET_CHARS + 1) + "tok"), /Missing ephemeral voice secret/);
+    await session.connect("  ephemeral-test  ");
+
+    // Array error object falls back to the generic message.
+    ws.emitMessage({ type: "error", error: Object.assign(["a"], { message: "array-msg" }) });
+    assert.deepEqual(errors, ["Voice realtime error."]);
+
+    // Leading whitespace far past the text cap yields an empty (dropped) partial/transcript.
+    const padded = " ".repeat(MAX_REALTIME_TEXT_CHARS * 4 + 10) + "hello";
+    ws.emitMessage({ type: "conversation.item.input_audio_transcription.delta", delta: padded });
+    ws.emitMessage({ type: "conversation.item.input_audio_transcription.completed", transcript: padded });
+    assert.equal(partials.length, 0);
+    assert.equal(transcripts.length, 0);
+    // Normal whitespace is still trimmed.
+    ws.emitMessage({ type: "conversation.item.input_audio_transcription.completed", transcript: "  hi there  " });
+    assert.deepEqual(transcripts, ["hi there"]);
+
+    // speakText bounds its scan and keeps the 500-char cap.
+    ws.sent.length = 0;
+    session.speakText("  " + "b".repeat(MAX_SPEAK_TEXT_CHARS + 50));
+    const create = ws.sent.map((l) => JSON.parse(l)).find((m) => m.type === "conversation.item.create");
+    assert.equal(create.item.content[0].text.length, MAX_SPEAK_TEXT_CHARS);
+
+    // setMuted is strict boolean.
+    session.setMuted("false" as never);
+    assert.equal(session.isMuted, false);
+    session.setMuted(true);
+    assert.equal(session.isMuted, true);
     session.close();
   });
 });

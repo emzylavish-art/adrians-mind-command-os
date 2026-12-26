@@ -13,6 +13,10 @@ export const MAX_REALTIME_MESSAGE_CHARS = 2_200_000;
 export const MAX_REALTIME_TEXT_CHARS = 16_384;
 /** Hard cap on mic capture Float32Array samples per AudioProcessingEvent (~2.73 s at 24 kHz). */
 export const MAX_CAPTURE_PCM_SAMPLES = 65_536;
+/** Upper bound on an ephemeral secret before trim (real tokens are far shorter). */
+export const MAX_EPHEMERAL_SECRET_CHARS = 8_192;
+/** Max assistant text sent via speakText (matches the existing 500-char slice). */
+export const MAX_SPEAK_TEXT_CHARS = 500;
 
 export type RealtimeHandlers = {
   onTranscript?: (text: string) => void;
@@ -123,6 +127,11 @@ function bufferToBase64(buffer: ArrayBuffer): string {
   return Buffer.from(bytes).toString("base64");
 }
 
+/** Bound a string before trimming so hostile multi-MB payloads never get a full-length whitespace scan. */
+function boundedTrim(text: string, max: number): string {
+  return sliceTextSafe(sliceTextSafe(text, max * 4).trim(), max);
+}
+
 function sliceTextSafe(text: string, max: number): string {
   if (max <= 0) return "";
   if (text.length <= max) return text;
@@ -175,12 +184,12 @@ export class RealtimeVoiceSession {
     socketFactory: RealtimeSocketFactory = defaultSocketFactory,
     options: RealtimeSessionOptions = {},
   ) {
-    this.handlers = handlers && typeof handlers === "object" ? handlers : {};
-    this.output = output && typeof output === "object" ? output : sharedAudioOutput;
+    this.handlers = handlers && typeof handlers === "object" && !Array.isArray(handlers) ? handlers : {};
+    this.output = output && typeof output === "object" && !Array.isArray(output) ? output : sharedAudioOutput;
     this.socketFactory = typeof socketFactory === "function" ? socketFactory : defaultSocketFactory;
     let rawVoice: unknown;
     try {
-      rawVoice = options && typeof options === "object" ? options.voice : undefined;
+      rawVoice = options && typeof options === "object" && !Array.isArray(options) ? options.voice : undefined;
     } catch {
       rawVoice = undefined;
     }
@@ -208,12 +217,13 @@ export class RealtimeVoiceSession {
   }
 
   setMuted(muted: boolean) {
-    this.muted = Boolean(muted);
+    this.muted = muted === true;
     if (this.muted) safeCall(() => this.handlers.onLevel?.(0));
   }
 
   async connect(ephemeralSecret: string) {
-    const secret = typeof ephemeralSecret === "string" ? ephemeralSecret.trim() : "";
+    const secret =
+      typeof ephemeralSecret === "string" && ephemeralSecret.length <= MAX_EPHEMERAL_SECRET_CHARS ? ephemeralSecret.trim() : "";
     if (!secret) throw new Error("Missing ephemeral voice secret.");
     // Tear down any prior socket/handshake cleanly without triggering onUnexpectedClose.
     const prevReject = this.pendingConnectReject;
@@ -421,10 +431,11 @@ export class RealtimeVoiceSession {
     if (!type) return;
 
     if (type === "error") {
-      const errObj = msg.error && typeof msg.error === "object" ? (msg.error as { message?: unknown }) : null;
+      const errObj =
+        msg.error && typeof msg.error === "object" && !Array.isArray(msg.error) ? (msg.error as { message?: unknown }) : null;
       const errMsg =
-        errObj && typeof errObj.message === "string" && errObj.message.trim()
-          ? sliceTextSafe(errObj.message.trim(), MAX_REALTIME_TEXT_CHARS)
+        errObj && typeof errObj.message === "string" && boundedTrim(errObj.message, MAX_REALTIME_TEXT_CHARS)
+          ? boundedTrim(errObj.message, MAX_REALTIME_TEXT_CHARS)
           : "Voice realtime error.";
       safeCall(() => this.handlers.onError?.(errMsg));
       return;
@@ -447,13 +458,13 @@ export class RealtimeVoiceSession {
           : typeof msg.transcript === "string"
             ? msg.transcript
             : "";
-      const partial = sliceTextSafe(rawPartial.trim(), MAX_REALTIME_TEXT_CHARS);
+      const partial = boundedTrim(rawPartial, MAX_REALTIME_TEXT_CHARS);
       if (partial) safeCall(() => this.handlers.onPartialTranscript?.(partial));
       return;
     }
     if (type === "conversation.item.input_audio_transcription.completed") {
       const text =
-        typeof msg.transcript === "string" ? sliceTextSafe(msg.transcript.trim(), MAX_REALTIME_TEXT_CHARS) : "";
+        typeof msg.transcript === "string" ? boundedTrim(msg.transcript, MAX_REALTIME_TEXT_CHARS) : "";
       if (text) {
         this.pendingTranscript = text;
         // Final replaces any interim partial in the UI.
@@ -672,7 +683,7 @@ export class RealtimeVoiceSession {
   /** Speak assistant text through the shared realtime → SharedAudioOutput path. */
   speakText(text: string) {
     if (typeof text !== "string") return;
-    const trimmed = text.trim();
+    const trimmed = boundedTrim(text, MAX_SPEAK_TEXT_CHARS);
     if (!trimmed || !this.open) return;
     this.interruptPlayback();
     if (!this.open) return;

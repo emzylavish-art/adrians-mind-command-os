@@ -6686,3 +6686,7 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --experimental-strip-types --test src/lib/mind/voice/ollama-host.test.ts src/lib/mind/voice/ollama-probe.test.ts src/lib/mind/voice/ollama-conductor.test.ts`: **29 passed** (0 failures, 156.3 ms).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 533.7 ms, `pipecat_ws`: 16.0 ms, `whisper_loop`: 2.7 ms, `xai_realtime`: 0.7 ms, `whisper_loop_fast`: 85.5 ms).
 - **Honest scope note**: Cycle 769 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 64.9% < 90%; not pushed).
+
+### Cycle 770 (20261226T195454Z)
+- Hardened `src/lib/mind/voice/realtime-session.ts`: rejects array handlers/output/options and array `error` objects; bounds pre-`.trim()` scans on error messages, partials, transcripts and `speakText` via `boundedTrim()`; caps ephemeral secret length (`MAX_EPHEMERAL_SECRET_CHARS` = 8192) before trim; `setMuted` is strict boolean.
+- Regression test added in `realtime-session.test.ts` (25/25 pass locally; no live xAI network).
