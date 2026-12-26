@@ -6309,3 +6309,17 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --experimental-strip-types --test src/lib/mind/voice-live/mic-stream.test.ts src/lib/mind/voice-live/speaker-gain.test.ts src/lib/mind/voice-live/playback.test.ts src/lib/mind/voice-live/live-session.test.ts`: **59 passed** (0 failures, 458.2 ms).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 466.2 ms, `pipecat_ws`: 11.6 ms, `whisper_loop`: 2.2 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 60.6 ms).
 - **Honest scope note**: Cycle 747 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 61.6% < 90%; not pushed).
+
+### Cycle 748 — Harden SharedAudioOutput Bounds, Queue Cap, Scheduling & Hostile-Setter Guards (`audio-output.ts`) (2026-12-26)
+- **Changes**:
+  - `src/lib/mind/voice/audio-output.ts`:
+    - Exported `MAX_AUDIO_PCM_BYTES = 1_048_576` (1 MiB), `MAX_PCM_BASE64_CHARS = 1_398_104` (~1 MiB decoded PCM16), `MAX_MPEG_BASE64_CHARS = 13_981_016` (~10 MiB decoded MPEG), and `MAX_QUEUED_AUDIO_SOURCES = 256`.
+    - Bounded `decodeBase64(b64, maxChars)` and `playPcm16()` so oversized PCM16 / MPEG payloads are dropped before decoding or `createBuffer()` / `new Audio()`, and capped queued `AudioBufferSourceNode` instances at `MAX_QUEUED_AUDIO_SOURCES`.
+    - Advanced `nextStartTime` before `source.start(startAt)` (reverting only on throw while still active) so synchronous `onended` or re-entrant `interrupt()` inside `source.start()` is not overwritten with a stale future `nextStartTime`.
+    - Moved setup `source.onended = ...` (in `playPcm16`) and `audio.onended = ...` / `audio.onerror = ...` (in `playMpegBase64`) inside `try/catch` so hostile setup setters revoke blob URLs, tear down state, and resolve cleanly instead of leaking `isPlaying`.
+  - **Audit note**: Audited `src/lib/mind/voice-live/mic-probe.ts`, `src/lib/mind/voice-live/connect-timeout.ts`, and `src/lib/mind/voice-live/use-live-voice-session-guards.ts` — all already have bounded scans/URLs, single-read hostile-getter guards, and AbortSignal/timer cleanup; their suites remained green.
+  - **Tests**: Added Cycle 748 regression tests in `src/lib/mind/voice/audio-output.test.ts`.
+- **Tests & verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice/audio-output.test.ts src/lib/mind/voice-live/mic-probe.test.ts src/lib/mind/voice-live/connect-timeout.test.ts src/lib/mind/voice-live/use-live-voice-session.test.ts`: **41 passed** (0 failures, 705.2 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 469.9 ms, `pipecat_ws`: 12.1 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 97.0 ms).
+- **Honest scope note**: Cycle 748 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 61.7% < 90%; not pushed).

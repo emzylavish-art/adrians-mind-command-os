@@ -5,11 +5,15 @@ export type PcmFormat = { sampleRate: number; channels?: number };
 const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 const MIN_SAMPLE_RATE = 3000;
 const MAX_SAMPLE_RATE = 384000;
+export const MAX_AUDIO_PCM_BYTES = 1_048_576;
+export const MAX_PCM_BASE64_CHARS = 1_398_104;
+export const MAX_MPEG_BASE64_CHARS = 13_981_016;
+export const MAX_QUEUED_AUDIO_SOURCES = 256;
 
-function decodeBase64(b64: string): Uint8Array {
-  if (typeof b64 !== "string") return new Uint8Array(0);
+function decodeBase64(b64: string, maxChars: number): Uint8Array {
+  if (typeof b64 !== "string" || b64.length > maxChars * 2) return new Uint8Array(0);
   const cleaned = b64.replace(/\s+/g, "");
-  if (!cleaned || cleaned.length % 4 === 1 || !BASE64_RE.test(cleaned)) {
+  if (!cleaned || cleaned.length > maxChars || cleaned.length % 4 === 1 || !BASE64_RE.test(cleaned)) {
     return new Uint8Array(0);
   }
   if (typeof atob === "function") {
@@ -149,12 +153,12 @@ export class SharedAudioOutput {
   }
 
   async playPcm16Base64(b64: string, format: PcmFormat = { sampleRate: 24000 }) {
-    const bytes = decodeBase64(b64);
+    const bytes = decodeBase64(b64, MAX_PCM_BASE64_CHARS);
     return this.playPcm16(bytes, format);
   }
 
   async playPcm16(bytes: Uint8Array, format: PcmFormat = { sampleRate: 24000 }) {
-    if (!(bytes instanceof Uint8Array)) return;
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength > MAX_AUDIO_PCM_BYTES) return;
     const aligned = bytes.byteOffset % 2 === 0 ? bytes : bytes.slice();
     const sampleCount = Math.floor(aligned.byteLength / 2);
     if (sampleCount <= 0) return;
@@ -170,7 +174,15 @@ export class SharedAudioOutput {
         /* ignore autoplay/resume errors */
       }
     }
-    if (this.stopped || myGen !== this.generation || this.ctx !== ctx || safeReadCtxState(ctx) === "closed") return;
+    if (
+      this.stopped ||
+      myGen !== this.generation ||
+      this.ctx !== ctx ||
+      safeReadCtxState(ctx) === "closed" ||
+      this.sources.length >= MAX_QUEUED_AUDIO_SOURCES
+    ) {
+      return;
+    }
 
     const samples = new Int16Array(aligned.buffer, aligned.byteOffset, sampleCount);
     const buffer = ctx.createBuffer(1, samples.length, sampleRate);
@@ -208,12 +220,12 @@ export class SharedAudioOutput {
         resolve();
       };
       this.sourceFinishers.set(source, () => settle(false));
-      source.onended = () => settle(true);
       try {
         if (this.stopped || myGen !== this.generation) {
           settle(false);
           return;
         }
+        source.onended = () => settle(true);
         const now = (ctx as { currentTime?: unknown }).currentTime;
         if (typeof now === "number" && Number.isFinite(now)) {
           const startAt = Math.max(0, now, this.nextStartTime);
@@ -222,8 +234,16 @@ export class SharedAudioOutput {
             typeof rawDur === "number" && Number.isFinite(rawDur) && rawDur >= 0
               ? rawDur
               : samples.length / sampleRate;
-          source.start(startAt);
+          const prevNextStartTime = this.nextStartTime;
           this.nextStartTime = startAt + duration;
+          try {
+            source.start(startAt);
+          } catch (err) {
+            if (!settled && myGen === this.generation) {
+              this.nextStartTime = prevNextStartTime;
+            }
+            throw err;
+          }
         } else {
           source.start();
         }
@@ -234,7 +254,7 @@ export class SharedAudioOutput {
   }
 
   async playMpegBase64(b64: string) {
-    const bytes = decodeBase64(b64);
+    const bytes = decodeBase64(b64, MAX_MPEG_BASE64_CHARS);
     if (bytes.byteLength === 0) return;
 
     // Stop any previous HTML audio first so its blob URL and pending promise never leak.
@@ -290,9 +310,9 @@ export class SharedAudioOutput {
         finish(false);
         return;
       }
-      audio.onended = () => finish(true);
-      audio.onerror = () => finish(true);
       try {
+        audio.onended = () => finish(true);
+        audio.onerror = () => finish(true);
         const result = audio.play();
         if (result && typeof (result as Promise<unknown>).catch === "function") {
           (result as Promise<unknown>).catch(() => finish(true));

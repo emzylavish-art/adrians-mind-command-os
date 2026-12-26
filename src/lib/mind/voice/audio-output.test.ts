@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { SharedAudioOutput } from "./audio-output.ts";
+import {
+  MAX_AUDIO_PCM_BYTES,
+  MAX_MPEG_BASE64_CHARS,
+  MAX_PCM_BASE64_CHARS,
+  MAX_QUEUED_AUDIO_SOURCES,
+  SharedAudioOutput,
+} from "./audio-output.ts";
 
 describe("SharedAudioOutput", () => {
   it("interrupt clears playing state without throwing when nothing is queued", () => {
@@ -735,6 +741,173 @@ describe("SharedAudioOutput", () => {
       assert.deepEqual(revoked, ["blob:hostile-mpeg"]);
     } finally {
       globalThis.Audio = prevAudio;
+      URL.createObjectURL = prevCreate;
+      URL.revokeObjectURL = prevRevoke;
+    }
+  });
+
+  it("drops oversized PCM/MPEG payloads and enforces MAX_QUEUED_AUDIO_SOURCES cap (cycle 748)", async () => {
+    const g = globalThis as unknown as { AudioContext?: unknown };
+    const prevCtx = g.AudioContext;
+    const prevAudio = globalThis.Audio;
+    let createBufferCalls = 0;
+    let audioCtorCalls = 0;
+
+    g.AudioContext = class {
+      state = "running";
+      currentTime = 0;
+      destination = {};
+      createBuffer(_ch: number, len: number, sr: number) {
+        createBufferCalls++;
+        return { duration: len / sr, getChannelData: () => new Float32Array(len) };
+      }
+      createBufferSource() {
+        return {
+          buffer: null,
+          onended: null as (() => void) | null,
+          connect() {},
+          disconnect() {},
+          start() {},
+          stop() {},
+        };
+      }
+      close() {
+        return Promise.resolve();
+      }
+    };
+    (globalThis as unknown as { Audio: unknown }).Audio = class {
+      constructor() {
+        audioCtorCalls++;
+      }
+    };
+
+    try {
+      const out = new SharedAudioOutput();
+      await out.playPcm16(new Uint8Array(MAX_AUDIO_PCM_BYTES + 2));
+      await out.playPcm16Base64("A".repeat(MAX_PCM_BASE64_CHARS + 4));
+      await out.playMpegBase64("A".repeat(MAX_MPEG_BASE64_CHARS + 4));
+      assert.equal(createBufferCalls, 0);
+      assert.equal(audioCtorCalls, 0);
+      assert.equal(out.isPlaying, false);
+
+      // Fill queue up to MAX_QUEUED_AUDIO_SOURCES; extra chunk must be dropped without creating a buffer
+      const pending: Promise<void>[] = [];
+      for (let i = 0; i < MAX_QUEUED_AUDIO_SOURCES; i++) {
+        pending.push(out.playPcm16(new Uint8Array(4), { sampleRate: 24000 }));
+      }
+      assert.equal(createBufferCalls, MAX_QUEUED_AUDIO_SOURCES);
+      await out.playPcm16(new Uint8Array(4), { sampleRate: 24000 });
+      assert.equal(createBufferCalls, MAX_QUEUED_AUDIO_SOURCES);
+
+      out.interrupt();
+      await Promise.all(pending);
+      assert.equal(out.isPlaying, false);
+    } finally {
+      g.AudioContext = prevCtx;
+      (globalThis as unknown as { Audio: unknown }).Audio = prevAudio;
+    }
+  });
+
+  it("advances nextStartTime before source.start and tears down cleanly when setup onended/onerror setters throw (cycle 748)", async () => {
+    const g = globalThis as unknown as { AudioContext?: unknown };
+    const prevCtx = g.AudioContext;
+    const prevAudio = globalThis.Audio;
+    const prevCreate = URL.createObjectURL;
+    const prevRevoke = URL.revokeObjectURL;
+    const startedAt: number[] = [];
+    const revoked: string[] = [];
+    let callIdx = 0;
+
+    g.AudioContext = class {
+      state = "running";
+      currentTime = 1.0;
+      destination = {};
+      createBuffer(_ch: number, len: number, sr: number) {
+        return { duration: len / sr, getChannelData: () => new Float32Array(len) };
+      }
+      createBufferSource() {
+        const idx = callIdx++;
+        if (idx === 0) {
+          // Synchronous onended inside source.start must leave nextStartTime reset to 0, not 1.5
+          return {
+            buffer: null,
+            onended: null as (() => void) | null,
+            connect() {},
+            disconnect() {},
+            start(when = 0) {
+              startedAt.push(when);
+              this.onended?.();
+            },
+            stop() {},
+          };
+        }
+        if (idx === 1) {
+          // Second chunk after synchronous finish must start at currentTime (1.0), not stale 1.5
+          return {
+            buffer: null,
+            onended: null as (() => void) | null,
+            connect() {},
+            disconnect() {},
+            start(when = 0) {
+              startedAt.push(when);
+              this.onended?.();
+            },
+            stop() {},
+          };
+        }
+        // Hostile source.onended setter during setup must not leak isPlaying or reject
+        return {
+          buffer: null,
+          set onended(_fn: (() => void) | null) {
+            throw new Error("hostile source setup onended setter");
+          },
+          connect() {},
+          disconnect() {},
+          start() {},
+          stop() {},
+        };
+      }
+      close() {
+        return Promise.resolve();
+      }
+    };
+
+    URL.createObjectURL = () => "blob:hostile-setup";
+    URL.revokeObjectURL = (u: string) => {
+      revoked.push(u);
+    };
+    (globalThis as unknown as { Audio: unknown }).Audio = class {
+      set onended(_fn: (() => void) | null) {
+        throw new Error("hostile audio setup onended setter");
+      }
+      set onerror(_fn: (() => void) | null) {}
+      play() {
+        return Promise.resolve();
+      }
+      pause() {}
+      removeAttribute() {}
+      load() {}
+    };
+
+    try {
+      const out = new SharedAudioOutput();
+      // 12,000 samples @ 24kHz = 0.5s duration
+      await out.playPcm16(new Uint8Array(24_000), { sampleRate: 24000 });
+      await out.playPcm16(new Uint8Array(24_000), { sampleRate: 24000 });
+      assert.deepEqual(startedAt, [1.0, 1.0]);
+      assert.equal(out.isPlaying, false);
+
+      // Hostile setup source.onended setter must resolve and keep isPlaying false
+      await out.playPcm16(new Uint8Array(8), { sampleRate: 24000 });
+      assert.equal(out.isPlaying, false);
+
+      // Hostile setup audio.onended setter must revoke blob URL, resolve, and clear isPlaying
+      await out.playMpegBase64("AAAA");
+      assert.equal(out.isPlaying, false);
+      assert.deepEqual(revoked, ["blob:hostile-setup"]);
+    } finally {
+      g.AudioContext = prevCtx;
+      (globalThis as unknown as { Audio: unknown }).Audio = prevAudio;
       URL.createObjectURL = prevCreate;
       URL.revokeObjectURL = prevRevoke;
     }
