@@ -54,8 +54,14 @@ from pipecat.frames.frames import EndFrame  # noqa: E402
 from pipecat.pipeline.runner import WorkerRunner  # noqa: E402
 
 import loop as wl  # noqa: E402
+from loop_profile import setting  # noqa: E402
 from ws_server import RESAMPLER_BACKEND, build_ws_worker, resample_pcm16_mono  # noqa: E402
 
+
+
+def _stt_model_name() -> str:
+    """Whisper model the loop actually loads (profile or env), for honest reporting."""
+    return setting("VS_WHISPER_MODEL").strip() or "tiny.en"
 
 def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -670,9 +676,11 @@ def main() -> int:
     )
     out = {
         "probe": "whisper_loop_ws_hands_free",
+        "loop_profile": os.environ.get("VS_WHISPER_LOOP_PROFILE", "default"),
+        "stt_model": _stt_model_name(),
         "scope_honesty": (
             "Loopback 127.0.0.1 WebSocket in mode='whisper_loop' with hands_free=True and "
-            "real local CPU models (Silero VAD, faster-whisper tiny.en, llama.cpp Qwen2.5-0.5B, "
+            f"real local CPU models (Silero VAD, faster-whisper {_stt_model_name()}, llama.cpp Qwen2.5-0.5B, "
             "Piper en_US-lessac-low); 3G network RTT/jitter/loss and reverberant room echo "
             "coupling simulated client-side."
         ),

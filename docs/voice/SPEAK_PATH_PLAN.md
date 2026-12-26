@@ -6774,3 +6774,11 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - v2v probe now reports model/spec keys in resolved_settings.
 - Tests: 2 new (profile values + reaches FasterWhisperSTT); whisper_loop suite 243 pass, probe tests 18 pass.
 - Real local run (no key, not live mic), JFK clip, VS_WHISPER_LOOP_PROFILE=accurate with no model/spec env, hangover 200, 5 paced runs: end-of-speech→first-audio p50 429.5 ms / max 485.9 ms; STT p50 185.4 ms; WER 0/10 on all warm and cold runs; cold p50 453.5 ms; first turn 555.3 ms; barge-in→TTS stop p50 0.6 ms, 0 chunks after; spec hits/reused 1 per run. Raw: docs/voice/probe-runs/cycle780_v2v_accurate.out.
+
+### Cycle 781 (20261226T224608Z) — hands-free WS probe under the `accurate` profile; honest model reporting
+- Fixed `whisper_loop_ws_hands_free_probe.py`: scope_honesty hard-coded "faster-whisper tiny.en" even when a profile/env loaded base.en. It now reports the resolved model via `setting("VS_WHISPER_MODEL")` and adds top-level `loop_profile` / `stt_model` fields.
+- Real local runs (loopback WS, real CPU models, simulated 3G + reverb; not a live mic or radio link), 3G 8 kHz reverb case:
+  - fast (tiny.en), 1 run: passed; t1 "And so my fellow Americans!"; 1 acoustic barge-in; post-turn-2 interrupts 0.
+  - accurate (base.en, spec120 promote), 3 runs: passed 2/3. Failing run: 3 acoustic barge-ins, 3 STT finals, 2 interrupts after turn 2 (spurious). t1 was "And so my fellow America!" in all 3 runs, so base.en does NOT fix the 8 kHz plural drop. 16 kHz case passed every run (accurate run 1: t1 STT-final→first WS audio 352.91 ms, barge-in 184.6 ms, 0 frames after).
+- Conclusion: keep `accurate` for wideband only; the 3G flag stays open and now includes an intermittent spurious post-turn-2 barge-in under accurate.
+- Raw: docs/voice/probe-runs/cycle781_hf_{fast,accurate_1,accurate_2,accurate_3}.out.
