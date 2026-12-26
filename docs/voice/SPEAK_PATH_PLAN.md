@@ -5691,3 +5691,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test src/lib/mind/voice-live/live-session.test.ts`: **26 passed** (1 suite, 0 failures, 416.5 ms).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 596.7 ms, `pipecat_ws`: 19.5 ms, `whisper_loop`: 3.0 ms, `xai_realtime`: 3.9 ms, `whisper_loop_fast`: 92.5 ms).
 - **Honest scope note**: Cycle 711 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 54.3% < 90%; not pushed).
+
+### Cycle 712 (20261226T051628Z) — Full Cross-Suite Regression Sweep + Harden `ws_server.py` Inbound Bounds & Callback Isolation
+- **Changes**:
+  - Ran a full cross-suite Node + Python speak-path regression sweep across all `src/lib/mind/voice/*.test.ts` (304/304 pass), `src/lib/mind/voice-live/*.test.ts` (237/237 pass, including live loopback `pipecat-session.test.ts` 38/38 and `transport-selector.test.ts` 62/62), `scripts/voice/voice-scripts.test.mjs` + `voice-shell-scripts.test.mjs` (23/23 pass), and Python `pytest server/pipecat scripts/voice` (exit 0), confirming zero frozen-object or hardening regressions.
+  - `server/pipecat/ws_server.py`:
+    - Added server-side inbound wire bounds aligned with `pipecat-session.ts`: `_MAX_INBOUND_PCM_BYTES = 1_048_576`, `_MAX_INBOUND_JSON_CHARS = 65_536`, `_MAX_TEXT_CHARS = 32_768`, `_MAX_BARGEIN_ID_CHARS = 256`, `_MAX_USER_ID_CHARS = 128`, `_MAX_TIMESTAMP_CHARS = 64`.
+    - Hardened `RawPcmSpeakSerializer.deserialize()` to reject oversized binary PCM frames before resampling and oversized JSON strings before `json.loads()`, bound `text` length, fall back safely on oversized `user_id`/`timestamp`, and clear oversized `bargein` `id` without blocking instant `InterruptionFrame` dispatch.
+    - Hardened `RawPcmSpeakSerializer.serialize()` and `deserialize()` with single-read captures (`output_sample_rate`, `input_sample_rate`, `on_audio_out`, `on_interruption`, `on_wire_config`, `get_mode`) and `try/except Exception` isolation so throwing hooks never drop outbound PCM audio, barge-in acks, `wire.config` acks, or runtime mode switches.
+    - Hardened `SpeakStateForwarder.record()` to copy `event` before invoking `_emit` on a separate copy inside `try/except Exception`, so mutating or throwing `_emit` callbacks cannot corrupt `_last_mode_event` or drop queued Speak State events.
+  - `server/pipecat/test_ws_server.py`:
+    - Added `test_cycle712_serializer_bounds_and_callback_isolation` covering oversized binary PCM / JSON / text / user_id / timestamp / barge-in ID guards, throwing serializer hooks, and mutating/throwing `SpeakStateForwarder._emit`.
+- **Tests & verification**:
+  - `server/pipecat/.venv/bin/python -m pytest server/pipecat/test_ws_server.py -q`: **64 passed** (0 failures, 48.07 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 405.3 ms, `pipecat_ws`: 10.3 ms, `whisper_loop`: 2.2 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 51.8 ms).
+- **Honest scope note**: Cycle 712 verification ran locally on Node unit/loopback suites, Python pytest suites, and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 54.5% < 90%; not pushed).

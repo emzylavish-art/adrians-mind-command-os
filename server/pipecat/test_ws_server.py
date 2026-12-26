@@ -4619,3 +4619,81 @@ def test_cycle686_ws_interruption_clears_monitor_and_forwarder_guards(monkeypatc
         assert fwd._pending == []
 
     asyncio.run(_run())
+
+
+def test_cycle712_serializer_bounds_and_callback_isolation():
+    """Cycle 712: RawPcmSpeakSerializer enforces inbound wire bounds and isolates throwing hooks,
+    and SpeakStateForwarder.record() isolates throwing or mutating _emit callbacks."""
+    import ws_server as ws_mod
+
+    async def _run():
+        ser = RawPcmSpeakSerializer(input_sample_rate=16000, output_sample_rate=16000)
+
+        # 1. Oversized inbound binary PCM and JSON payloads are rejected before resampling/parsing
+        assert await ser.deserialize(b"\x01\x00" * ((ws_mod._MAX_INBOUND_PCM_BYTES // 2) + 1)) is None
+        exact_pcm = await ser.deserialize(b"\x01\x00" * 160)
+        assert isinstance(exact_pcm, InputAudioRawFrame)
+        assert await ser.deserialize("{" + (" " * ws_mod._MAX_INBOUND_JSON_CHARS) + "}") is None
+
+        # 2. Text payload length bound and user_id/timestamp fallback on oversized fields
+        too_long = json.dumps({"type": "text", "text": "a" * (ws_mod._MAX_TEXT_CHARS + 1)})
+        assert await ser.deserialize(too_long) is None
+        ok_txt = await ser.deserialize(
+            json.dumps(
+                {
+                    "type": "text",
+                    "text": "hello bounded",
+                    "user_id": "u" * (ws_mod._MAX_USER_ID_CHARS + 10),
+                    "timestamp": "t" * (ws_mod._MAX_TIMESTAMP_CHARS + 10),
+                }
+            )
+        )
+        assert isinstance(ok_txt, TranscriptionFrame)
+        assert ok_txt.text == "hello bounded"
+        assert ok_txt.user_id == "ws-user"
+        assert len(ok_txt.timestamp) <= ws_mod._MAX_TIMESTAMP_CHARS
+
+        # 3. Oversized bargein id still fires instant InterruptionFrame without bloating pending IDs
+        huge_bid = "b" * (ws_mod._MAX_BARGEIN_ID_CHARS + 5)
+        inter_huge = await ser.deserialize(json.dumps({"type": "bargein", "id": huge_bid}))
+        assert isinstance(inter_huge, InterruptionFrame)
+        assert inter_huge.metadata.get("bargein_id") == ""
+        assert ser._pending_bargein_ids == []
+
+        # 4. Throwing hooks do not drop outbound PCM, barge-in ack, wire.config ack, or mode switch
+        def _boom(*_args, **_kwargs):
+            raise RuntimeError("hostile hook")
+
+        ser.on_audio_out = _boom
+        ser.on_interruption = _boom
+        ser.on_wire_config = _boom
+        ser.get_mode = _boom
+
+        out_pcm = await ser.serialize(
+            OutputAudioRawFrame(audio=b"\x01\x00" * 160, sample_rate=16000, num_channels=1)
+        )
+        assert isinstance(out_pcm, bytes) and len(out_pcm) == 320
+
+        out_inter = await ser.serialize(InterruptionFrame())
+        assert isinstance(out_inter, str) and json.loads(out_inter)["type"] == "interrupted"
+
+        wire_ack = await ser.deserialize(json.dumps({"type": "wire.config", "sample_rate": 8000}))
+        assert isinstance(wire_ack, OutputTransportMessageUrgentFrame)
+        assert wire_ack.message == {"type": "wire.config", "sample_rate": 8000}
+
+        mode_inter = await ser.deserialize(json.dumps({"type": "pipeline.mode", "mode": "whisper_loop"}))
+        assert isinstance(mode_inter, InterruptionFrame)
+        assert mode_inter.metadata.get("mode") == "whisper_loop"
+
+        # 5. SpeakStateForwarder.record() isolates throwing & mutating _emit callbacks
+        def _mutating_throwing_emit(ev: dict) -> None:
+            ev["type"] = "corrupted"
+            ev["mode"] = "corrupted"
+            raise RuntimeError("emit failed")
+
+        fwd = ws_mod.SpeakStateForwarder(emit=_mutating_throwing_emit)
+        fwd.record({"type": "pipeline.mode", "mode": "pipecat"})
+        assert fwd._last_mode_event == {"type": "pipeline.mode", "mode": "pipecat"}
+        assert fwd._pending == [{"type": "pipeline.mode", "mode": "pipecat"}]
+
+    asyncio.run(_run())

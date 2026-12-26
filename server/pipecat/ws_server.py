@@ -84,6 +84,12 @@ from speak_state_bridge import PIPELINE_MODES, SpeakStateBridge  # noqa: E402
 _MAX_PENDING_BARGEIN_IDS = 64
 _MAX_PENDING_SPEAK_EVENTS = 256
 _MAX_RESAMPLE_OUT_SAMPLES = 16000 * 600
+_MAX_INBOUND_PCM_BYTES = 1_048_576
+_MAX_INBOUND_JSON_CHARS = 65_536
+_MAX_TEXT_CHARS = 32_768
+_MAX_BARGEIN_ID_CHARS = 256
+_MAX_USER_ID_CHARS = 128
+_MAX_TIMESTAMP_CHARS = 64
 
 
 def _is_pos_int(val: Any) -> bool:
@@ -266,32 +272,41 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 raw = raw[:usable]
             raw_sr = getattr(frame, "sample_rate", None)
             frame_sr = raw_sr if _is_pos_int(raw_sr) else self.pipeline_sample_rate
+            out_sr = self.output_sample_rate
             wire_raw = raw
             if (
-                self.output_sample_rate
+                out_sr
                 and frame_sr
-                and frame_sr != self.output_sample_rate
+                and frame_sr != out_sr
                 and ch == 1
             ):
-                wire_raw = resample_pcm16_mono(raw, frame_sr, self.output_sample_rate)
+                wire_raw = resample_pcm16_mono(raw, frame_sr, out_sr)
                 if not wire_raw:
                     return None
-            if callable(self.on_audio_out):
-                if wire_raw is not raw and self.output_sample_rate:
-                    # Feed EchoCancelIn's PlaybackRef the bandlimited wire-equivalent waveform
-                    # (matching deserialize's wire->pipeline resample) so narrowband 8 kHz echo
-                    # cancellation is not biased by out-of-band >4 kHz energy never sent on wire.
-                    ref_raw = resample_pcm16_mono(
-                        wire_raw, self.output_sample_rate, self.pipeline_sample_rate
-                    )
-                    if ref_raw:
-                        self.on_audio_out(ref_raw, self.pipeline_sample_rate)
-                else:
-                    self.on_audio_out(raw, frame_sr)
+            on_audio_out = self.on_audio_out
+            if callable(on_audio_out):
+                try:
+                    if wire_raw is not raw and out_sr:
+                        # Feed EchoCancelIn's PlaybackRef the bandlimited wire-equivalent waveform
+                        # (matching deserialize's wire->pipeline resample) so narrowband 8 kHz echo
+                        # cancellation is not biased by out-of-band >4 kHz energy never sent on wire.
+                        ref_raw = resample_pcm16_mono(
+                            wire_raw, out_sr, self.pipeline_sample_rate
+                        )
+                        if ref_raw:
+                            on_audio_out(ref_raw, self.pipeline_sample_rate)
+                    else:
+                        on_audio_out(raw, frame_sr)
+                except Exception:
+                    pass
             return wire_raw
         if isinstance(frame, InterruptionFrame):
-            if callable(self.on_interruption):
-                self.on_interruption()
+            on_interruption = self.on_interruption
+            if callable(on_interruption):
+                try:
+                    on_interruption()
+                except Exception:
+                    pass
             meta = getattr(frame, "metadata", None)
             src = meta.get("source") if isinstance(meta, dict) else None
             if src == "disconnect":
@@ -326,7 +341,7 @@ class RawPcmSpeakSerializer(FrameSerializer):
     async def deserialize(self, data: str | bytes) -> Frame | None:
         if isinstance(data, (bytes, bytearray, memoryview)):
             raw = _safe_bytes(data)
-            if not raw:
+            if not raw or len(raw) > _MAX_INBOUND_PCM_BYTES:
                 return None
             step = 2 * self.input_channels
             usable = len(raw) - (len(raw) % step)
@@ -334,9 +349,10 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 return None
             if usable != len(raw):
                 raw = raw[:usable]
+            in_sr = self.input_sample_rate
             out_sr = self.pipeline_sample_rate
-            if self.input_sample_rate != out_sr and self.input_channels == 1:
-                raw = resample_pcm16_mono(raw, self.input_sample_rate, out_sr)
+            if in_sr != out_sr and self.input_channels == 1:
+                raw = resample_pcm16_mono(raw, in_sr, out_sr)
                 if not raw:
                     return None
             return InputAudioRawFrame(
@@ -345,6 +361,8 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 num_channels=self.input_channels,
             )
         if isinstance(data, str):
+            if len(data) > _MAX_INBOUND_JSON_CHARS:
+                return None
             try:
                 msg = json.loads(data)
             except (json.JSONDecodeError, RecursionError):
@@ -362,6 +380,8 @@ class RawPcmSpeakSerializer(FrameSerializer):
                     bid_s = str(bid)
                 else:
                     bid_s = ""
+                if len(bid_s) > _MAX_BARGEIN_ID_CHARS:
+                    bid_s = ""
                 if bid_s:
                     if len(self._pending_bargein_ids) >= _MAX_PENDING_BARGEIN_IDS:
                         self._pending_bargein_ids.pop(0)
@@ -374,7 +394,15 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 new_mode = msg.get("mode")
                 if not isinstance(new_mode, str) or new_mode not in PIPELINE_MODES:
                     return None
-                current_mode = self.get_mode() if callable(self.get_mode) else None
+                get_mode = self.get_mode
+                current_mode: str | None = None
+                if callable(get_mode):
+                    try:
+                        cm = get_mode()
+                        if isinstance(cm, str):
+                            current_mode = cm
+                    except Exception:
+                        current_mode = None
                 if (
                     self._pending_mode is not None
                     and current_mode == self._pending_mode
@@ -405,8 +433,12 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 changed = (self.input_sample_rate != sr) or (effective_out_sr != sr)
                 self.input_sample_rate = sr
                 self.output_sample_rate = sr
-                if changed and callable(self.on_wire_config):
-                    self.on_wire_config(sr)
+                on_wire_config = self.on_wire_config
+                if changed and callable(on_wire_config):
+                    try:
+                        on_wire_config(sr)
+                    except Exception:
+                        pass
                 wire_frame = OutputTransportMessageUrgentFrame(
                     message={"type": "wire.config", "sample_rate": sr}
                 )
@@ -417,16 +449,18 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 if not isinstance(raw_text, str):
                     return None
                 text = raw_text.strip()
-                if not text:
+                if not text or len(text) > _MAX_TEXT_CHARS:
                     return None
                 raw_ts = msg.get("timestamp")
+                ts_clean = raw_ts.strip() if isinstance(raw_ts, str) else ""
                 ts = (
-                    raw_ts.strip()
-                    if isinstance(raw_ts, str) and raw_ts.strip()
+                    ts_clean
+                    if ts_clean and len(ts_clean) <= _MAX_TIMESTAMP_CHARS
                     else datetime.datetime.now(datetime.timezone.utc).isoformat()
                 )
                 raw_uid = msg.get("user_id")
-                uid = raw_uid.strip() if isinstance(raw_uid, str) and raw_uid.strip() else "ws-user"
+                uid_clean = raw_uid.strip() if isinstance(raw_uid, str) else ""
+                uid = uid_clean if uid_clean and len(uid_clean) <= _MAX_USER_ID_CHARS else "ws-user"
                 return TranscriptionFrame(
                     text=text,
                     user_id=uid,
@@ -463,9 +497,13 @@ class SpeakStateForwarder(FrameProcessor):
     def record(self, event: dict[str, Any]) -> None:
         if not isinstance(event, dict):
             return
-        if callable(self._emit):
-            self._emit(event)
         ev_copy = dict(event)
+        emit = self._emit
+        if callable(emit):
+            try:
+                emit(dict(ev_copy))
+            except Exception:
+                pass
         if ev_copy.get("type") == "pipeline.mode":
             self._last_mode_event = dict(ev_copy)
         if len(self._pending) >= _MAX_PENDING_SPEAK_EVENTS:
