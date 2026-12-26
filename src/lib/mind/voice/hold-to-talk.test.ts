@@ -338,4 +338,85 @@ describe("hold-to-talk Space", () => {
     assert.doesNotThrow(() => ctl.dispose());
     assert.equal(ctl.isHolding(), false);
   });
+
+  it("guards hostile event/DOM getters, re-entrant isListening() cancellation, and backward clock jumps (Cycle 696)", async () => {
+    const hostileEvent = {} as KeyboardEvent;
+    Object.defineProperty(hostileEvent, "isComposing", {
+      get() {
+        throw new Error("hostile isComposing");
+      },
+    });
+    assert.equal(shouldBeginHoldToTalk(hostileEvent), false);
+    assert.equal(shouldToggleVoiceShortcut(hostileEvent as unknown as Parameters<typeof shouldToggleVoiceShortcut>[0]), false);
+
+    const hostileDoc = {};
+    Object.defineProperty(hostileDoc, "querySelector", {
+      get() {
+        throw new Error("hostile querySelector");
+      },
+    });
+    assert.equal(isVoiceModalOpen(hostileDoc as unknown as Document), false);
+
+    const hostileTarget = {};
+    Object.defineProperty(hostileTarget, "closest", {
+      get() {
+        throw new Error("hostile closest");
+      },
+    });
+    Object.defineProperty(hostileTarget, "getAttribute", {
+      get() {
+        throw new Error("hostile getAttribute");
+      },
+    });
+    assert.equal(isHoldToTalkBlockedTarget(hostileTarget as unknown as EventTarget), false);
+
+    // Re-entrant release inside isListening() must not call start()
+    let started = 0;
+    let t = 1000;
+    const ctl = createHoldToTalkController({
+      start: () => {
+        started += 1;
+      },
+      stop: () => {},
+      isListening: () => {
+        ctl.onBlurOrHide();
+        return false;
+      },
+      now: () => t,
+      thresholdMs: 20,
+      getDocument: () => null,
+    });
+    const target = { tagName: "DIV", getAttribute: () => null, closest: () => null } as unknown as EventTarget;
+    ctl.onKeyDown({ key: " ", repeat: false, target } as unknown as KeyboardEvent);
+    t = 1030;
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(started, 0);
+    assert.equal(ctl.isHolding(), false);
+    ctl.dispose();
+
+    // Backward clock jump clamps retry delay instead of scheduling a massive timeout
+    let jumpStarts = 0;
+    let clockCalls = 0;
+    const jumpCtl = createHoldToTalkController({
+      start: () => {
+        jumpStarts += 1;
+      },
+      stop: () => {},
+      isListening: () => false,
+      now: () => {
+        clockCalls += 1;
+        if (clockCalls === 1) return 5000;
+        if (clockCalls === 2) return 1000; // -4000ms backward NTP jump
+        return 5050;
+      },
+      thresholdMs: 20,
+      getDocument: () => null,
+    });
+    jumpCtl.onKeyDown({ key: " ", repeat: false, target } as unknown as KeyboardEvent);
+    await new Promise((r) => setTimeout(r, 70));
+    assert.equal(jumpStarts, 1);
+    assert.equal(jumpCtl.isHolding(), true);
+    jumpCtl.dispose();
+  });
+
 });

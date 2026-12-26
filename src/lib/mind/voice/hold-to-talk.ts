@@ -49,8 +49,8 @@ function tagNameOf(target: EventTarget | null): string {
 }
 
 function roleOf(el: { getAttribute?: (name: string) => string | null }): string {
-  if (typeof el.getAttribute !== "function") return "";
   try {
+    if (typeof el.getAttribute !== "function") return "";
     const raw = el.getAttribute("role");
     return typeof raw === "string" ? raw.trim().toLowerCase() : "";
   } catch {
@@ -65,8 +65,9 @@ function roleOf(el: { getAttribute?: (name: string) => string | null }): string 
 export function isVoiceModalOpen(doc: {
   querySelector?: (selectors: string) => unknown;
 } | null = typeof document !== "undefined" ? document : null): boolean {
-  if (!doc || typeof doc.querySelector !== "function") return false;
+  if (!doc || typeof doc !== "object") return false;
   try {
+    if (typeof doc.querySelector !== "function") return false;
     return Boolean(
       doc.querySelector("[aria-modal='true'], [role='dialog'], [role='alertdialog']"),
     );
@@ -76,8 +77,16 @@ export function isVoiceModalOpen(doc: {
 }
 
 /** Space must not fire hold-to-talk on editables, buttons/links, ARIA widgets, or inside modals. */
+function safeIsEditableTarget(target: EventTarget | null): boolean {
+  try {
+    return isEditableKeyboardTarget(target);
+  } catch {
+    return false;
+  }
+}
+
 export function isHoldToTalkBlockedTarget(target: EventTarget | null): boolean {
-  if (isEditableKeyboardTarget(target)) return true;
+  if (safeIsEditableTarget(target)) return true;
   const tag = tagNameOf(target);
   if (tag === "BUTTON" || tag === "A" || tag === "SUMMARY") return true;
   if (!target || typeof target !== "object") return false;
@@ -93,12 +102,12 @@ export function isHoldToTalkBlockedTarget(target: EventTarget | null): boolean {
   }
   const ownRole = roleOf(el);
   if (ownRole && BLOCKED_ROLE_SET.has(ownRole)) return true;
-  if (typeof el.closest === "function") {
-    try {
-      if (el.closest(HOLD_TO_TALK_BLOCKED_CLOSEST)) return true;
-    } catch {
-      /* ignore */
+  try {
+    if (typeof el.closest === "function" && el.closest(HOLD_TO_TALK_BLOCKED_CLOSEST)) {
+      return true;
     }
+  } catch {
+    /* ignore hostile getter or invalid selector */
   }
   return false;
 }
@@ -133,21 +142,41 @@ export function shouldBeginHoldToTalk(
   doc?: { querySelector?: (selectors: string) => unknown } | null,
 ): boolean {
   if (!event || typeof event !== "object") return false;
-  if (event.isComposing) return false;
+  let isComposing = false;
+  let repeat = false;
+  let ctrlKey = false;
+  let metaKey = false;
+  let altKey = false;
+  let shiftKey = false;
+  let key = "";
+  let target: EventTarget | null = null;
+  try {
+    isComposing = Boolean(event.isComposing);
+    repeat = Boolean(event.repeat);
+    ctrlKey = Boolean(event.ctrlKey);
+    metaKey = Boolean(event.metaKey);
+    altKey = Boolean(event.altKey);
+    shiftKey = Boolean(event.shiftKey);
+    key = typeof event.key === "string" ? event.key : "";
+    target = event.target ?? null;
+  } catch {
+    return false;
+  }
+  if (isComposing) return false;
   if (matchesVoiceToggleShortcut({
-    key: event.key,
-    shiftKey: !!event.shiftKey,
-    ctrlKey: !!event.ctrlKey,
-    metaKey: !!event.metaKey,
-    altKey: event.altKey,
+    key,
+    shiftKey,
+    ctrlKey,
+    metaKey,
+    altKey,
   })) {
     return false;
   }
   if (!isHoldToTalkSpaceKey(event)) return false;
-  if (event.repeat) return false;
-  if (event.ctrlKey || event.metaKey || event.altKey) return false;
+  if (repeat) return false;
+  if (ctrlKey || metaKey || altKey) return false;
   if (isVoiceModalOpen(doc)) return false;
-  if (isHoldToTalkBlockedTarget(event.target ?? null)) return false;
+  if (isHoldToTalkBlockedTarget(target)) return false;
   return true;
 }
 
@@ -184,9 +213,33 @@ export function shouldToggleVoiceShortcut(
   doc?: { querySelector?: (selectors: string) => unknown } | null,
 ): boolean {
   if (!event || typeof event !== "object") return false;
-  if (event.repeat || event.isComposing) return false;
-  if (!matchesVoiceToggleShortcut(event)) return false;
-  if (isEditableKeyboardTarget(event.target ?? null)) return false;
+  let repeat = false;
+  let isComposing = false;
+  let target: EventTarget | null = null;
+  let normalized: {
+    key: string;
+    shiftKey: boolean;
+    ctrlKey: boolean;
+    metaKey: boolean;
+    altKey: boolean;
+  };
+  try {
+    repeat = Boolean(event.repeat);
+    isComposing = Boolean(event.isComposing);
+    target = event.target ?? null;
+    normalized = {
+      key: typeof event.key === "string" ? event.key : "",
+      shiftKey: Boolean(event.shiftKey),
+      ctrlKey: Boolean(event.ctrlKey),
+      metaKey: Boolean(event.metaKey),
+      altKey: Boolean(event.altKey),
+    };
+  } catch {
+    return false;
+  }
+  if (repeat || isComposing) return false;
+  if (!matchesVoiceToggleShortcut(normalized)) return false;
+  if (safeIsEditableTarget(target)) return false;
   if (isVoiceModalOpen(doc)) return false;
   return true;
 }
@@ -213,14 +266,33 @@ export function createHoldToTalkController(input: {
   thresholdMs?: number;
   getDocument?: () => { querySelector?: (selectors: string) => unknown } | null;
 }): HoldToTalkController {
-  const now = input.now ?? (() => Date.now());
+  const safeInput = input && typeof input === "object" ? input : null;
+  const readOpt = <T>(fn: () => T, fallback: T): T => {
+    try {
+      return fn();
+    } catch {
+      return fallback;
+    }
+  };
+  const startFn = readOpt(() => (typeof safeInput?.start === "function" ? safeInput.start : null), null);
+  const stopFn = readOpt(() => (typeof safeInput?.stop === "function" ? safeInput.stop : null), null);
+  const isListeningFn = readOpt(() => (typeof safeInput?.isListening === "function" ? safeInput.isListening : null), null);
+  const now = readOpt(
+    () => (typeof safeInput?.now === "function" ? safeInput.now : () => Date.now()),
+    () => Date.now(),
+  );
+  const rawThreshold = readOpt(() => safeInput?.thresholdMs, undefined);
   const threshold =
-    typeof input.thresholdMs === "number" && Number.isFinite(input.thresholdMs)
-      ? Math.min(60_000, Math.max(0, input.thresholdMs))
+    typeof rawThreshold === "number" && Number.isFinite(rawThreshold)
+      ? Math.min(60_000, Math.max(0, rawThreshold))
       : HOLD_TO_TALK_TAP_THRESHOLD_MS;
-  const getDocument =
-    input.getDocument ??
-    (() => (typeof document !== "undefined" ? document : null));
+  const getDocument = readOpt(
+    () =>
+      typeof safeInput?.getDocument === "function"
+        ? safeInput.getDocument
+        : () => (typeof document !== "undefined" ? document : null),
+    () => (typeof document !== "undefined" ? document : null),
+  );
   let downAt: number | null = null;
   let armed = false;
   let holdStarted = false;
@@ -244,20 +316,21 @@ export function createHoldToTalkController(input: {
   };
 
   const safeStop = () => {
+    if (!stopFn) return;
     try {
-      input.stop();
+      stopFn();
     } catch {
       /* ignore teardown throw */
     }
   };
 
   const safePreventDefault = (event: KeyboardEvent) => {
-    if (typeof event.preventDefault === "function") {
-      try {
+    try {
+      if (event && typeof event.preventDefault === "function") {
         event.preventDefault();
-      } catch {
-        /* ignore synthetic event throw */
       }
+    } catch {
+      /* ignore synthetic event throw */
     }
   };
 
@@ -298,7 +371,9 @@ export function createHoldToTalkController(input: {
       if (!heldLongEnough(downAt, downAt + elapsed, threshold)) {
         const remaining = threshold - elapsed;
         if (retriesLeft > 0 && Number.isFinite(remaining) && remaining > 0) {
-          scheduleCheck(Math.max(1, Math.ceil(remaining)), retriesLeft - 1);
+          const maxRetryDelay = Math.max(1, Math.ceil(threshold));
+          const nextDelay = Math.min(maxRetryDelay, Math.max(1, Math.ceil(remaining)));
+          scheduleCheck(nextDelay, retriesLeft - 1);
           return;
         }
         cancelPending();
@@ -312,13 +387,24 @@ export function createHoldToTalkController(input: {
         return;
       }
       try {
-        if (input.isListening()) {
+        if (isListeningFn && isListeningFn()) {
+          cancelPending();
+          holdStarted = false;
+          return;
+        }
+        // Re-check in case isListening() re-entrantly triggered release/blur/dispose.
+        if (disposed || !armed) {
+          cancelPending();
+          holdStarted = false;
+          return;
+        }
+        if (!startFn) {
           cancelPending();
           holdStarted = false;
           return;
         }
         holdStarted = true;
-        input.start();
+        startFn();
       } catch {
         cancelPending();
         holdStarted = false;

@@ -2,6 +2,8 @@
 
 const CONTROL_CHARS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/g;
 
+let fallbackIdSeq = 0;
+
 export type VoiceChatMessage = {
   id: string;
   role: "user" | "assistant";
@@ -15,6 +17,26 @@ function cleanTurnText(value: unknown): string {
   return value.replace(CONTROL_CHARS_RE, "").trim();
 }
 
+function safeReadField<T>(fn: () => T, fallback: T): T {
+  try {
+    return fn();
+  } catch {
+    return fallback;
+  }
+}
+
+function generateFallbackId(): string {
+  try {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return crypto.randomUUID();
+    }
+  } catch {
+    /* fall back to monotonic id */
+  }
+  fallbackIdSeq = (fallbackIdSeq + 1) % 1_000_000;
+  return `voice-${Date.now()}-${fallbackIdSeq}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export function buildVoiceChatTurn(input: {
   userText: string;
   assistantText: string;
@@ -23,28 +45,38 @@ export function buildVoiceChatTurn(input: {
   idFactory?: () => string;
 }): { user: VoiceChatMessage; assistant: VoiceChatMessage } | null {
   if (!input || typeof input !== "object") return null;
-  const userText = cleanTurnText(input.userText);
-  const assistantText = cleanTurnText(input.assistantText);
+  const userText = cleanTurnText(safeReadField(() => input.userText, ""));
+  const assistantText = cleanTurnText(safeReadField(() => input.assistantText, ""));
   if (!userText || !assistantText) return null;
-  const cleanNowIso = cleanTurnText(input.nowIso);
+  const cleanNowIso = cleanTurnText(safeReadField(() => input.nowIso, ""));
   const at = cleanNowIso || new Date().toISOString();
-  const cleanModel = cleanTurnText(input.model);
+  const cleanModel = cleanTurnText(safeReadField(() => input.model, ""));
   const model = cleanModel || "voice-direct";
-  const nextId = (): string => {
-    if (typeof input.idFactory === "function") {
+  const idFactory = safeReadField(
+    () => (typeof input.idFactory === "function" ? input.idFactory : undefined),
+    undefined,
+  );
+  const nextId = (avoid?: string): string => {
+    if (idFactory) {
       try {
-        const cleaned = cleanTurnText(input.idFactory());
-        if (cleaned) return cleaned;
+        const cleaned = cleanTurnText(idFactory());
+        if (cleaned && cleaned !== avoid) return cleaned;
       } catch {
-        /* fall back to randomUUID */
+        /* fall back to generated UUID */
       }
     }
-    return crypto.randomUUID();
+    let generated = generateFallbackId();
+    if (generated === avoid) {
+      generated = `${generated}-2`;
+    }
+    return generated;
   };
+  const userId = nextId();
+  const assistantId = nextId(userId);
   return {
-    user: { id: nextId(), role: "user", content: userText, at },
+    user: { id: userId, role: "user", content: userText, at },
     assistant: {
-      id: nextId(),
+      id: assistantId,
       role: "assistant",
       content: assistantText,
       at,
@@ -58,5 +90,7 @@ export function pcm16MonoDurationMs(byteLength: number, sampleRate: number): num
   if (!Number.isFinite(byteLength) || !Number.isFinite(sampleRate)) return 0;
   if (byteLength <= 0 || sampleRate <= 0) return 0;
   const samples = Math.floor(byteLength / 2);
-  return Math.round((samples / sampleRate) * 1000);
+  const ms = Math.round((samples / sampleRate) * 1000);
+  if (!Number.isFinite(ms) || ms < 0) return 0;
+  return ms;
 }

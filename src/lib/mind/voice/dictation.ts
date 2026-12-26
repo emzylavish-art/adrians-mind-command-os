@@ -8,6 +8,16 @@ export type DictationRecorder = {
   stream: MediaStream | null;
 };
 
+const MAX_STOP_TIMEOUT_MS = 600_000;
+
+function safeReadOption<T>(fn: () => T, fallback: T): T {
+  try {
+    return fn();
+  } catch {
+    return fallback;
+  }
+}
+
 export function preferredDictationMime(): string {
   if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
     return "audio/webm";
@@ -43,14 +53,28 @@ export async function blobToBase64(blob: Blob): Promise<string> {
     /* fall back to arrayBuffer() */
   }
   const buffer = await blob.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
-  if (bytes.length === 0) return "";
-  let binary = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  let bytes: Uint8Array;
+  if (buffer instanceof ArrayBuffer) {
+    bytes = new Uint8Array(buffer);
+  } else if (ArrayBuffer.isView(buffer)) {
+    bytes = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  } else {
+    return "";
   }
-  return btoa(binary);
+  if (bytes.length === 0) return "";
+  if (typeof btoa === "function") {
+    let binary = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  }
+  const BufferCtor = (globalThis as { Buffer?: { from: (data: Uint8Array) => { toString: (enc: string) => string } } }).Buffer;
+  if (BufferCtor && typeof BufferCtor.from === "function") {
+    return BufferCtor.from(bytes).toString("base64");
+  }
+  return "";
 }
 
 /**
@@ -62,8 +86,27 @@ export async function createDictationRecorder(options?: {
   mimeType?: string;
   stopTimeoutMs?: number;
 }): Promise<DictationRecorder> {
+  const customGetUserMedia = safeReadOption(
+    () => (options && typeof options === "object" && typeof options.getUserMedia === "function" ? options.getUserMedia : undefined),
+    undefined,
+  );
+  const requestedMime = safeReadOption(
+    () => (options && typeof options === "object" && typeof options.mimeType === "string" ? options.mimeType.trim() : ""),
+    "",
+  );
+  const rawStopTimeoutMs = safeReadOption(
+    () => (options && typeof options === "object" ? options.stopTimeoutMs : undefined),
+    undefined,
+  );
+  const stopTimeoutMs =
+    typeof rawStopTimeoutMs === "number" &&
+    Number.isFinite(rawStopTimeoutMs) &&
+    rawStopTimeoutMs > 0
+      ? Math.min(MAX_STOP_TIMEOUT_MS, Math.max(1, Math.trunc(rawStopTimeoutMs)))
+      : 5_000;
+
   const getUserMedia =
-    options?.getUserMedia ??
+    customGetUserMedia ??
     ((constraints: MediaStreamConstraints) => {
       if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
         return Promise.reject(new Error("Microphone access is not available in this browser."));
@@ -78,9 +121,11 @@ export async function createDictationRecorder(options?: {
 
   const stopTracks = () => {
     try {
-      for (const track of stream.getTracks()) {
+      const tracks = stream.getTracks();
+      if (!tracks || typeof (tracks as Iterable<MediaStreamTrack>)[Symbol.iterator] !== "function") return;
+      for (const track of tracks) {
         try {
-          track.stop();
+          if (track && typeof track.stop === "function") track.stop();
         } catch {
           /* ignore */
         }
@@ -90,7 +135,6 @@ export async function createDictationRecorder(options?: {
     }
   };
 
-  const requestedMime = typeof options?.mimeType === "string" ? options.mimeType.trim() : "";
   const mimeType = requestedMime || preferredDictationMime();
   const chunks: BlobPart[] = [];
   let recorder: MediaRecorder;
@@ -152,13 +196,6 @@ export async function createDictationRecorder(options?: {
     // Level meter is optional; clean up any partial AudioContext and continue recording.
     closeAudioGraph();
   }
-
-  const stopTimeoutMs =
-    typeof options?.stopTimeoutMs === "number" &&
-    Number.isFinite(options.stopTimeoutMs) &&
-    options.stopTimeoutMs > 0
-      ? Math.max(1, Math.trunc(options.stopTimeoutMs))
-      : 5_000;
 
   let cleanedUp = false;
   let cancelled = false;
@@ -222,50 +259,59 @@ export async function createDictationRecorder(options?: {
     stopPromise = null;
   };
 
-  recorder.ondataavailable = (event) => {
-    if (cancelled) return;
-    try {
-      const dataPart = event?.data;
-      if (!dataPart) return;
-      if (typeof dataPart.size === "number" && dataPart.size > 0) {
-        chunks.push(dataPart);
+  try {
+    recorder.ondataavailable = (event) => {
+      if (cancelled) return;
+      try {
+        const dataPart = event?.data;
+        if (!dataPart) return;
+        if (typeof dataPart.size === "number" && dataPart.size > 0) {
+          chunks.push(dataPart);
+        }
+      } catch {
+        /* ignore hostile BlobEvent getters */
       }
-    } catch {
-      /* ignore hostile BlobEvent getters */
-    }
-  };
+    };
 
-  recorder.onstop = () => {
-    const mime = resolveMime();
-    const resolve = stopResolve;
-    clearStopWaiter();
-    detachRecorderHandlers();
-    const blob = cancelled ? new Blob([], { type: mime }) : new Blob(chunks, { type: mime });
-    chunks.length = 0;
-    cleanup();
-    if (resolve) {
-      resolve({ blob, mime });
-    } else if (!cancelled) {
-      finishedResult = { blob, mime };
-    }
-  };
+    recorder.onstop = () => {
+      const mime = resolveMime();
+      const resolve = stopResolve;
+      clearStopWaiter();
+      detachRecorderHandlers();
+      const blob = cancelled ? new Blob([], { type: mime }) : new Blob(chunks, { type: mime });
+      chunks.length = 0;
+      cleanup();
+      if (resolve) {
+        resolve({ blob, mime });
+      } else if (!cancelled) {
+        finishedResult = { blob, mime };
+      }
+    };
 
-  recorder.onerror = (event) => {
-    const reject = stopReject;
-    clearStopWaiter();
+    recorder.onerror = (event) => {
+      const reject = stopReject;
+      clearStopWaiter();
+      detachRecorderHandlers();
+      chunks.length = 0;
+      cleanup();
+      let err: Error = new Error("Dictation recording failed.");
+      try {
+        const rawErr = (event as { error?: unknown } | null)?.error;
+        if (rawErr instanceof Error) err = rawErr;
+      } catch {
+        /* ignore hostile error event getters */
+      }
+      if (reject) {
+        reject(err);
+      } else if (!cancelled) {
+        recorderError = err;
+      }
+    };
+  } catch (error) {
     detachRecorderHandlers();
-    chunks.length = 0;
     cleanup();
-    const err =
-      (event as { error?: unknown } | null)?.error instanceof Error
-        ? (event as { error: Error }).error
-        : new Error("Dictation recording failed.");
-    if (reject) {
-      reject(err);
-    } else if (!cancelled) {
-      recorderError = err;
-    }
-  };
+    throw error;
+  }
 
   return {
     stream,
@@ -330,6 +376,7 @@ export async function createDictationRecorder(options?: {
           settled = true;
           clearStopWaiter();
           detachRecorderHandlers();
+          chunks.length = 0;
           cleanup();
           reject(error);
           return;

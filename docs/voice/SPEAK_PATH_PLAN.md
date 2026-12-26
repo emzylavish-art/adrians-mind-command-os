@@ -5420,3 +5420,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test src/lib/mind/voice/audio-output.test.ts src/lib/mind/voice/realtime-session.test.ts`: **36 passed** (2 suites, 0 failures, 0.62 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 651.5 ms, `pipecat_ws`: 17.2 ms, `whisper_loop`: 2.9 ms, `xai_realtime`: 0.8 ms, `whisper_loop_fast`: 240.2 ms).
 - **Honest scope note**: Cycle 695 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 51.6% < 90%; not pushed).
+
+### Cycle 696 (20261226T011557Z) — Harden Dictation, Hold-to-Talk & Voice-Chat-Turn Hostile-Getter, Re-Entrant & Clock-Jump Guards
+- **Changes**:
+  - `src/lib/mind/voice/dictation.ts`:
+    - Added `safeReadOption()` to read `options.getUserMedia`, `options.mimeType`, and `options.stopTimeoutMs` before acquiring the mic stream so hostile option getters cannot leak tracks; clamped `stopTimeoutMs` to `[1, 600_000]` to avoid 32-bit timer overflow.
+    - Hardened `stopTracks()` against non-iterable `stream.getTracks()` and nullish track entries; wrapped `MediaRecorder` handler attachments (`ondataavailable`/`onstop`/`onerror`) in `try/catch` with full cleanup on throw.
+    - Guarded hostile `event.error` getters inside `recorder.onerror`, cleared `chunks` when synchronous `recorder.stop()` throws, and hardened `blobToBase64()` against non-`ArrayBuffer` returns plus `Buffer` fallback when `btoa` is unavailable.
+  - `src/lib/mind/voice/hold-to-talk.ts`:
+    - Wrapped `doc.querySelector`, `el.getAttribute`, `el.closest`, `isEditableKeyboardTarget()`, `event.preventDefault`, and `KeyboardEvent` property reads inside `try/catch` so hostile DOM/event getters return `false` instead of throwing.
+    - Hardened `createHoldToTalkController()` against nullish/non-object input or throwing option getters, re-checked `disposed || !armed` after `input.isListening()` to prevent re-entrant release/blur/dispose from being clobbered, and clamped retry delays on backward clock jumps (NTP step) to `threshold`.
+  - `src/lib/mind/voice/voice-chat-turn.ts`:
+    - Guarded `buildVoiceChatTurn()` against hostile getters on required and optional `input` fields, added a non-secure-context fallback when `crypto.randomUUID` is unavailable, guaranteed distinct `user.id !== assistant.id` even when `idFactory` returns duplicates, and guarded `pcm16MonoDurationMs()` against non-finite overflow.
+- **Tests & verification**:
+  - Added 3 Cycle 696 unit tests across `src/lib/mind/voice/dictation.test.ts`, `src/lib/mind/voice/hold-to-talk.test.ts`, and `src/lib/mind/voice/voice-chat-turn.test.ts`.
+  - `node --test src/lib/mind/voice/dictation.test.ts src/lib/mind/voice/hold-to-talk.test.ts src/lib/mind/voice/voice-chat-turn.test.ts`: **31 passed** (3 suites, 0 failures, 0.83 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 452.3 ms, `pipecat_ws`: 12.2 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 155.3 ms).
+- **Honest scope note**: Cycle 696 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 51.9% < 90%; not pushed).

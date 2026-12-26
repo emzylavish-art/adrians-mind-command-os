@@ -454,4 +454,87 @@ describe("dictation helpers", () => {
       (globalThis as unknown as { AudioContext: unknown }).AudioContext = prevAC;
     }
   });
+
+  it("cleans up on hostile MediaRecorder handler setters, tolerates hostile options/onerror getters, and guards blobToBase64 (Cycle 696)", async () => {
+    const origMR = globalThis.MediaRecorder;
+    let stopped = 0;
+    try {
+      class ThrowingSetterRecorder {
+        state = "inactive";
+        mimeType = "audio/webm";
+        set ondataavailable(_fn: unknown) {
+          throw new Error("hostile setter");
+        }
+        start() {}
+        stop() {}
+      }
+      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = ThrowingSetterRecorder;
+      const hostileOpts = {
+        get mimeType(): string {
+          throw new Error("hostile mimeType getter");
+        },
+        get stopTimeoutMs(): number {
+          throw new Error("hostile stopTimeoutMs getter");
+        },
+        getUserMedia: async () =>
+          ({
+            getTracks: () => [
+              null as unknown as MediaStreamTrack,
+              {
+                stop: () => {
+                  stopped += 1;
+                },
+              },
+            ],
+          }) as unknown as MediaStream,
+      };
+      await assert.rejects(() => createDictationRecorder(hostileOpts), /hostile setter/);
+      assert.equal(stopped, 1);
+
+      // Hostile onerror event getter still rejects pending stop()
+      let lastRec: { onerror?: ((ev: unknown) => void) | null } | null = null;
+      class HostileErrRecorder {
+        state = "inactive";
+        mimeType = "audio/webm";
+        ondataavailable: ((ev: unknown) => void) | null = null;
+        onstop: (() => void) | null = null;
+        onerror: ((ev: unknown) => void) | null = null;
+        constructor() {
+          lastRec = this;
+        }
+        start() {
+          this.state = "recording";
+        }
+        stop() {
+          queueMicrotask(() => {
+            const hostileEvent = {};
+            Object.defineProperty(hostileEvent, "error", {
+              get() {
+                throw new Error("hostile error getter");
+              },
+            });
+            this.onerror?.(hostileEvent);
+          });
+        }
+      }
+      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = HostileErrRecorder;
+      const rec = await createDictationRecorder({
+        stopTimeoutMs: 1e12, // clamped safely
+        getUserMedia: async () => ({ getTracks: () => ({ nonIterable: true }) }) as unknown as MediaStream,
+      });
+      assert.ok(lastRec);
+      await rec.start();
+      await assert.rejects(() => rec.stop(), /Dictation recording failed/);
+
+      // blobToBase64 guards non-ArrayBuffer return
+      const weirdBlob = {
+        size: 4,
+        arrayBuffer: async () => "not-a-buffer" as unknown as ArrayBuffer,
+      } as unknown as Blob;
+      assert.equal(await blobToBase64(weirdBlob), "");
+    } finally {
+      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = origMR;
+    }
+  });
+
 });

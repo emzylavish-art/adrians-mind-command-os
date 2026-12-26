@@ -107,4 +107,47 @@ describe("voice chat turn", () => {
     assert.ok(blankTurn!.assistant.id.length > 0);
     assert.notEqual(blankTurn!.user.id, blankTurn!.assistant.id);
   });
+
+  it("isolates hostile input getters, guarantees distinct IDs on constant idFactory, and guards PCM16 overflow (Cycle 696)", () => {
+    const hostileRequired = {};
+    Object.defineProperty(hostileRequired, "userText", {
+      get() {
+        throw new Error("hostile userText");
+      },
+    });
+    assert.equal(
+      buildVoiceChatTurn(hostileRequired as unknown as Parameters<typeof buildVoiceChatTurn>[0]),
+      null,
+    );
+
+    const hostileOptional = {
+      userText: "hello",
+      assistantText: "world",
+      get model(): string {
+        throw new Error("hostile model");
+      },
+      get nowIso(): string {
+        throw new Error("hostile nowIso");
+      },
+      get idFactory(): () => string {
+        throw new Error("hostile idFactory");
+      },
+    };
+    const safeTurn = buildVoiceChatTurn(hostileOptional);
+    assert.ok(safeTurn);
+    assert.equal(safeTurn!.assistant.model, "voice-direct");
+    assert.notEqual(safeTurn!.user.id, safeTurn!.assistant.id);
+
+    const dupTurn = buildVoiceChatTurn({
+      userText: "ping",
+      assistantText: "pong",
+      idFactory: () => "same-id",
+    });
+    assert.ok(dupTurn);
+    assert.equal(dupTurn!.user.id, "same-id");
+    assert.notEqual(dupTurn!.assistant.id, "same-id");
+
+    assert.equal(pcm16MonoDurationMs(Number.MAX_VALUE, 1e-300), 0);
+  });
+
 });
