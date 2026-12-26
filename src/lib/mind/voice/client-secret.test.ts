@@ -286,4 +286,51 @@ describe("mintRealtimeClientSecret", () => {
     assert.equal(hugeToken.ok, false);
     assert.equal(Object.isFrozen(hugeToken), true);
   });
+
+  it("rejects array input/env/response and guards hostile globalThis.fetch getter (cycle 766)", async () => {
+    const arrInput = Object.assign([], {
+      env: { XAI_VOICE_API_KEY: "xai-test-key-not-real" },
+      fetchImpl: async () => {
+        throw new Error("should not use fetchImpl from array input");
+      },
+    });
+    // Array input is ignored (treated as {}), and array response is rejected cleanly
+    const arrResp = await mintRealtimeClientSecret({
+      env: { XAI_VOICE_API_KEY: "xai-test-key-not-real" },
+      fetchImpl: (async () =>
+        Object.assign([], {
+          ok: true,
+          status: 200,
+          async json() {
+            return { value: "ephemeral-secret-ok", expires_at: 1_900_000_000 };
+          },
+        })) as unknown as typeof fetch,
+    });
+    assert.equal(arrResp.ok, false);
+    assert.equal(Object.isFrozen(arrResp), true);
+
+    // Hostile globalThis.fetch getter must not throw when fetchImpl is omitted
+    const prevFetchDesc = Object.getOwnPropertyDescriptor(globalThis, "fetch");
+    Object.defineProperty(globalThis, "fetch", {
+      configurable: true,
+      get() {
+        throw new Error("hostile global fetch getter");
+      },
+    });
+    try {
+      const noFetchRes = await mintRealtimeClientSecret({
+        env: { XAI_VOICE_API_KEY: "xai-test-key-not-real" },
+      });
+      assert.equal(noFetchRes.ok, false);
+      assert.match(noFetchRes.error, /unavailable/i);
+
+      // Array input must not crash even with hostile global fetch
+      const arrInputRes = await mintRealtimeClientSecret(arrInput as unknown as Parameters<typeof mintRealtimeClientSecret>[0]);
+      assert.equal(arrInputRes.ok, false);
+      assert.equal(Object.isFrozen(arrInputRes), true);
+    } finally {
+      if (prevFetchDesc) Object.defineProperty(globalThis, "fetch", prevFetchDesc);
+      else delete (globalThis as unknown as { fetch?: unknown }).fetch;
+    }
+  });
 });

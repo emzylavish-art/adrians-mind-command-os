@@ -42,8 +42,13 @@ function safePhase(phase: unknown): DictationPhase | null {
   return phase === "idle" || phase === "recording" || phase === "transcribing" ? phase : null;
 }
 
+export const MAX_DICTATION_DRAFT_CHARS = 32_768;
+
 function safeDraft(draft: unknown): string {
-  return typeof draft === "string" ? draft : "";
+  if (typeof draft !== "string") return "";
+  return draft.length > MAX_DICTATION_DRAFT_CHARS
+    ? clampWithoutSplitSurrogate(draft, MAX_DICTATION_DRAFT_CHARS)
+    : draft;
 }
 
 function safeStatus(status: unknown): string | null {
@@ -80,8 +85,8 @@ export function reduceDictation(
   state: DictationMachineState,
   action: DictationAction,
 ): DictationMachineState {
-  if (!state || typeof state !== "object") return createDictationMachine();
-  if (!action || typeof action !== "object") return state;
+  if (!state || typeof state !== "object" || Array.isArray(state)) return createDictationMachine();
+  if (!action || typeof action !== "object" || Array.isArray(action)) return state;
   const actionType = safeRead<unknown>(action, "type");
   if (typeof actionType !== "string") return state;
   const phase = safePhase(safeRead<unknown>(state, "phase"));

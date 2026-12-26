@@ -90,12 +90,18 @@ export async function mintRealtimeClientSecret(input: {
   secretsPath?: string;
   signal?: AbortSignal;
 }): Promise<ClientSecretResult> {
-  const opts = input && typeof input === "object" ? input : {};
+  const opts = input && typeof input === "object" && !Array.isArray(input) ? input : {};
   const signal = safeReadProp<AbortSignal>(opts, "signal");
   if (isSignalAborted(signal)) {
     return freezeResult({ ok: false, error: "Voice start canceled." });
   }
-  const env = safeReadProp<Record<string, string | undefined>>(opts, "env") ?? process.env;
+  const rawEnv = safeReadProp<unknown>(opts, "env");
+  const env =
+    rawEnv && typeof rawEnv === "object" && !Array.isArray(rawEnv)
+      ? (rawEnv as Record<string, string | undefined>)
+      : typeof process !== "undefined" && process && typeof process.env === "object"
+        ? process.env
+        : {};
   const secretsPath = safeReadProp<string>(opts, "secretsPath");
   const apiKey = resolveVoiceApiKey(env, secretsPath);
   if (!apiKey || apiKey.length > MAX_CLIENT_SECRET_API_KEY_CHARS || INVALID_HEADER_KEY_RE.test(apiKey)) {
@@ -104,8 +110,14 @@ export async function mintRealtimeClientSecret(input: {
       error: "No speech key is configured. The chat key is not used for voice. Nothing was started.",
     });
   }
-  const customFetch = safeReadProp<typeof fetch>(opts, "fetchImpl");
-  const fetchImpl = customFetch ?? (typeof fetch === "function" ? fetch : undefined);
+  const customFetch = safeReadProp<unknown>(opts, "fetchImpl");
+  const globalFetch = safeReadProp<unknown>(globalThis, "fetch");
+  const fetchImpl =
+    typeof customFetch === "function"
+      ? (customFetch as typeof fetch)
+      : customFetch === undefined && typeof globalFetch === "function"
+        ? (globalFetch as typeof fetch)
+        : undefined;
   if (typeof fetchImpl !== "function") {
     return freezeResult({ ok: false, error: "Voice secret service is unavailable in this environment." });
   }
@@ -132,7 +144,7 @@ export async function mintRealtimeClientSecret(input: {
       }
       return freezeResult({ ok: false, error: "Voice secret service did not answer in time." });
     }
-    if (!response || typeof response !== "object") {
+    if (!response || typeof response !== "object" || Array.isArray(response)) {
       if (isSignalAborted(signal)) {
         return freezeResult({ ok: false, error: "Voice start canceled." });
       }

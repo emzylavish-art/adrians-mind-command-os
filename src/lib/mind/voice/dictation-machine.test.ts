@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   createDictationMachine,
+  MAX_DICTATION_DRAFT_CHARS,
   reduceDictation,
 } from "./dictation-machine.ts";
 
@@ -217,5 +218,26 @@ describe("dictation state machine", () => {
     assert.equal(Object.isFrozen(errored), true);
     assert.equal(errored.phase, "idle");
     assert.equal(errored.status, "e".repeat(500));
+  });
+
+  it("rejects array state/action and bounds oversized draft before trimEnd (Cycle 766)", () => {
+    const arrState = Object.assign([], { phase: "recording", draft: "hi", status: null, peakLevel: 0 });
+    const reset = reduceDictation(arrState as unknown as Parameters<typeof reduceDictation>[0], { type: "stop_inserted", text: "ok" });
+    assert.equal(reset.phase, "idle");
+    assert.equal(reset.draft, "");
+    assert.equal(Object.isFrozen(reset), true);
+
+    const base = createDictationMachine("Keep");
+    const arrAction = Object.assign([], { type: "start" });
+    assert.equal(reduceDictation(base, arrAction as unknown as Parameters<typeof reduceDictation>[1]), base);
+
+    const hugeDraft = "x".repeat(MAX_DICTATION_DRAFT_CHARS + 50_000) + "   ";
+    const bounded = createDictationMachine(hugeDraft);
+    assert.equal(bounded.draft.length, MAX_DICTATION_DRAFT_CHARS);
+    const started = reduceDictation(bounded, { type: "start" });
+    const inserted = reduceDictation(started, { type: "stop_inserted", text: "hello" });
+    assert.equal(inserted.phase, "idle");
+    assert.equal(inserted.draft.endsWith(" hello"), true);
+    assert.equal(inserted.draft.length, MAX_DICTATION_DRAFT_CHARS + 6);
   });
 });

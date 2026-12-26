@@ -35,7 +35,7 @@ function decodeBase64(b64: string, maxChars: number): Uint8Array {
 
 function normalizeSampleRate(format?: PcmFormat | null): number {
   let raw: unknown = 24000;
-  if (format && typeof format === "object") {
+  if (format && typeof format === "object" && !Array.isArray(format)) {
     try {
       raw = format.sampleRate;
     } catch {
@@ -126,10 +126,22 @@ export class SharedAudioOutput {
     if (this.ctx) {
       this.clearDeadContextState();
     }
-    const Ctx = (globalThis as unknown as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext }).AudioContext
-      ?? (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!Ctx) throw new Error("This browser has no audio output.");
-    this.ctx = new Ctx({ sampleRate });
+    let Ctx: unknown;
+    try {
+      Ctx = (globalThis as unknown as { AudioContext?: unknown }).AudioContext;
+    } catch {
+      Ctx = undefined;
+    }
+    if (typeof Ctx !== "function") {
+      try {
+        Ctx = (globalThis as unknown as { webkitAudioContext?: unknown }).webkitAudioContext;
+      } catch {
+        Ctx = undefined;
+      }
+    }
+    if (typeof Ctx !== "function") throw new Error("This browser has no audio output.");
+    const AudioCtxCtor = Ctx as typeof AudioContext;
+    this.ctx = new AudioCtxCtor({ sampleRate });
     return this.ctx;
   }
 

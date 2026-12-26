@@ -912,4 +912,74 @@ describe("SharedAudioOutput", () => {
       URL.revokeObjectURL = prevRevoke;
     }
   });
+
+  it("rejects array format objects and guards hostile or non-function global AudioContext getters (cycle 766)", async () => {
+    const g = globalThis as unknown as { AudioContext?: unknown; webkitAudioContext?: unknown };
+    const prevDesc = Object.getOwnPropertyDescriptor(globalThis, "AudioContext");
+    const prevWebkitDesc = Object.getOwnPropertyDescriptor(globalThis, "webkitAudioContext");
+
+    let constructedRate = 0;
+    const arrayFmt = Object.assign([], { sampleRate: 8000 });
+    Object.defineProperty(globalThis, "AudioContext", {
+      configurable: true,
+      get() {
+        throw new Error("hostile AudioContext getter");
+      },
+    });
+    Object.defineProperty(globalThis, "webkitAudioContext", {
+      configurable: true,
+      writable: true,
+      value: class {
+        state = "running";
+        currentTime = 0;
+        destination = {};
+        constructor(opts?: { sampleRate?: number }) {
+          constructedRate = opts?.sampleRate ?? 0;
+        }
+        createBuffer(_ch: number, len: number, sr: number) {
+          return { duration: len / sr, getChannelData: () => new Float32Array(len) };
+        }
+        createBufferSource() {
+          const src = {
+            buffer: null,
+            onended: null as (() => void) | null,
+            connect() {},
+            disconnect() {},
+            start() {
+              queueMicrotask(() => src.onended?.());
+            },
+            stop() {},
+          };
+          return src;
+        }
+        close() {
+          return Promise.resolve();
+        }
+      },
+    });
+
+    try {
+      const out = new SharedAudioOutput();
+      // Array format must fall back to default 24000 Hz, and hostile AudioContext getter must fall back to webkitAudioContext
+      await out.playPcm16(new Uint8Array(8), arrayFmt as unknown as { sampleRate: number });
+      assert.equal(constructedRate, 24000);
+      out.dispose();
+
+      // Non-function webkitAudioContext must throw clear browser audio error instead of TypeError
+      Object.defineProperty(globalThis, "webkitAudioContext", {
+        configurable: true,
+        writable: true,
+        value: { notACtor: true },
+      });
+      await assert.rejects(
+        () => out.playPcm16(new Uint8Array(8), { sampleRate: 24000 }),
+        /no audio output/i,
+      );
+    } finally {
+      if (prevDesc) Object.defineProperty(globalThis, "AudioContext", prevDesc);
+      else delete g.AudioContext;
+      if (prevWebkitDesc) Object.defineProperty(globalThis, "webkitAudioContext", prevWebkitDesc);
+      else delete g.webkitAudioContext;
+    }
+  });
 });

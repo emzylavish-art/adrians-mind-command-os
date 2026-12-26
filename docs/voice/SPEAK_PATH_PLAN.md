@@ -6614,3 +6614,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --experimental-strip-types --test src/lib/mind/voice-live/use-live-voice-session.test.ts src/lib/mind/voice-live/barge-in.test.ts src/lib/mind/voice-live/bar-state.test.ts src/lib/mind/voice-live/types.test.ts`: **30 passed** (0 failures, 256.8 ms).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 542.7 ms, `pipecat_ws`: 12.2 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 67.0 ms).
 - **Honest scope note**: Cycle 765 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 64.3% < 90%; not pushed).
+
+### Cycle 766 (20261226T185444Z) — Harden audio-output, client-secret & dictation-machine Array/Global-Getter/Draft-Bound Guards
+- **Changes**:
+  - `src/lib/mind/voice/audio-output.ts`:
+    - Rejected `Array.isArray(format)` in `normalizeSampleRate()`.
+    - Isolated `globalThis.AudioContext` and `globalThis.webkitAudioContext` reads in `ensureCtx()` with `try/catch` and strict `typeof Ctx === "function"` checks so hostile getters or non-function globals fail cleanly.
+  - `src/lib/mind/voice/client-secret.ts`:
+    - Rejected `Array.isArray()` on `input`, `input.env`, and `response` in `mintRealtimeClientSecret()`.
+    - Isolated `globalThis.fetch` reads via `safeReadProp(globalThis, "fetch")` and preserved strict non-function rejection when `fetchImpl` is explicitly provided.
+  - `src/lib/mind/voice/dictation-machine.ts`:
+    - Rejected `Array.isArray(state)` and `Array.isArray(action)` in `reduceDictation()`.
+    - Exported `MAX_DICTATION_DRAFT_CHARS` (32,768) and bounded `draft` in `safeDraft()` via `clampWithoutSplitSurrogate()` so `draft.trimEnd()` never scans unbounded strings.
+  - **Audit**: Verified `src/lib/mind/voice/connection-stages.ts` already enforces bounded pre-`.trim()` scanning, `hasOwnProperty` stage validation, finite timeout bounds, and hostile-getter isolation with no remaining gaps.
+  - **Tests**: Added Cycle 766 regression tests in `audio-output.test.ts`, `client-secret.test.ts`, and `dictation-machine.test.ts`.
+- **Tests & verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice/audio-output.test.ts src/lib/mind/voice/client-secret.test.ts src/lib/mind/voice/connection-stages.test.ts src/lib/mind/voice/dictation-machine.test.ts`: **50 passed** (0 failures, 620.7 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 483.4 ms, `pipecat_ws`: 13.2 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 69.8 ms).
+- **Honest scope note**: Cycle 766 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 64.5% < 90%; not pushed).
