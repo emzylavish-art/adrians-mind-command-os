@@ -45,6 +45,7 @@ import random
 import socket
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Callable
 
@@ -74,9 +75,13 @@ def _find_processor(pipeline: Any, cls_name: str) -> Any | None:
     return None
 
 
+def _has_control_chars(val: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in val)
+
+
 def _validate_pos_int(name: str, val: int) -> int:
-    if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
-        raise ValueError(f"{name} must be a positive int, got {val!r}")
+    if isinstance(val, bool) or not isinstance(val, int) or val <= 0 or val > sys.maxsize:
+        raise ValueError(f"{name} must be a positive int <= sys.maxsize, got {val!r}")
     return val
 
 
@@ -216,8 +221,8 @@ async def _run_profile(
     rt60_ms: float,
     seed: int,
 ) -> dict[str, Any]:
-    if not isinstance(name, str) or not name.strip():
-        raise ValueError(f"name must be a non-empty string, got {name!r}")
+    if not isinstance(name, str) or not name.strip() or _has_control_chars(name):
+        raise ValueError(f"name must be a non-empty string without control chars, got {name!r}")
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise ValueError(f"seed must be a non-negative int, got {seed!r}")
     if disconnect_phase not in ("mid_tts", "mid_pre_tts_llm"):
@@ -226,7 +231,10 @@ async def _run_profile(
     for cname, cbytes in (("clip1_24k", clip1_24k), ("clip2_24k", clip2_24k)):
         if not isinstance(cbytes, (bytes, bytearray, memoryview)):
             raise ValueError(f"{cname} must be non-empty even-length PCM16 bytes")
-        raw_b = memoryview(cbytes).cast("B").tobytes()
+        try:
+            raw_b = memoryview(cbytes).cast("B").tobytes()
+        except (BufferError, TypeError, ValueError) as exc:
+            raise ValueError(f"{cname} must be non-empty even-length PCM16 bytes") from exc
         if len(raw_b) == 0 or len(raw_b) % 2 != 0:
             raise ValueError(f"{cname} must be non-empty even-length PCM16 bytes")
         norm_clips.append(raw_b)
@@ -241,12 +249,16 @@ async def _run_profile(
     port = _free_port()
     events: list[dict[str, Any]] = []
 
+    def _emit(ev: Any) -> None:
+        if isinstance(ev, Mapping):
+            events.append(dict(ev))
+
     saved_env = os.environ.copy()
     try:
         transport, pipeline, worker = build_ws_worker(
             host="127.0.0.1",
             port=port,
-            emit=events.append,
+            emit=_emit,
             mode="pipecat",
             use_real_local=True,
             hands_free=True,
@@ -344,7 +356,10 @@ async def _run_profile(
                     async for raw in ws1:
                         now = time.perf_counter()
                         if isinstance(raw, (bytes, bytearray, memoryview)):
-                            raw_b = memoryview(raw).cast("B")
+                            try:
+                                raw_b = memoryview(raw).cast("B")
+                            except (BufferError, TypeError, ValueError):
+                                continue
                             if c1_first_audio_t is None:
                                 c1_first_audio_t = now
                             c1_audio_frames += 1
@@ -360,7 +375,7 @@ async def _run_profile(
                                 msg = json.loads(raw)
                             except (json.JSONDecodeError, TypeError):
                                 continue
-                            if not isinstance(msg, dict):
+                            if not isinstance(msg, Mapping):
                                 continue
                             mtype = msg.get("type")
                             if mtype == "stt.final":
@@ -460,7 +475,10 @@ async def _run_profile(
                             continue
                         now = time.perf_counter()
                         if isinstance(raw, (bytes, bytearray, memoryview)):
-                            raw_b = memoryview(raw).cast("B")
+                            try:
+                                raw_b = memoryview(raw).cast("B")
+                            except (BufferError, TypeError, ValueError):
+                                continue
                             if c2_first_msg_type is None:
                                 c2_first_msg_type = "binary_audio"
                             if not c2_speech_started:
@@ -480,7 +498,7 @@ async def _run_profile(
                                 msg = json.loads(raw)
                             except (json.JSONDecodeError, TypeError):
                                 continue
-                            if not isinstance(msg, dict):
+                            if not isinstance(msg, Mapping):
                                 continue
                             mtype = str(msg.get("type", ""))
                             if c2_first_msg_type is None:
@@ -699,7 +717,9 @@ def main() -> int:
         )
         return [r1, r2]
 
-    results = asyncio.run(_all())
+    raw_results = asyncio.run(_all())
+    results = [dict(r) if isinstance(r, Mapping) else r for r in raw_results]
+    all_passed = bool(results) and all(isinstance(r, Mapping) and r.get("passed") is True for r in results)
     summary = {
         "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "preload": preload,
@@ -710,7 +730,7 @@ def main() -> int:
             "not a real room, speaker, microphone, or cellular WAN link."
         ),
         "profiles": results,
-        "all_passed": all(r["passed"] for r in results),
+        "all_passed": all_passed,
     }
 
     out_path = ROOT / "probe-results" / "pipecat_ws_reconnect_probe.json"

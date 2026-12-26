@@ -44,6 +44,7 @@ import random
 import socket
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 import numpy as np
@@ -68,9 +69,13 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _has_control_chars(val: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in val)
+
+
 def _validate_pos_int(name: str, val: int) -> int:
-    if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
-        raise ValueError(f"{name} must be a positive int, got {val!r}")
+    if isinstance(val, bool) or not isinstance(val, int) or val <= 0 or val > sys.maxsize:
+        raise ValueError(f"{name} must be a positive int <= sys.maxsize, got {val!r}")
     return val
 
 
@@ -214,8 +219,8 @@ async def run_mode_switch_profile(
     echo_delay_ms: float = 40.0,
     rt60_ms: float = 400.0,
 ) -> dict:
-    if not isinstance(name, str) or not name.strip():
-        raise ValueError(f"name must be a non-empty string, got {name!r}")
+    if not isinstance(name, str) or not name.strip() or _has_control_chars(name):
+        raise ValueError(f"name must be a non-empty string without control chars, got {name!r}")
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise ValueError(f"seed must be a non-negative int, got {seed!r}")
     if switch_trigger not in ("tts", "pre_tts_llm"):
@@ -245,8 +250,9 @@ async def run_mode_switch_profile(
 
     events: list[tuple[float, dict]] = []
 
-    def _emit(ev: dict) -> None:
-        events.append((time.perf_counter(), ev))
+    def _emit(ev: Mapping) -> None:
+        if isinstance(ev, Mapping):
+            events.append((time.perf_counter(), dict(ev)))
 
     transport, pipeline, worker = build_ws_worker(
         host="127.0.0.1",
@@ -474,7 +480,10 @@ async def run_mode_switch_profile(
 
                         now = time.perf_counter()
                         if isinstance(msg, (bytes, bytearray, memoryview)):
-                            msg_b = memoryview(msg).cast("B")
+                            try:
+                                msg_b = memoryview(msg).cast("B")
+                            except (BufferError, TypeError, ValueError):
+                                continue
                             if phase == "turn1":
                                 if t1_first_audio_t is None:
                                     t1_first_audio_t = now
@@ -501,10 +510,11 @@ async def run_mode_switch_profile(
                         elif isinstance(msg, str):
                             try:
                                 ev = json.loads(msg)
-                            except json.JSONDecodeError:
+                            except (json.JSONDecodeError, TypeError):
                                 continue
-                            if not isinstance(ev, dict):
+                            if not isinstance(ev, Mapping):
                                 continue
+                            ev = dict(ev)
                             ws_json_log.append(ev)
                             if first_ws_json is None:
                                 first_ws_json = ev
@@ -558,15 +568,18 @@ async def run_mode_switch_profile(
                 except (websockets.exceptions.ConnectionClosed, asyncio.TimeoutError):
                     break
                 if isinstance(m, (bytes, bytearray, memoryview)):
-                    reconnect_stale_audio_bytes += len(memoryview(m).cast("B"))
+                    try:
+                        reconnect_stale_audio_bytes += len(memoryview(m).cast("B"))
+                    except (BufferError, TypeError, ValueError):
+                        continue
                 elif isinstance(m, str):
                     try:
                         parsed = json.loads(m)
-                    except json.JSONDecodeError:
+                    except (json.JSONDecodeError, TypeError):
                         continue
-                    if not isinstance(parsed, dict):
+                    if not isinstance(parsed, Mapping):
                         continue
-                    reconnect_first_msg = parsed
+                    reconnect_first_msg = dict(parsed)
                     break
 
         bargein_proc = _find_processor(pipeline, "AcousticBargeIn")
@@ -753,9 +766,9 @@ def main() -> int:
     results = []
     for prof in profiles:
         res = asyncio.run(run_mode_switch_profile(clip1_path=clip1, clip2_path=clip2, **prof))
-        results.append(res)
+        results.append(dict(res) if isinstance(res, Mapping) else res)
 
-    all_pass = all(r["pass"] for r in results)
+    all_pass = bool(results) and all(isinstance(r, Mapping) and r.get("pass") is True for r in results)
     report = {
         "probe": "pipecat_ws_mode_switch_probe",
         "scope": "loopback 127.0.0.1 WS, real local CPU Silero/Whisper/llama.cpp/Piper, simulated client-side 3G + RIR echo",
@@ -768,7 +781,7 @@ def main() -> int:
 
     out_path = ROOT / "probe-results" / "pipecat_ws_mode_switch_probe.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+    out_path.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2, allow_nan=False))
     return 0 if all_pass else 1
 

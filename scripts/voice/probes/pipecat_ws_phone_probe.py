@@ -23,6 +23,7 @@ import random
 import socket
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 import numpy as np
@@ -47,9 +48,13 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _has_control_chars(val: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in val)
+
+
 def _validate_pos_int(name: str, val: int) -> int:
-    if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
-        raise ValueError(f"{name} must be a positive int, got {val!r}")
+    if isinstance(val, bool) or not isinstance(val, int) or val <= 0 or val > sys.maxsize:
+        raise ValueError(f"{name} must be a positive int <= sys.maxsize, got {val!r}")
     return val
 
 
@@ -108,8 +113,8 @@ async def run_profile(
     bargein_after_ms: float | None,
     seed: int = 142,
 ) -> dict:
-    if not isinstance(name, str) or not name.strip():
-        raise ValueError(f"name must be a non-empty str, got {name!r}")
+    if not isinstance(name, str) or not name.strip() or _has_control_chars(name):
+        raise ValueError(f"name must be a non-empty str without control chars, got {name!r}")
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise ValueError(f"seed must be an int, got {seed!r}")
     _validate_pos_int("wire_sr", wire_sr)
@@ -132,8 +137,9 @@ async def run_profile(
 
     events: list[tuple[float, dict]] = []
 
-    def _emit(ev: dict) -> None:
-        events.append((time.perf_counter(), ev))
+    def _emit(ev: Mapping) -> None:
+        if isinstance(ev, Mapping):
+            events.append((time.perf_counter(), dict(ev)))
 
     transport, _pipeline, worker = build_ws_worker(
         host="127.0.0.1",
@@ -253,7 +259,10 @@ async def run_profile(
 
                         now = time.perf_counter()
                         if isinstance(raw, (bytes, bytearray, memoryview)):
-                            nbytes = len(memoryview(raw).cast("B"))
+                            try:
+                                nbytes = len(memoryview(raw).cast("B"))
+                            except (BufferError, TypeError, ValueError):
+                                continue
                             if first_audio_t is None:
                                 first_audio_t = now
                                 if bargein_after_ms is not None and bargein_task is None:
@@ -273,10 +282,11 @@ async def run_profile(
                         elif isinstance(raw, str):
                             try:
                                 msg = json.loads(raw)
-                            except json.JSONDecodeError:
+                            except (json.JSONDecodeError, TypeError):
                                 continue
-                            if not isinstance(msg, dict):
+                            if not isinstance(msg, Mapping):
                                 continue
+                            msg = dict(msg)
                             ws_json_msgs.append(msg)
                             if msg.get("type") == "interrupted" and interrupted_recv_t is None:
                                 msg_id = msg.get("id")
@@ -409,7 +419,12 @@ def main() -> int:
             )
         return out
 
-    results = asyncio.run(_run_all())
+    raw_results = asyncio.run(_run_all())
+    results = (
+        {k: dict(v) if isinstance(v, Mapping) else v for k, v in raw_results.items()}
+        if isinstance(raw_results, Mapping)
+        else {}
+    )
     payload = {
         "probe": "pipecat_ws_phone_width",
         "transport": "SingleClientWebsocketServerTransport",
@@ -423,9 +438,10 @@ def main() -> int:
     out_path = ROOT / "probe-results" / "pipecat_ws_phone_cycle143.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     rendered = json.dumps(payload, indent=2, allow_nan=False)
-    out_path.write_text(rendered + "\n")
+    out_path.write_text(rendered + "\n", encoding="utf-8")
     print(rendered)
-    return 0 if all(v["ok"] for v in results.values()) else 1
+    all_ok = bool(results) and all(isinstance(v, Mapping) and v.get("ok") is True for v in results.values())
+    return 0 if all_ok else 1
 
 
 if __name__ == "__main__":

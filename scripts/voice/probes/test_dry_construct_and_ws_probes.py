@@ -1013,8 +1013,8 @@ def test_cycle629_multiturn_hybrid_and_phone_main_hardening(tmp_path, monkeypatc
 
     ph_src = (ROOT / "scripts/voice/probes/pipecat_ws_phone_probe.py").read_text(encoding="utf-8")
     assert 'if __name__ == "__main__":' in ph_src
-    assert r'out_path.write_text(rendered + "\n")' in ph_src
-    assert 'return 0 if all(v["ok"] for v in results.values()) else 1' in ph_src
+    assert r'out_path.write_text(rendered + "\n", encoding="utf-8")' in ph_src
+    assert 'return 0 if all_ok else 1' in ph_src
 
     mt = _load_mod("test_ws_multiturn_629", "scripts/voice/probes/pipecat_ws_multiturn_bargein_probe.py")
     hy = _load_mod("test_ws_hybrid_629", "scripts/voice/probes/pipecat_ws_hybrid_bargein_probe.py")
@@ -2287,3 +2287,94 @@ def test_cycle730_ws_loopback_mapping_and_main_exit_guards(monkeypatch, tmp_path
     assert lp.main() == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["trials"]["full_reply"]["ok"] is True
+
+
+def test_cycle731_ws_phone_reconnect_and_mode_switch_guards(monkeypatch, tmp_path, capsys):
+    """Cycle 731: pipecat_ws_phone_probe, pipecat_ws_reconnect_probe, and pipecat_ws_mode_switch_probe reject control-char names and wire_sr > sys.maxsize, guard memoryview casts, accept Mapping events/messages, and enforce strict boolean exit checks in main()."""
+    import asyncio
+    import json
+    import sys
+    import types
+
+    ph = _load_mod("pipecat_ws_phone_probe_c731", "scripts/voice/probes/pipecat_ws_phone_probe.py")
+    rc = _load_mod("pipecat_ws_reconnect_probe_c731", "scripts/voice/probes/pipecat_ws_reconnect_probe.py")
+    ms = _load_mod("pipecat_ws_mode_switch_probe_c731", "scripts/voice/probes/pipecat_ws_mode_switch_probe.py")
+
+    (tmp_path / "fixtures" / "audio").mkdir(parents=True)
+    clip1 = tmp_path / "fixtures" / "audio" / "probe_clip_24k.pcm"
+    clip2 = tmp_path / "fixtures" / "audio" / "synth_pause_clip_24k.pcm"
+    pcm = b"\x00\x01" * (24000 * 3)
+    clip1.write_bytes(pcm)
+    clip2.write_bytes(pcm)
+
+    # 1. Control-char name & wire_sr > sys.maxsize rejections
+    with pytest.raises(ValueError, match="control chars"):
+        asyncio.run(ph.run_profile("bad\x00name", clip1, 8000, 0.0, 0.0, 0.0, None))
+    with pytest.raises(ValueError, match="sys.maxsize"):
+        asyncio.run(ph.run_profile("ok_name", clip1, sys.maxsize + 1, 0.0, 0.0, 0.0, None))
+
+    with pytest.raises(ValueError, match="control chars"):
+        asyncio.run(rc._run_profile(name="bad\nname", disconnect_phase="mid_tts", clip1_24k=b"\x00\x01" * 100, clip2_24k=b"\x00\x01" * 100, wire_sr=8000, one_way_ms=0.0, jitter_ms=0.0, loss_pct=0.0, echo_db=-12.0, echo_delay_ms=40.0, rt60_ms=400.0, seed=1))
+    with pytest.raises(ValueError, match="sys.maxsize"):
+        asyncio.run(rc._run_profile(name="ok_name", disconnect_phase="mid_tts", clip1_24k=b"\x00\x01" * 100, clip2_24k=b"\x00\x01" * 100, wire_sr=sys.maxsize + 1, one_way_ms=0.0, jitter_ms=0.0, loss_pct=0.0, echo_db=-12.0, echo_delay_ms=40.0, rt60_ms=400.0, seed=1))
+
+    with pytest.raises(ValueError, match="control chars"):
+        asyncio.run(ms.run_mode_switch_profile("bad\x7fname", clip1, clip2, 8000, 0.0, 0.0, 0.0))
+    with pytest.raises(ValueError, match="sys.maxsize"):
+        asyncio.run(ms.run_mode_switch_profile("ok_name", clip1, clip2, sys.maxsize + 1, 0.0, 0.0, 0.0))
+
+    # 2. Source-level Mapping & memoryview guard checks across all 3 probes
+    for rel in (
+        "scripts/voice/probes/pipecat_ws_phone_probe.py",
+        "scripts/voice/probes/pipecat_ws_reconnect_probe.py",
+        "scripts/voice/probes/pipecat_ws_mode_switch_probe.py",
+    ):
+        src = (ROOT / rel).read_text(encoding="utf-8")
+        assert "isinstance(ev, Mapping)" in src
+        assert "except (BufferError, TypeError, ValueError):" in src
+
+    # 3. main() strict boolean exit checks & MappingProxyType normalization
+    monkeypatch.setattr(ph, "ROOT", tmp_path)
+    monkeypatch.setattr(ph.wl, "preload_models", lambda **kw: {"ok": True})
+    async def _ph_truthy(**kw):
+        return {"ok": "false"}
+    monkeypatch.setattr(ph, "run_profile", _ph_truthy)
+    assert ph.main() == 1
+    capsys.readouterr()
+
+    async def _ph_ok(**kw):
+        return types.MappingProxyType({"ok": True})
+    monkeypatch.setattr(ph, "run_profile", _ph_ok)
+    assert ph.main() == 0
+    ph_out = json.loads(capsys.readouterr().out)
+    assert ph_out["profiles"]["wideband_16k_clean"]["ok"] is True
+
+    monkeypatch.setattr(rc, "ROOT", tmp_path)
+    monkeypatch.setattr(rc.wl, "preload_models", lambda **kw: {"ok": True})
+    async def _rc_truthy(**kw):
+        return {"passed": 1}
+    monkeypatch.setattr(rc, "_run_profile", _rc_truthy)
+    assert rc.main() == 1
+    capsys.readouterr()
+
+    async def _rc_ok(**kw):
+        return types.MappingProxyType({"passed": True})
+    monkeypatch.setattr(rc, "_run_profile", _rc_ok)
+    assert rc.main() == 0
+    rc_out = json.loads(capsys.readouterr().out)
+    assert rc_out["all_passed"] is True
+
+    monkeypatch.setattr(ms, "ROOT", tmp_path)
+    monkeypatch.setattr(ms.wl, "preload_models", lambda **kw: {"ok": True})
+    async def _ms_truthy(**kw):
+        return {"pass": "true"}
+    monkeypatch.setattr(ms, "run_mode_switch_profile", _ms_truthy)
+    assert ms.main() == 1
+    capsys.readouterr()
+
+    async def _ms_ok(**kw):
+        return types.MappingProxyType({"pass": True})
+    monkeypatch.setattr(ms, "run_mode_switch_profile", _ms_ok)
+    assert ms.main() == 0
+    ms_out = json.loads(capsys.readouterr().out)
+    assert ms_out["all_pass"] is True
