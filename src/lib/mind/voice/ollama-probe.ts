@@ -14,9 +14,31 @@ export type OllamaProbeResult =
 const MAX_PROBE_TIMEOUT_MS = 30_000;
 
 function safeReadProp<T>(obj: unknown, key: string): T | undefined {
-  if (!obj || (typeof obj !== "object" && typeof obj !== "function")) return undefined;
+  if (!obj || Array.isArray(obj) || (typeof obj !== "object" && typeof obj !== "function")) {
+    return undefined;
+  }
   try {
     return (obj as Record<string, unknown>)[key] as T;
+  } catch {
+    return undefined;
+  }
+}
+
+function getSafeProcessEnv(): Record<string, string | undefined> | undefined {
+  try {
+    if (typeof process === "undefined" || !process || typeof process !== "object") return undefined;
+    const env = (process as { env?: unknown }).env;
+    return env && typeof env === "object" && !Array.isArray(env)
+      ? (env as Record<string, string | undefined>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function getSafeGlobalFetch(): typeof fetch | undefined {
+  try {
+    return typeof fetch === "function" ? fetch : undefined;
   } catch {
     return undefined;
   }
@@ -56,11 +78,15 @@ export async function probeOllama(options?: {
   allowRemote?: boolean;
   env?: Record<string, string | undefined>;
 }): Promise<OllamaProbeResult> {
-  const opts = options && typeof options === "object" ? options : {};
-  const rawEnv = safeReadProp<Record<string, string | undefined>>(opts, "env");
-  const env = rawEnv ?? (typeof process !== "undefined" ? process.env : undefined);
-  const rawAllowRemote = safeReadProp<boolean>(opts, "allowRemote");
-  const allowRemote = rawAllowRemote ?? ollamaAllowRemoteFromEnv(env);
+  const opts = options && typeof options === "object" && !Array.isArray(options) ? options : {};
+  const rawEnv = safeReadProp<unknown>(opts, "env");
+  const env =
+    rawEnv && typeof rawEnv === "object" && !Array.isArray(rawEnv)
+      ? (rawEnv as Record<string, string | undefined>)
+      : getSafeProcessEnv();
+  const rawAllowRemote = safeReadProp<unknown>(opts, "allowRemote");
+  const allowRemote =
+    typeof rawAllowRemote === "boolean" ? rawAllowRemote : ollamaAllowRemoteFromEnv(env);
   const rawBaseUrl = safeReadProp<string | null | undefined>(opts, "baseUrl");
   const resolved = resolveSafeOllamaBase(rawBaseUrl, {
     allowRemote,
@@ -90,7 +116,11 @@ export async function probeOllama(options?: {
     });
   }
   const baseUrl = resolved.base;
-  const signal = safeReadProp<AbortSignal>(opts, "signal");
+  const rawSignal = safeReadProp<unknown>(opts, "signal");
+  const signal =
+    rawSignal && typeof rawSignal === "object" && !Array.isArray(rawSignal)
+      ? (rawSignal as AbortSignal)
+      : undefined;
   if (isSignalAborted(signal)) {
     return freezeResult({
       ok: false,
@@ -100,7 +130,7 @@ export async function probeOllama(options?: {
     });
   }
   const rawFetch = safeReadProp<typeof fetch>(opts, "fetchImpl");
-  const fetchImpl = rawFetch ?? (typeof fetch === "function" ? fetch : undefined);
+  const fetchImpl = rawFetch ?? getSafeGlobalFetch();
   if (typeof fetchImpl !== "function") {
     return freezeResult({
       ok: false,
@@ -126,7 +156,10 @@ export async function probeOllama(options?: {
       });
     }
     const respOk =
-      response && typeof response === "object" && safeReadProp<boolean>(response, "ok") === true;
+      response &&
+      typeof response === "object" &&
+      !Array.isArray(response) &&
+      safeReadProp<boolean>(response, "ok") === true;
     if (!respOk) {
       return freezeResult({
         ok: false,

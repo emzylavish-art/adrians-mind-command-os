@@ -316,4 +316,55 @@ describe("ollama conductor", () => {
       assert.equal(badStatusRes.unreachable, true);
     }
   });
+
+  it("rejects array config/env/response and enforces strict boolean allowRemote (cycle 769)", async () => {
+    const arrayResp = [] as unknown as Response;
+    (arrayResp as unknown as Record<string, unknown>).ok = true;
+    (arrayResp as unknown as Record<string, unknown>).json = async () => ({
+      message: { content: "should not run" },
+    });
+    const chatArrayResp = await runOllamaConductor("hello", {
+      fetchImpl: (async () => arrayResp) as typeof fetch,
+    });
+    assert.equal(chatArrayResp.ok, false);
+    assert.equal(Object.isFrozen(chatArrayResp), true);
+
+    const probeArrayResp = await probeOllamaConductor({
+      fetchImpl: (async () => arrayResp) as typeof fetch,
+    });
+    assert.equal(probeArrayResp.ok, false);
+    assert.equal(Object.isFrozen(probeArrayResp), true);
+
+    // Non-boolean allowRemote falls back to env rather than silently overriding
+    let probeUrl = "";
+    const envFallbackProbe = await probeOllamaConductor({
+      baseUrl: "http://10.0.0.8:11434",
+      allowRemote: "1" as unknown as boolean,
+      env: { MIND_OLLAMA_ALLOW_REMOTE: "true" },
+      fetchImpl: (async (url: string | URL | Request) => {
+        probeUrl = String(url);
+        return { ok: true, status: 200 } as unknown as Response;
+      }) as typeof fetch,
+    });
+    assert.equal(envFallbackProbe.ok, true);
+    assert.equal(probeUrl, "http://10.0.0.8:11434/api/tags");
+
+    // Array env with attached MIND_OLLAMA_ALLOW_REMOTE must not allow remote hosts
+    const arrayEnv = [] as unknown as Record<string, string | undefined>;
+    (arrayEnv as unknown as Record<string, unknown>).MIND_OLLAMA_ALLOW_REMOTE = "true";
+    const blockedArrayEnv = await runOllamaConductor("hello", {
+      baseUrl: "http://10.0.0.8:11434",
+      env: arrayEnv,
+      fetchImpl: (async () => ({ ok: true, status: 200 }) as unknown as Response) as typeof fetch,
+    });
+    assert.equal(blockedArrayEnv.ok, false);
+
+    // Array config with attached allowRemote/baseUrl must be ignored
+    const arrayCfg = [] as unknown as Parameters<typeof probeOllamaConductor>[0];
+    (arrayCfg as unknown as Record<string, unknown>).allowRemote = true;
+    (arrayCfg as unknown as Record<string, unknown>).baseUrl = "http://10.0.0.8:11434";
+    (arrayCfg as unknown as Record<string, unknown>).signal = { aborted: true };
+    const fromArrayCfg = await probeOllamaConductor(arrayCfg);
+    assert.equal(Object.isFrozen(fromArrayCfg), true);
+  });
 });

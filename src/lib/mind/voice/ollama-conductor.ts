@@ -40,9 +40,31 @@ export const OLLAMA_UNREACHABLE =
   "Orchestrator needs Ollama running locally; not reachable at http://127.0.0.1:11434. Switch Voice mode to Direct, or start Ollama and try again.";
 
 function safeReadProp<T>(obj: unknown, key: string): T | undefined {
-  if (!obj || (typeof obj !== "object" && typeof obj !== "function")) return undefined;
+  if (!obj || Array.isArray(obj) || (typeof obj !== "object" && typeof obj !== "function")) {
+    return undefined;
+  }
   try {
     return (obj as Record<string, unknown>)[key] as T;
+  } catch {
+    return undefined;
+  }
+}
+
+function getSafeProcessEnv(): Record<string, string | undefined> | undefined {
+  try {
+    if (typeof process === "undefined" || !process || typeof process !== "object") return undefined;
+    const env = (process as { env?: unknown }).env;
+    return env && typeof env === "object" && !Array.isArray(env)
+      ? (env as Record<string, string | undefined>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function getSafeGlobalFetch(): typeof fetch | undefined {
+  try {
+    return typeof fetch === "function" ? fetch : undefined;
   } catch {
     return undefined;
   }
@@ -100,10 +122,14 @@ function safeCancelBody(response: Response | null | undefined): void {
 }
 
 function resolveBase(config: OllamaConductorConfig) {
-  const rawEnv = safeReadProp<Record<string, string | undefined>>(config, "env");
-  const env = rawEnv ?? (typeof process !== "undefined" ? process.env : undefined);
-  const rawAllowRemote = safeReadProp<boolean>(config, "allowRemote");
-  const allowRemote = rawAllowRemote ?? ollamaAllowRemoteFromEnv(env);
+  const rawEnv = safeReadProp<unknown>(config, "env");
+  const env =
+    rawEnv && typeof rawEnv === "object" && !Array.isArray(rawEnv)
+      ? (rawEnv as Record<string, string | undefined>)
+      : getSafeProcessEnv();
+  const rawAllowRemote = safeReadProp<unknown>(config, "allowRemote");
+  const allowRemote =
+    typeof rawAllowRemote === "boolean" ? rawAllowRemote : ollamaAllowRemoteFromEnv(env);
   const baseUrl = safeReadProp<string | null | undefined>(config, "baseUrl");
   return resolveSafeOllamaBase(baseUrl, { allowRemote, fallback: DEFAULT_OLLAMA_BASE });
 }
@@ -112,8 +138,12 @@ export async function runOllamaConductor(
   transcript: string,
   config: OllamaConductorConfig = {},
 ): Promise<OllamaConductorResult> {
-  const cfg: OllamaConductorConfig = config && typeof config === "object" ? config : {};
-  const signal = safeReadProp<AbortSignal>(cfg, "signal");
+  const cfg: OllamaConductorConfig = config && typeof config === "object" && !Array.isArray(config) ? config : {};
+  const rawSignal = safeReadProp<unknown>(cfg, "signal");
+  const signal =
+    rawSignal && typeof rawSignal === "object" && !Array.isArray(rawSignal)
+      ? (rawSignal as AbortSignal)
+      : undefined;
   if (isSignalAborted(signal)) {
     return freezeResult({ ok: false, error: "Orchestrator request was canceled.", unreachable: false });
   }
@@ -123,7 +153,7 @@ export async function runOllamaConductor(
   if (!resolved.ok) return freezeResult({ ok: false, error: resolved.error, unreachable: false });
   const model = normalizeModel(safeReadProp<unknown>(cfg, "model"));
   const rawFetch = safeReadProp<typeof fetch>(cfg, "fetchImpl");
-  const fetchImpl = rawFetch ?? (typeof fetch === "function" ? fetch : undefined);
+  const fetchImpl = rawFetch ?? getSafeGlobalFetch();
   if (typeof fetchImpl !== "function") {
     return freezeResult({
       ok: false,
@@ -163,7 +193,7 @@ export async function runOllamaConductor(
       safeCancelBody(response);
       return freezeResult({ ok: false, error: "Orchestrator request was canceled.", unreachable: false });
     }
-    if (!response || typeof response !== "object") {
+    if (!response || typeof response !== "object" || Array.isArray(response)) {
       return freezeResult({ ok: false, error: ollamaUnreachableMessage(base), unreachable: true });
     }
     const respOk = safeReadProp<boolean>(response, "ok") === true;
@@ -238,15 +268,19 @@ export async function runOllamaConductor(
 export async function probeOllamaConductor(
   config: OllamaConductorConfig = {},
 ): Promise<OllamaConductorResult> {
-  const cfg: OllamaConductorConfig = config && typeof config === "object" ? config : {};
-  const signal = safeReadProp<AbortSignal>(cfg, "signal");
+  const cfg: OllamaConductorConfig = config && typeof config === "object" && !Array.isArray(config) ? config : {};
+  const rawSignal = safeReadProp<unknown>(cfg, "signal");
+  const signal =
+    rawSignal && typeof rawSignal === "object" && !Array.isArray(rawSignal)
+      ? (rawSignal as AbortSignal)
+      : undefined;
   if (isSignalAborted(signal)) {
     return freezeResult({ ok: false, error: "Orchestrator probe was canceled.", unreachable: false });
   }
   const resolved = resolveBase(cfg);
   if (!resolved.ok) return freezeResult({ ok: false, error: resolved.error, unreachable: false });
   const rawFetch = safeReadProp<typeof fetch>(cfg, "fetchImpl");
-  const fetchImpl = rawFetch ?? (typeof fetch === "function" ? fetch : undefined);
+  const fetchImpl = rawFetch ?? getSafeGlobalFetch();
   if (typeof fetchImpl !== "function") {
     return freezeResult({
       ok: false,
@@ -268,7 +302,10 @@ export async function probeOllamaConductor(
       return freezeResult({ ok: false, error: "Orchestrator probe was canceled.", unreachable: false });
     }
     const respOk =
-      response && typeof response === "object" && safeReadProp<boolean>(response, "ok") === true;
+      response &&
+      typeof response === "object" &&
+      !Array.isArray(response) &&
+      safeReadProp<boolean>(response, "ok") === true;
     if (!respOk) {
       return freezeResult({ ok: false, error: ollamaUnreachableMessage(base), unreachable: true });
     }

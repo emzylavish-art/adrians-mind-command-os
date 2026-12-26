@@ -14,9 +14,23 @@ export type SafeOllamaBaseResult =
   | { ok: false; error: string };
 
 function safeReadProp<T>(obj: unknown, key: string): T | undefined {
-  if (!obj || (typeof obj !== "object" && typeof obj !== "function")) return undefined;
+  if (!obj || Array.isArray(obj) || (typeof obj !== "object" && typeof obj !== "function")) {
+    return undefined;
+  }
   try {
     return (obj as Record<string, unknown>)[key] as T;
+  } catch {
+    return undefined;
+  }
+}
+
+function getSafeProcessEnv(): Record<string, string | undefined> | undefined {
+  try {
+    if (typeof process === "undefined" || !process || typeof process !== "object") return undefined;
+    const env = (process as { env?: unknown }).env;
+    return env && typeof env === "object" && !Array.isArray(env)
+      ? (env as Record<string, string | undefined>)
+      : undefined;
   } catch {
     return undefined;
   }
@@ -40,7 +54,7 @@ export function resolveSafeOllamaBase(
   raw: string | null | undefined,
   options?: { allowRemote?: boolean; fallback?: string } | null,
 ): SafeOllamaBaseResult {
-  const safeOptions = options && typeof options === "object" ? options : null;
+  const safeOptions = options && typeof options === "object" && !Array.isArray(options) ? options : null;
   const allowRemote = safeReadProp<unknown>(safeOptions, "allowRemote") === true;
   const rawFallback = safeReadProp<unknown>(safeOptions, "fallback");
   let fallback = "http://127.0.0.1:11434";
@@ -86,10 +100,11 @@ export function resolveSafeOllamaBase(
 }
 
 export function ollamaAllowRemoteFromEnv(
-  env: Record<string, string | undefined> | undefined = typeof process !== "undefined" ? process.env : undefined,
+  env?: Record<string, string | undefined>,
 ): boolean {
-  if (!env || typeof env !== "object") return false;
-  const raw = safeReadProp<unknown>(env, "MIND_OLLAMA_ALLOW_REMOTE");
+  const safeEnv = env === undefined ? getSafeProcessEnv() : env;
+  if (!safeEnv || typeof safeEnv !== "object" || Array.isArray(safeEnv)) return false;
+  const raw = safeReadProp<unknown>(safeEnv, "MIND_OLLAMA_ALLOW_REMOTE");
   if (typeof raw !== "string" || raw.length > MAX_OLLAMA_ENV_FLAG_CHARS) return false;
   const v = raw.trim().toLowerCase();
   return v === "1" || v === "true" || v === "yes";

@@ -178,4 +178,45 @@ describe("probeOllama", () => {
     assert.equal(Object.isFrozen(res), true);
     assert.equal(res.baseUrl, "http://127.0.0.1:11434");
   });
+
+  it("rejects array options/env/response and enforces strict boolean allowRemote (cycle 769)", async () => {
+    const arrayOpts = [] as unknown as Parameters<typeof probeOllama>[0];
+    (arrayOpts as unknown as Record<string, unknown>).allowRemote = true;
+    (arrayOpts as unknown as Record<string, unknown>).baseUrl = "http://10.0.0.9:11434";
+    (arrayOpts as unknown as Record<string, unknown>).fetchImpl = async () => ({ ok: true, status: 200 });
+    const fromArrayOpts = await probeOllama(arrayOpts);
+    assert.equal(fromArrayOpts.baseUrl, "http://127.0.0.1:11434");
+
+    const arrayResp = [] as unknown as Response;
+    (arrayResp as unknown as Record<string, unknown>).ok = true;
+    const fromArrayResp = await probeOllama({
+      fetchImpl: (async () => arrayResp) as typeof fetch,
+    });
+    assert.equal(fromArrayResp.ok, false);
+    assert.equal(Object.isFrozen(fromArrayResp), true);
+
+    // Non-boolean allowRemote should fall back to env instead of forcing false
+    let fetchedUrl = "";
+    const envRemoteRes = await probeOllama({
+      baseUrl: "http://10.0.0.9:11434",
+      allowRemote: "yes" as unknown as boolean,
+      env: { MIND_OLLAMA_ALLOW_REMOTE: "1" },
+      fetchImpl: (async (url: string | URL | Request) => {
+        fetchedUrl = String(url);
+        return { ok: true, status: 200 } as unknown as Response;
+      }) as typeof fetch,
+    });
+    assert.equal(envRemoteRes.ok, true);
+    assert.equal(fetchedUrl, "http://10.0.0.9:11434/api/tags");
+
+    // Array env with attached MIND_OLLAMA_ALLOW_REMOTE must not enable remote hosts
+    const arrayEnv = [] as unknown as Record<string, string | undefined>;
+    (arrayEnv as unknown as Record<string, unknown>).MIND_OLLAMA_ALLOW_REMOTE = "1";
+    const fromArrayEnv = await probeOllama({
+      baseUrl: "http://10.0.0.9:11434",
+      env: arrayEnv,
+      fetchImpl: (async () => ({ ok: true, status: 200 }) as unknown as Response) as typeof fetch,
+    });
+    assert.equal(fromArrayEnv.ok, false);
+  });
 });

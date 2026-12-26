@@ -6668,3 +6668,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --experimental-strip-types --test src/lib/mind/voice/listen-guard.test.ts src/lib/mind/voice/live-transcript.test.ts src/lib/mind/voice/mode.test.ts src/lib/mind/voice/mode-store.test.ts src/lib/mind/voice/keys.test.ts`: **43 passed** (0 failures, 188.9 ms).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 441.6 ms, `pipecat_ws`: 11.0 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 59.4 ms).
 - **Honest scope note**: Cycle 768 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 64.8% < 90%; not pushed).
+
+### Cycle 769 (20261226T193857Z) — Harden ollama-host, ollama-probe & ollama-conductor Array/Global/Boolean Guards
+- **Changes**:
+  - `src/lib/mind/voice/ollama-host.ts`:
+    - Rejected `Array.isArray()` in `safeReadProp()`, `resolveSafeOllamaBase()` options, and `ollamaAllowRemoteFromEnv()` env maps so arrays with attached properties are ignored.
+    - Isolated default `process.env` reads behind `getSafeProcessEnv()` so hostile `process.env` getters never throw.
+  - `src/lib/mind/voice/ollama-probe.ts`:
+    - Rejected `Array.isArray()` on `options`, `env`, `signal`, `response`, and in `safeReadProp()`.
+    - Isolated `process.env` and global `fetch` reads behind `getSafeProcessEnv()` / `getSafeGlobalFetch()` try/catch guards.
+    - Enforced strict boolean check on `allowRemote` so non-boolean values fall back to `ollamaAllowRemoteFromEnv(env)` instead of silently overriding.
+  - `src/lib/mind/voice/ollama-conductor.ts`:
+    - Rejected `Array.isArray()` on `config`, `env`, `signal`, `response`, and in `safeReadProp()` across `resolveBase()`, `runOllamaConductor()`, and `probeOllamaConductor()`.
+    - Isolated `process.env` and global `fetch` reads behind `getSafeProcessEnv()` / `getSafeGlobalFetch()`, and enforced strict boolean `allowRemote` fallback to env.
+  - **Tests**: Added Cycle 769 regression tests in `ollama-host.test.ts`, `ollama-probe.test.ts`, and `ollama-conductor.test.ts`.
+- **Tests & verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice/ollama-host.test.ts src/lib/mind/voice/ollama-probe.test.ts src/lib/mind/voice/ollama-conductor.test.ts`: **29 passed** (0 failures, 156.3 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 533.7 ms, `pipecat_ws`: 16.0 ms, `whisper_loop`: 2.7 ms, `xai_realtime`: 0.7 ms, `whisper_loop_fast`: 85.5 ms).
+- **Honest scope note**: Cycle 769 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 64.9% < 90%; not pushed).

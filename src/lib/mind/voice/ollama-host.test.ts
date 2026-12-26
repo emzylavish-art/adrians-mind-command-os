@@ -112,4 +112,21 @@ describe("ollama host SSRF guard", () => {
     const hugeEnv = { MIND_OLLAMA_ALLOW_REMOTE: " ".repeat(MAX_OLLAMA_ENV_FLAG_CHARS + 1) + "true" };
     assert.equal(ollamaAllowRemoteFromEnv(hugeEnv), false);
   });
+
+  it("rejects array options and array env maps with attached properties (cycle 769)", () => {
+    const arrayOpts = [] as unknown as { allowRemote?: boolean; fallback?: string };
+    (arrayOpts as unknown as Record<string, unknown>).allowRemote = true;
+    (arrayOpts as unknown as Record<string, unknown>).fallback = "http://10.0.0.5:11434";
+    const remoteRes = resolveSafeOllamaBase("http://10.0.0.5:11434", arrayOpts);
+    assert.equal(remoteRes.ok, false);
+    assert.equal(Object.isFrozen(remoteRes), true);
+
+    const fallbackRes = resolveSafeOllamaBase(undefined, arrayOpts);
+    assert.equal(fallbackRes.ok, true);
+    if (fallbackRes.ok) assert.equal(fallbackRes.base, "http://127.0.0.1:11434");
+
+    const arrayEnv = [] as unknown as Record<string, string | undefined>;
+    (arrayEnv as unknown as Record<string, unknown>).MIND_OLLAMA_ALLOW_REMOTE = "true";
+    assert.equal(ollamaAllowRemoteFromEnv(arrayEnv), false);
+  });
 });
