@@ -527,3 +527,65 @@ def test_cycle679_piper_tts_closes_generator_on_bargein_and_emits_stopped_on_err
         assert any(isinstance(f, TTSStoppedFrame) for f in pushed)
 
     asyncio.run(run())
+
+
+def test_cycle715_piper_tts_bounds_text_and_chunks_guards_upstream_and_preserves_error_on_stopped_fail(monkeypatch):
+    """Cycle 715: PiperTTS ignores UPSTREAM TextFrame, clamps oversized text/PCM chunks, and preserves synthesis error if TTSStoppedFrame push fails."""
+    import piper_tts
+    from types import SimpleNamespace
+    from pipecat.frames.frames import TTSStartedFrame, TTSStoppedFrame
+
+    seen_texts: list[str] = []
+
+    class _CapturingVoice:
+        def synthesize(self, text):
+            seen_texts.append(text)
+            # Emit a chunk larger than a temporarily lowered _MAX_CHUNK_BYTES
+            yield SimpleNamespace(audio_int16_bytes=b"\x01\x00" * 2000, sample_rate=16000)
+
+    class _FailingVoice:
+        def synthesize(self, text):
+            yield SimpleNamespace(audio_int16_bytes=b"\x01\x00" * 160, sample_rate=16000)
+            raise RuntimeError("primary synth error")
+
+    async def _run():
+        # 1. Upstream TextFrame passes through without synthesis
+        monkeypatch.setattr(piper_tts, "load_voice", lambda _p=None: _CapturingVoice())
+        monkeypatch.setattr(piper_tts, "_MAX_CHUNK_BYTES", 640)
+        tts = PiperTTS(pace=False)
+        pushed = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append((frame, direction))
+
+        tts.push_frame = _capture  # type: ignore[method-assign]
+        up = TextFrame(text=piper_tts.PREFIX + "do not speak upstream")
+        await tts.process_frame(up, FrameDirection.UPSTREAM)
+        assert seen_texts == []
+        assert pushed == [(up, FrameDirection.UPSTREAM)]
+
+        # 2. Oversized text clamped to _MAX_TEXT_CHARS and oversized PCM chunk clamped to _MAX_CHUNK_BYTES
+        pushed.clear()
+        huge = TextFrame(text=piper_tts.PREFIX + ("z" * (piper_tts._MAX_TEXT_CHARS + 500)))
+        await tts.process_frame(huge, FrameDirection.DOWNSTREAM)
+        assert len(seen_texts) == 1 and len(seen_texts[0]) == piper_tts._MAX_TEXT_CHARS
+        audio_bytes = sum(len(f.audio) for f, _ in pushed if isinstance(f, TTSAudioRawFrame))
+        assert audio_bytes == 640
+
+        # 3. If pushing TTSStoppedFrame raises during error cleanup, original synthesis error still propagates
+        monkeypatch.setattr(piper_tts, "load_voice", lambda _p=None: _FailingVoice())
+        tts2 = PiperTTS(pace=False)
+
+        async def _fail_on_stopped(frame, direction=FrameDirection.DOWNSTREAM):
+            if isinstance(frame, TTSStoppedFrame):
+                raise ConnectionError("downstream closed")
+
+        tts2.push_frame = _fail_on_stopped  # type: ignore[method-assign]
+        with pytest.raises(RuntimeError, match="primary synth error"):
+            await tts2.process_frame(TextFrame(text=piper_tts.PREFIX + "boom"), FrameDirection.DOWNSTREAM)
+        assert tts2.errors == 1
+        assert tts2.speaking is False
+        await tts.cleanup()
+        await tts2.cleanup()
+
+    asyncio.run(_run())

@@ -976,3 +976,40 @@ def test_cycle679_whisper_stt_mode_switch_reset_and_transcription_error_forwards
         await stt.cleanup()
 
     asyncio.run(_run())
+
+
+def test_cycle715_whisper_stt_preslices_oversized_audio_frame_and_bounds_transcript():
+    """Cycle 715: FasterWhisperSTT pre-slices single oversized InputAudioRawFrame before extending _buf and clamps joined transcript to _MAX_TEXT_CHARS."""
+    import asyncio
+    from unittest.mock import patch
+    import whisper_stt
+    from pipecat.frames.frames import (
+        InputAudioRawFrame,
+        TranscriptionFrame,
+        VADUserStoppedSpeakingFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def _run():
+        stt = FasterWhisperSTT(prefix=False, max_buffer_s=1.0)
+        pushed: list = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        stt.push_frame = _capture  # type: ignore[method-assign]
+        # 3 seconds of 16 kHz PCM16 (> max_buffer_s=1.0s => 32000 bytes) in a single frame
+        huge_pcm = (np.ones(16000 * 3, dtype=np.int16) * 2000).tobytes()
+        await stt.process_frame(InputAudioRawFrame(audio=huge_pcm, sample_rate=16000, num_channels=1), FrameDirection.DOWNSTREAM)
+        assert len(stt._buf) == 32000
+        assert stt.buffer_trims >= 1
+
+        # Oversized transcript clamped to _MAX_TEXT_CHARS
+        with patch.object(stt, "_transcribe", return_value="w" * (whisper_stt._MAX_TEXT_CHARS + 1000)):
+            await stt.process_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+        tfs = [f for f in pushed if isinstance(f, TranscriptionFrame)]
+        assert len(tfs) == 1
+        assert len(tfs[0].text) == whisper_stt._MAX_TEXT_CHARS
+        await stt.cleanup()
+
+    asyncio.run(_run())

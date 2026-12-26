@@ -43,6 +43,8 @@ PREFIX = "[whisper-llm] "
 # PlaybackRef.play_end despite asyncio.sleep wake jitter (eliminates zero micro-gaps).
 _PACE_LEAD_S = 0.004
 _MAX_SAMPLE_RATE = 1_000_000
+_MAX_TEXT_CHARS = 32_768
+_MAX_CHUNK_BYTES = 10 * 1024 * 1024
 
 
 def _valid_cut_id(val: object) -> int | None:
@@ -193,6 +195,8 @@ class PiperTTS(FrameProcessor):
                 if chunk is None:
                     break
                 data = _pcm16_bytes(getattr(chunk, "audio_int16_bytes", None))
+                if len(data) > _MAX_CHUNK_BYTES:
+                    data = data[: (_MAX_CHUNK_BYTES & ~1)]
                 rate_i = _valid_sample_rate(getattr(chunk, "sample_rate", None))
                 if not data or rate_i is None:
                     continue
@@ -238,8 +242,11 @@ class PiperTTS(FrameProcessor):
                 stopped = TTSStoppedFrame()
                 if src_id is not None:
                     stopped.metadata[TURN_SRC_KEY] = src_id
-                await self.push_frame(stopped, direction)
-                stopped_pushed = True
+                try:
+                    await self.push_frame(stopped, direction)
+                    stopped_pushed = True
+                except Exception:
+                    pass
             raise
         finally:
             if it is not None:
@@ -278,7 +285,11 @@ class PiperTTS(FrameProcessor):
                 await self.push_frame(TTSStoppedFrame(), direction)
             await self.push_frame(frame, direction)
             return
-        if isinstance(frame, TextFrame) and not isinstance(frame, (InterimTranscriptionFrame, TranscriptionFrame)):
+        if (
+            direction == FrameDirection.DOWNSTREAM
+            and isinstance(frame, TextFrame)
+            and not isinstance(frame, (InterimTranscriptionFrame, TranscriptionFrame))
+        ):
             raw_src = _meta_dict(frame).get(TURN_SRC_KEY)
             src = _valid_cut_id(raw_src)
             fid = _valid_cut_id(getattr(frame, "id", None))
@@ -289,6 +300,8 @@ class PiperTTS(FrameProcessor):
                 return
             raw_text = frame.text if isinstance(frame.text, str) else ""
             text = raw_text[len(PREFIX):] if raw_text.startswith(PREFIX) else raw_text
+            if len(text) > _MAX_TEXT_CHARS:
+                text = text[:_MAX_TEXT_CHARS]
             if not text.strip():
                 await self.push_frame(frame, direction)
                 return

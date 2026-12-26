@@ -637,3 +637,51 @@ def test_cycle680_local_llm_closes_stream_on_bargein_records_single_clause_and_g
         await llm2.cleanup()
 
     asyncio.run(_run())
+
+
+def test_cycle715_local_llm_bounds_generated_text_and_isolates_stream_close_error(monkeypatch):
+    """Cycle 715: LocalLLM clamps runaway token generation to _MAX_TEXT_CHARS and isolates stream.close() exceptions."""
+    import local_llm
+    from pipecat.processors.frame_processor import FrameDirection
+
+    class _RunawayClosingLLM:
+        def create_chat_completion(self, messages, max_tokens, stream, temperature):
+            class _BadStream:
+                def __init__(self):
+                    self.n = 0
+
+                def __iter__(self):
+                    return self
+
+                def __next__(self):
+                    self.n += 1
+                    if self.n > 10:
+                        raise StopIteration
+                    return {"choices": [{"delta": {"content": "a" * 10_000}}]}
+
+                def close(self):
+                    raise RuntimeError("close boom")
+
+            return _BadStream()
+
+    async def _run():
+        monkeypatch.setattr(local_llm, "load_llm", lambda _p=None: _RunawayClosingLLM())
+        llm = LocalLLM()
+        out = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            out.append(frame)
+
+        llm.push_frame = _capture
+        tf = TranscriptionFrame(text="x" * (local_llm._MAX_TEXT_CHARS + 500), user_id="u", timestamp="0")
+        await llm.process_frame(tf, FrameDirection.DOWNSTREAM)
+        if llm._task is not None:
+            await llm._task
+        replies = [f.text[len(local_llm.PREFIX):] for f in out if isinstance(f, TextFrame) and f.text.startswith(local_llm.PREFIX)]
+        assert replies, "expected bounded reply frames"
+        assert sum(len(r) for r in replies) <= local_llm._MAX_TEXT_CHARS
+        assert len(llm.replies) == 1 and len(llm.replies[0]) <= local_llm._MAX_TEXT_CHARS
+        assert llm.errors == 1, "throwing stream.close() must increment errors without crashing worker"
+        await llm.cleanup()
+
+    asyncio.run(_run())

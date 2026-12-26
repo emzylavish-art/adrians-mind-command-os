@@ -38,6 +38,7 @@ _CACHE: dict[str, WhisperModel] = {}
 _CACHE_LOCK = threading.Lock()
 DEFAULT_MAX_BUFFER_S = 60.0
 TURN_SRC_KEY = "vs_turn_src_id"
+_MAX_TEXT_CHARS = 32_768
 _MIN_SAMPLE_RATE = 100
 _MAX_SAMPLE_RATE = 1_000_000
 _MAX_WHISPER_THREADS = 64
@@ -354,7 +355,10 @@ class FasterWhisperSTT(FrameProcessor):
                 self.filtered_segments += 1
                 continue
             kept.append(txt)
-        return " ".join(kept).strip()
+            if sum(len(k) for k in kept) >= _MAX_TEXT_CHARS:
+                break
+        joined = " ".join(kept).strip()
+        return joined[:_MAX_TEXT_CHARS].rstrip() if len(joined) > _MAX_TEXT_CHARS else joined
 
     def _has_speech_repetition_loop(self, segs) -> bool:
         """True when greedy temperature=0 decoding dropped real speech due to a repetition loop."""
@@ -623,6 +627,10 @@ class FasterWhisperSTT(FrameProcessor):
             audio_bytes = _pcm16_bytes(getattr(frame, "audio", None))
             if not audio_bytes:
                 return
+            max_bytes = int(self._rate * 2 * self.max_buffer_s) & ~1
+            if max_bytes > 0 and len(audio_bytes) > max_bytes:
+                audio_bytes = audio_bytes[-max_bytes:]
+                self.buffer_trims += 1
             self._buf.extend(audio_bytes)
             self._cap_buffer()
             if self.prefix and (not self._vad_seen or self._in_speech):
@@ -724,6 +732,8 @@ class FasterWhisperSTT(FrameProcessor):
                     self.superseded_turns += 1
                     return
                 text = join_parts([p for p in parts if p])
+                if len(text) > _MAX_TEXT_CHARS:
+                    text = text[:_MAX_TEXT_CHARS].rstrip()
                 if text:
                     ts = datetime.now(timezone.utc).isoformat()
                     tf = TranscriptionFrame(text=text, user_id=self.user_id, timestamp=ts)

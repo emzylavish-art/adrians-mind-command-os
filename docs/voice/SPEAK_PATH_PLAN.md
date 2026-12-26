@@ -5739,3 +5739,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python -m pytest server/xai_realtime server/whisper_loop/test_whisper_loop.py server/speak_state -q`: **89 passed** (0 failures, 1.02 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 514.7 ms, `pipecat_ws`: 20.2 ms, `whisper_loop`: 3.1 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 64.0 ms).
 - **Honest scope note**: Cycle 714 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 54.9% < 90%; not pushed).
+
+### Cycle 715 — Harden `server/whisper_loop/local_llm.py`, `piper_tts.py` & `whisper_stt.py` Bounds and Error Isolation (2026-12-26)
+- **Changes**:
+  - `server/whisper_loop/local_llm.py`:
+    - Added `_MAX_TEXT_CHARS = 32_768` aligned with `loop.py`, `adapter.py`, `ws_server.py`, and `speak_state_bridge.py`.
+    - Clamped incoming `TranscriptionFrame` raw text before `normalize_end()` / `.strip()`, bounded `_clause_done()` word splitting via `s.split(None, CLAUSE_WORDS)`, capped streaming generation (`buf` / `full`) and `_reply()` payloads to `_MAX_TEXT_CHARS`, and isolated throwing `stream.close()` calls inside `worker()` `finally` (incrementing `self.errors` instead of crashing the daemon thread uncaught).
+  - `server/whisper_loop/piper_tts.py`:
+    - Added `_MAX_TEXT_CHARS = 32_768` and `_MAX_CHUNK_BYTES = 10 * 1024 * 1024` (even-aligned).
+    - Guarded `TextFrame` handling to `FrameDirection.DOWNSTREAM` only (so upstream text frames pass through untouched), clamped synthesis input text to `_MAX_TEXT_CHARS` and synthesized PCM chunks to `_MAX_CHUNK_BYTES`, and isolated `TTSStoppedFrame` push failures during error recovery so the original synthesis exception is preserved.
+  - `server/whisper_loop/whisper_stt.py`:
+    - Added `_MAX_TEXT_CHARS = 32_768`.
+    - Pre-sliced oversized single `InputAudioRawFrame` PCM payloads to `max_buffer_s` before extending `_buf` (preventing transient memory spikes and incrementing `buffer_trims`), and bounded both `_filter_segments()` accumulation and final joined `TranscriptionFrame` text to `_MAX_TEXT_CHARS`.
+  - Unit tests: Added 3 Cycle 715 tests across `server/whisper_loop/test_local_llm.py`, `server/whisper_loop/test_piper_tts.py`, and `server/whisper_loop/test_whisper_stt_guard.py`.
+- **Tests & verification**:
+  - `server/pipecat/.venv/bin/python -m pytest server/whisper_loop -q`: **221 passed** (0 failures, 27.00 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 424.4 ms, `pipecat_ws`: 11.0 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 47.7 ms).
+- **Honest scope note**: Cycle 715 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 55.1% < 90%; not pushed).
+

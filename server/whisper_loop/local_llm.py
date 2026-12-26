@@ -36,6 +36,7 @@ TURN_SRC_KEY = "vs_turn_src_id"
 PREFIX = "[whisper-llm] "
 CLAUSE_WORDS = 6
 DEFAULT_MAX_PROMPT_CHARS = 1200
+_MAX_TEXT_CHARS = 32_768
 SYSTEM = "You are a helpful voice assistant. Reply in one or two short spoken sentences."
 _CACHE: dict = {}
 _CACHE_LOCK = threading.Lock()
@@ -87,7 +88,7 @@ def normalize_end(text: str) -> str:
 
 def _clause_done(text: str) -> bool:
     s = text.rstrip()
-    return bool(s) and (s[-1] in ".,!?;:" or len(s.split()) >= CLAUSE_WORDS)
+    return bool(s) and (s[-1] in ".,!?;:" or len(s.split(None, CLAUSE_WORDS)) >= CLAUSE_WORDS)
 
 
 def _valid_cut_id(val: object) -> int | None:
@@ -164,6 +165,8 @@ class LocalLLM(FrameProcessor):
             self.cut_below_id = cid
 
     def _reply(self, text: str, src_id: int) -> TextFrame:
+        if len(text) > _MAX_TEXT_CHARS:
+            text = text[:_MAX_TEXT_CHARS]
         f = TextFrame(text=PREFIX + text)
         f.metadata[TURN_SRC_KEY] = src_id
         return f
@@ -209,8 +212,12 @@ class LocalLLM(FrameProcessor):
                             if isinstance(d, str) and d:
                                 _put(d)
                     finally:
-                        if hasattr(stream, "close"):
-                            stream.close()
+                        close = getattr(stream, "close", None)
+                        if callable(close):
+                            try:
+                                close()
+                            except Exception:
+                                self.errors += 1
             except Exception:
                 self.errors += 1
             finally:
@@ -231,6 +238,13 @@ class LocalLLM(FrameProcessor):
                 if first_tok:
                     self.ttft_ms.append(max(0.0, (time.perf_counter() - t0) * 1000.0))
                     first_tok = False
+                rem = _MAX_TEXT_CHARS - len(full)
+                if rem <= 0:
+                    stop.set()
+                    break
+                if len(tok) > rem:
+                    tok = tok[:rem]
+                    stop.set()
                 buf += tok
                 full += tok
                 if first_clause and _clause_done(buf):
@@ -303,6 +317,8 @@ class LocalLLM(FrameProcessor):
                 self.stale_transcripts_dropped += 1
                 return
             raw_text = frame.text if isinstance(frame.text, str) else ""
+            if len(raw_text) > _MAX_TEXT_CHARS:
+                raw_text = raw_text[:_MAX_TEXT_CHARS]
             text = normalize_end(raw_text) if setting("VS_LLM_STRIP_END").strip() == "1" else raw_text
             text = text.strip()
             if text:
