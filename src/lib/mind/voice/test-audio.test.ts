@@ -195,4 +195,76 @@ describe("voice test audio", () => {
     );
     assert.equal(badBufRes, null);
   });
+
+  it("bounds WAV chunk scans, single-reads response body cancel, and freezes decoded/fetched results (cycle 705)", async () => {
+    // 1026 empty JUNK chunks before fmt/data must stop at MAX_WAV_CHUNKS=1024 and throw missing fmt
+    const junkChunks = 1026;
+    const buf = new ArrayBuffer(12 + junkChunks * 8);
+    const v = new DataView(buf);
+    v.setUint32(0, 0x52494646, false); // RIFF
+    v.setUint32(4, buf.byteLength - 8, true);
+    v.setUint32(8, 0x57415645, false); // WAVE
+    for (let i = 0; i < junkChunks; i++) {
+      v.setUint32(12 + i * 8, 0x4a554e4b, false); // JUNK
+      v.setUint32(12 + i * 8 + 4, 0, true);
+    }
+    assert.throws(() => decodeWavPcm(buf), /missing fmt/i);
+
+    // Valid minimal 16-bit mono WAV returns frozen result
+    const valid = new ArrayBuffer(48);
+    const vv = new DataView(valid);
+    vv.setUint32(0, 0x52494646, false);
+    vv.setUint32(4, 40, true);
+    vv.setUint32(8, 0x57415645, false);
+    vv.setUint32(12, 0x666d7420, false); // fmt
+    vv.setUint32(16, 16, true);
+    vv.setUint16(20, 1, true); // PCM
+    vv.setUint16(22, 1, true); // mono
+    vv.setUint32(24, 16000, true);
+    vv.setUint32(28, 32000, true);
+    vv.setUint16(32, 2, true);
+    vv.setUint16(34, 16, true);
+    vv.setUint32(36, 0x64617461, false); // data
+    vv.setUint32(40, 4, true);
+    vv.setInt16(44, 16384, true);
+    vv.setInt16(46, -16384, true);
+    const decoded = decodeWavPcm(valid);
+    assert.equal(Object.isFrozen(decoded), true);
+    assert.equal(decoded.sampleRate, 16000);
+    assert.equal(decoded.samples.length, 2);
+
+    // Hostile response.ok + single-read response.body cancel
+    let bodyReads = 0;
+    const hostileResp = {} as Response;
+    Object.defineProperty(hostileResp, "ok", {
+      get() {
+        throw new Error("hostile ok");
+      },
+    });
+    Object.defineProperty(hostileResp, "body", {
+      get() {
+        bodyReads += 1;
+        return {
+          cancel() {
+            throw new Error("sync cancel boom");
+          },
+        };
+      },
+    });
+    assert.equal(
+      await fetchVoiceTestAudioBlob("hello", (async () => hostileResp) as typeof fetch),
+      null,
+    );
+    assert.equal(bodyReads, 1);
+
+    // Valid fetch returns frozen snapshot
+    const fetched = await fetchVoiceTestAudioBlob("hello", (async () =>
+      ({
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => new ArrayBuffer(128),
+      }) as unknown as Response) as typeof fetch);
+    assert.ok(fetched);
+    assert.equal(Object.isFrozen(fetched), true);
+  });
 });

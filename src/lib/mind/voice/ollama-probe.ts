@@ -9,6 +9,23 @@ export type OllamaProbeResult =
 
 const MAX_PROBE_TIMEOUT_MS = 30_000;
 
+function safeReadProp<T>(obj: unknown, key: string): T | undefined {
+  if (!obj || (typeof obj !== "object" && typeof obj !== "function")) return undefined;
+  try {
+    return (obj as Record<string, unknown>)[key] as T;
+  } catch {
+    return undefined;
+  }
+}
+
+function isSignalAborted(signal: AbortSignal | undefined): boolean {
+  return safeReadProp<boolean>(signal, "aborted") === true;
+}
+
+function freezeResult<T extends OllamaProbeResult>(result: T): T {
+  return Object.freeze(result);
+}
+
 function normalizeProbeTimeoutMs(raw: unknown, fallback: number): number {
   if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) return fallback;
   return Math.max(1, Math.min(MAX_PROBE_TIMEOUT_MS, Math.trunc(raw)));
@@ -16,9 +33,10 @@ function normalizeProbeTimeoutMs(raw: unknown, fallback: number): number {
 
 function safeCancelBody(response: Response | null | undefined): void {
   try {
-    const cancel = response?.body?.cancel;
+    const body = safeReadProp<ReadableStream<Uint8Array> | null>(response, "body");
+    const cancel = safeReadProp<(() => unknown) | undefined>(body, "cancel");
     if (typeof cancel === "function") {
-      void Promise.resolve(cancel.call(response.body)).catch(() => undefined);
+      void Promise.resolve(cancel.call(body)).catch(() => undefined);
     }
   } catch {
     /* ignore */
@@ -35,14 +53,20 @@ export async function probeOllama(options?: {
   env?: Record<string, string | undefined>;
 }): Promise<OllamaProbeResult> {
   const opts = options && typeof options === "object" ? options : {};
-  const env = opts.env ?? (typeof process !== "undefined" ? process.env : undefined);
-  const allowRemote = opts.allowRemote ?? ollamaAllowRemoteFromEnv(env);
-  const resolved = resolveSafeOllamaBase(opts.baseUrl, {
+  const rawEnv = safeReadProp<Record<string, string | undefined>>(opts, "env");
+  const env = rawEnv ?? (typeof process !== "undefined" ? process.env : undefined);
+  const rawAllowRemote = safeReadProp<boolean>(opts, "allowRemote");
+  const allowRemote = rawAllowRemote ?? ollamaAllowRemoteFromEnv(env);
+  const rawBaseUrl = safeReadProp<string | null | undefined>(opts, "baseUrl");
+  const resolved = resolveSafeOllamaBase(rawBaseUrl, {
     allowRemote,
     fallback: DEFAULT_OLLAMA_BASE,
   });
   if (!resolved.ok) {
-    const rawBase = typeof opts.baseUrl === "string" ? stripControlChars(opts.baseUrl).replace(/[\r\n\t]+/g, "").trim() : "";
+    const rawBase =
+      typeof rawBaseUrl === "string"
+        ? stripControlChars(rawBaseUrl).replace(/[\r\n\t]+/g, "").trim()
+        : "";
     let safeBase = rawBase || DEFAULT_OLLAMA_BASE;
     if (rawBase) {
       try {
@@ -54,71 +78,75 @@ export async function probeOllama(options?: {
         /* keep control-stripped display string */
       }
     }
-    return {
+    return freezeResult({
       ok: false,
       baseUrl: safeBase,
       error: resolved.error,
       hint: "Ollama host not allowed",
-    };
+    });
   }
   const baseUrl = resolved.base;
-  if (opts.signal?.aborted) {
-    return {
+  const signal = safeReadProp<AbortSignal>(opts, "signal");
+  if (isSignalAborted(signal)) {
+    return freezeResult({
       ok: false,
       baseUrl,
       error: "Ollama probe was canceled.",
       hint: "Canceled",
-    };
+    });
   }
-  const fetchImpl = opts.fetchImpl ?? (typeof fetch === "function" ? fetch : undefined);
+  const rawFetch = safeReadProp<typeof fetch>(opts, "fetchImpl");
+  const fetchImpl = rawFetch ?? (typeof fetch === "function" ? fetch : undefined);
   if (typeof fetchImpl !== "function") {
-    return {
+    return freezeResult({
       ok: false,
       baseUrl,
       error: "Ollama probe could not be sent (fetch is unavailable).",
       hint: "Fetch unavailable",
-    };
+    });
   }
-  const timeoutMs = normalizeProbeTimeoutMs(opts.timeoutMs, 1500);
-  const reqSignal = createRequestSignal(timeoutMs, opts.signal);
+  const timeoutMs = normalizeProbeTimeoutMs(safeReadProp<unknown>(opts, "timeoutMs"), 1500);
+  const reqSignal = createRequestSignal(timeoutMs, signal);
   try {
     const response = await fetchImpl(`${baseUrl}/api/tags`, {
       method: "GET",
       signal: reqSignal.signal,
     });
     safeCancelBody(response);
-    if (opts.signal?.aborted) {
-      return {
+    if (isSignalAborted(signal)) {
+      return freezeResult({
         ok: false,
         baseUrl,
         error: "Ollama probe was canceled.",
         hint: "Canceled",
-      };
+      });
     }
-    if (!response || typeof response !== "object" || !response.ok) {
-      return {
+    const respOk =
+      response && typeof response === "object" && safeReadProp<boolean>(response, "ok") === true;
+    if (!respOk) {
+      return freezeResult({
         ok: false,
         baseUrl,
         error: ollamaUnreachableMessage(baseUrl),
         hint: "Ollama not reachable",
-      };
+      });
     }
-    return { ok: true, baseUrl };
+    return freezeResult({ ok: true, baseUrl });
   } catch {
-    if (opts.signal?.aborted) {
-      return {
+    if (isSignalAborted(signal)) {
+      return freezeResult({
         ok: false,
         baseUrl,
         error: "Ollama probe was canceled.",
         hint: "Canceled",
-      };
+      });
     }
-    return {
+    return freezeResult({
       ok: false,
       baseUrl,
       error: ollamaUnreachableMessage(baseUrl),
       hint: "Ollama not reachable",
-    };
+    });
   } finally {
     reqSignal.cleanup();
   }

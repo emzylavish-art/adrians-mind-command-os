@@ -5,6 +5,23 @@ export const OLLAMA_BASE_REJECTED =
 
 const URL_CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/;
 
+export type SafeOllamaBaseResult =
+  | { ok: true; base: string }
+  | { ok: false; error: string };
+
+function safeReadProp<T>(obj: unknown, key: string): T | undefined {
+  if (!obj || (typeof obj !== "object" && typeof obj !== "function")) return undefined;
+  try {
+    return (obj as Record<string, unknown>)[key] as T;
+  } catch {
+    return undefined;
+  }
+}
+
+function freezeResult<T extends SafeOllamaBaseResult>(result: T): T {
+  return Object.freeze(result);
+}
+
 export function isLoopbackHostname(hostname: string): boolean {
   if (typeof hostname !== "string") return false;
   const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
@@ -18,15 +35,16 @@ export function isLoopbackHostname(hostname: string): boolean {
 export function resolveSafeOllamaBase(
   raw: string | null | undefined,
   options?: { allowRemote?: boolean; fallback?: string } | null,
-): { ok: true; base: string } | { ok: false; error: string } {
-  const safeOptions = options && typeof options === "object" ? options : {};
-  const allowRemote = safeOptions.allowRemote === true;
+): SafeOllamaBaseResult {
+  const safeOptions = options && typeof options === "object" ? options : null;
+  const allowRemote = safeReadProp<unknown>(safeOptions, "allowRemote") === true;
+  const rawFallback = safeReadProp<unknown>(safeOptions, "fallback");
   let fallback = "http://127.0.0.1:11434";
-  if (typeof safeOptions.fallback === "string") {
-    if (URL_CONTROL_RE.test(safeOptions.fallback)) {
-      return { ok: false, error: OLLAMA_BASE_REJECTED };
+  if (typeof rawFallback === "string") {
+    if (URL_CONTROL_RE.test(rawFallback)) {
+      return freezeResult({ ok: false, error: OLLAMA_BASE_REJECTED });
     }
-    const trimmedFallback = safeOptions.fallback.trim();
+    const trimmedFallback = rawFallback.trim();
     if (trimmedFallback) fallback = trimmedFallback;
   }
 
@@ -34,10 +52,10 @@ export function resolveSafeOllamaBase(
   if (raw === undefined || raw === null) {
     candidate = fallback;
   } else if (typeof raw !== "string") {
-    return { ok: false, error: OLLAMA_BASE_REJECTED };
+    return freezeResult({ ok: false, error: OLLAMA_BASE_REJECTED });
   } else {
     if (URL_CONTROL_RE.test(raw)) {
-      return { ok: false, error: OLLAMA_BASE_REJECTED };
+      return freezeResult({ ok: false, error: OLLAMA_BASE_REJECTED });
     }
     const trimmed = raw.trim();
     candidate = trimmed || fallback;
@@ -47,32 +65,27 @@ export function resolveSafeOllamaBase(
   try {
     url = new URL(candidate);
   } catch {
-    return { ok: false, error: OLLAMA_BASE_REJECTED };
+    return freezeResult({ ok: false, error: OLLAMA_BASE_REJECTED });
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") {
-    return { ok: false, error: OLLAMA_BASE_REJECTED };
+    return freezeResult({ ok: false, error: OLLAMA_BASE_REJECTED });
   }
   if (url.username || url.password) {
-    return { ok: false, error: OLLAMA_BASE_REJECTED };
+    return freezeResult({ ok: false, error: OLLAMA_BASE_REJECTED });
   }
   if (!allowRemote && !isLoopbackHostname(url.hostname)) {
-    return { ok: false, error: OLLAMA_BASE_REJECTED };
+    return freezeResult({ ok: false, error: OLLAMA_BASE_REJECTED });
   }
   // Strip path/query/hash — conductor appends /api/chat|/api/tags
   const base = `${url.protocol}//${url.host}`;
-  return { ok: true, base };
+  return freezeResult({ ok: true, base });
 }
 
 export function ollamaAllowRemoteFromEnv(
   env: Record<string, string | undefined> | undefined = typeof process !== "undefined" ? process.env : undefined,
 ): boolean {
   if (!env || typeof env !== "object") return false;
-  let raw: unknown;
-  try {
-    raw = env.MIND_OLLAMA_ALLOW_REMOTE;
-  } catch {
-    return false;
-  }
+  const raw = safeReadProp<unknown>(env, "MIND_OLLAMA_ALLOW_REMOTE");
   if (typeof raw !== "string") return false;
   const v = raw.trim().toLowerCase();
   return v === "1" || v === "true" || v === "yes";

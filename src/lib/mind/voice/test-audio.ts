@@ -7,11 +7,33 @@ export type VoiceTestAudioKind = "hello" | "tone" | "path";
 const MAX_TONE_SECONDS = 60;
 const MAX_SAMPLE_RATE = 384000;
 const MAX_WAV_CHANNELS = 16;
+const MAX_WAV_CHUNKS = 1024;
 const MAX_RESAMPLED_SAMPLES = MAX_SAMPLE_RATE * MAX_TONE_SECONDS;
 const MAX_TEST_AUDIO_BYTES = 16 * 1024 * 1024;
 const URL_CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/;
 const URL_CONTROL_GLOBAL_RE = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
 const URI_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
+
+function safeReadProp<T>(obj: unknown, key: string): T | undefined {
+  if (!obj || (typeof obj !== "object" && typeof obj !== "function")) return undefined;
+  try {
+    return (obj as Record<string, unknown>)[key] as T;
+  } catch {
+    return undefined;
+  }
+}
+
+function safeCancelBody(response: Response | null | undefined): void {
+  try {
+    const body = safeReadProp<ReadableStream<Uint8Array> | null>(response, "body");
+    const cancel = safeReadProp<(() => unknown) | undefined>(body, "cancel");
+    if (typeof cancel === "function") {
+      void Promise.resolve(cancel.call(body)).catch(() => undefined);
+    }
+  } catch {
+    /* ignore */
+  }
+}
 
 export function readVoiceTestAudioParam(
   search: string | null | undefined,
@@ -63,6 +85,7 @@ export function decodeWavPcm(buffer: ArrayBuffer): { samples: Float32Array; samp
   const wave = String.fromCharCode(view.getUint8(8), view.getUint8(9), view.getUint8(10), view.getUint8(11));
   if (wave !== "WAVE") throw new Error("Not a RIFF WAV");
   let offset = 12;
+  let chunksScanned = 0;
   let hasFmt = false;
   let audioFormat = 1;
   let sampleRate = 24000;
@@ -70,7 +93,8 @@ export function decodeWavPcm(buffer: ArrayBuffer): { samples: Float32Array; samp
   let bits = 16;
   let dataOffset = -1;
   let dataBytes = 0;
-  while (offset + 8 <= view.byteLength) {
+  while (offset + 8 <= view.byteLength && chunksScanned < MAX_WAV_CHUNKS) {
+    chunksScanned += 1;
     const id = String.fromCharCode(view.getUint8(offset), view.getUint8(offset + 1), view.getUint8(offset + 2), view.getUint8(offset + 3));
     const size = view.getUint32(offset + 4, true);
     offset += 8;
@@ -118,7 +142,7 @@ export function decodeWavPcm(buffer: ArrayBuffer): { samples: Float32Array; samp
   } else {
     throw new Error(`Unsupported WAV bit depth ${bits}`);
   }
-  return { samples, sampleRate };
+  return Object.freeze({ samples, sampleRate });
 }
 
 /** Synthesize a short mono tone (Float32). */
@@ -226,22 +250,28 @@ export async function fetchVoiceTestAudioBlob(
   try {
     const res = await fetchImpl(url, { signal: req.signal });
     if (req.signal.aborted) {
-      void res?.body?.cancel?.().catch(() => undefined);
+      safeCancelBody(res);
       return null;
     }
-    if (!res || !res.ok) {
-      void res?.body?.cancel?.().catch(() => undefined);
+    const resOk = res && typeof res === "object" && safeReadProp<boolean>(res, "ok") === true;
+    if (!resOk) {
+      safeCancelBody(res);
       return null;
     }
-    const buf = await res.arrayBuffer();
+    const arrayBufferFn = safeReadProp<(() => Promise<ArrayBuffer>) | undefined>(res, "arrayBuffer");
+    if (typeof arrayBufferFn !== "function") {
+      safeCancelBody(res);
+      return null;
+    }
+    const buf = await arrayBufferFn.call(res);
     if (req.signal.aborted) {
-      void res?.body?.cancel?.().catch(() => undefined);
+      safeCancelBody(res);
       return null;
     }
     if (!(buf instanceof ArrayBuffer) || buf.byteLength < 64 || buf.byteLength > MAX_TEST_AUDIO_BYTES) {
       return null;
     }
-    return { blob: new Blob([buf], { type: "audio/wav" }), mime: "audio/wav" };
+    return Object.freeze({ blob: new Blob([buf], { type: "audio/wav" }), mime: "audio/wav" });
   } catch {
     return null;
   } finally {

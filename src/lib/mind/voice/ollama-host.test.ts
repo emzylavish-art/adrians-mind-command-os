@@ -64,4 +64,29 @@ describe("ollama host SSRF guard", () => {
     });
     assert.equal(ollamaAllowRemoteFromEnv(hostileEnv), false);
   });
+
+  it("single-reads hostile/flipping options getters and freezes result snapshots (cycle 705)", () => {
+    let fallbackReads = 0;
+    const flippingOpts = {} as { allowRemote?: boolean; fallback?: string };
+    Object.defineProperty(flippingOpts, "fallback", {
+      get() {
+        fallbackReads += 1;
+        return fallbackReads === 1 ? "http://127.0.0.1:11434" : "http://evil.example:11434";
+      },
+    });
+    Object.defineProperty(flippingOpts, "allowRemote", {
+      get() {
+        throw new Error("hostile allowRemote getter");
+      },
+    });
+    const okRes = resolveSafeOllamaBase(undefined, flippingOpts);
+    assert.equal(okRes.ok, true);
+    assert.equal(fallbackReads, 1);
+    assert.equal(Object.isFrozen(okRes), true);
+    if (okRes.ok) assert.equal(okRes.base, "http://127.0.0.1:11434");
+
+    const errRes = resolveSafeOllamaBase("http://10.0.0.5:11434", flippingOpts);
+    assert.equal(errRes.ok, false);
+    assert.equal(Object.isFrozen(errRes), true);
+  });
 });

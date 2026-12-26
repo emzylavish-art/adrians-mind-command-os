@@ -207,4 +207,62 @@ describe("ollama conductor", () => {
     });
     assert.equal(throwingCancelProbe.ok, true);
   });
+
+  it("single-reads hostile/flipping config, response & payload getters and freezes result snapshots (cycle 705)", async () => {
+    let modelReads = 0;
+    let bodyReads = 0;
+    const payload = {};
+    Object.defineProperty(payload, "message", {
+      get() {
+        return { content: "Short spoken answer." };
+      },
+    });
+    Object.defineProperty(payload, "model", {
+      get() {
+        modelReads += 1;
+        return modelReads === 1 ? "llama3.2:latest" : "tampered-model";
+      },
+    });
+    const okRes = await runOllamaConductor("hello", {
+      fetchImpl: (async () =>
+        ({
+          ok: true,
+          status: 200,
+          json: async () => payload,
+        }) as unknown as Response) as typeof fetch,
+    });
+    assert.equal(okRes.ok, true);
+    assert.equal(modelReads, 1);
+    assert.equal(Object.isFrozen(okRes), true);
+    if (okRes.ok) assert.equal(okRes.model, "llama3.2:latest");
+
+    const hostileResp = {} as Response;
+    Object.defineProperty(hostileResp, "ok", {
+      get() {
+        throw new Error("hostile ok getter");
+      },
+    });
+    Object.defineProperty(hostileResp, "body", {
+      get() {
+        bodyReads += 1;
+        return {
+          cancel() {
+            return Promise.resolve();
+          },
+        };
+      },
+    });
+    const errRes = await runOllamaConductor("hello", {
+      fetchImpl: (async () => hostileResp) as typeof fetch,
+    });
+    assert.equal(errRes.ok, false);
+    assert.equal(bodyReads, 1);
+    assert.equal(Object.isFrozen(errRes), true);
+
+    const probeOk = await probeOllamaConductor({
+      fetchImpl: (async () => ({ ok: true, status: 200 }) as unknown as Response) as typeof fetch,
+    });
+    assert.equal(probeOk.ok, true);
+    assert.equal(Object.isFrozen(probeOk), true);
+  });
 });

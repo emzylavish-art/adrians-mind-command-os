@@ -128,4 +128,45 @@ describe("probeOllama", () => {
     });
     assert.equal(throwingCancelOk.ok, true);
   });
+
+  it("single-reads hostile/flipping options & response getters and freezes result snapshots (cycle 705)", async () => {
+    let baseReads = 0;
+    const hostileOpts = {} as Parameters<typeof probeOllama>[0];
+    Object.defineProperty(hostileOpts, "baseUrl", {
+      get() {
+        baseReads += 1;
+        return baseReads === 1 ? "http://10.0.0.9:11434" : "http://127.0.0.1:11434";
+      },
+    });
+    const rejected = await probeOllama(hostileOpts);
+    assert.equal(rejected.ok, false);
+    assert.equal(baseReads, 1);
+    assert.equal(Object.isFrozen(rejected), true);
+
+    let bodyReads = 0;
+    const hostileResp = {} as Response;
+    Object.defineProperty(hostileResp, "ok", {
+      get() {
+        throw new Error("hostile ok getter");
+      },
+    });
+    Object.defineProperty(hostileResp, "body", {
+      get() {
+        bodyReads += 1;
+        return { cancel: () => Promise.resolve() };
+      },
+    });
+    const failRes = await probeOllama({
+      fetchImpl: (async () => hostileResp) as typeof fetch,
+    });
+    assert.equal(failRes.ok, false);
+    assert.equal(bodyReads, 1);
+    assert.equal(Object.isFrozen(failRes), true);
+
+    const okRes = await probeOllama({
+      fetchImpl: (async () => ({ ok: true, status: 200 }) as unknown as Response) as typeof fetch,
+    });
+    assert.equal(okRes.ok, true);
+    assert.equal(Object.isFrozen(okRes), true);
+  });
 });

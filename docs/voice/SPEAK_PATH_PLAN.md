@@ -5571,3 +5571,22 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test src/lib/mind/voice/client-secret.test.ts src/lib/mind/voice/realtime.test.ts src/lib/mind/voice/stt.test.ts`: **29 passed** (3 suites, 0 failures, 0.15 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 419.3 ms, `pipecat_ws`: 10.7 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 56.1 ms).
 - **Honest scope note**: Cycle 704 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 52.8% < 90%; not pushed).
+
+### Cycle 705 (20261226T032251Z) — Harden `ollama-host`, `ollama-conductor`, `ollama-probe` & `test-audio` Single-Read, Bounded-Scan & Freeze Guards
+- **Changes**:
+  - `src/lib/mind/voice/ollama-host.ts`:
+    - Added `safeReadProp()` and `freezeResult()` so `resolveSafeOllamaBase()` single-reads `options.allowRemote` and `options.fallback` without flipping-getter TOCTOU or throwing-getter escapes, and returns `Object.freeze(...)` `SafeOllamaBaseResult` snapshots on all paths.
+  - `src/lib/mind/voice/ollama-conductor.ts`:
+    - Added `safeReadProp()`, `isSignalAborted()`, and `freezeResult()`, and fixed `safeCancelBody()` to single-read `response.body` before `.call(body)`.
+    - Hardened `resolveBase()`, `runOllamaConductor()`, and `probeOllamaConductor()` to single-read `config.*`, `response.ok`/`status`/`json` (with `.call(response)`), and payload `message`/`content`/`model`, returning `Object.freeze(...)` `OllamaConductorResult` snapshots.
+  - `src/lib/mind/voice/ollama-probe.ts`:
+    - Added `safeReadProp()`, `isSignalAborted()`, and `freezeResult()`, and fixed `safeCancelBody()` to single-read `response.body` before `.call(body)`.
+    - Hardened `probeOllama()` to single-read `options.*` (`env`, `allowRemote`, `baseUrl`, `signal`, `fetchImpl`, `timeoutMs`) and `response.ok`, returning `Object.freeze(...)` `OllamaProbeResult` snapshots.
+  - `src/lib/mind/voice/test-audio.ts`:
+    - Bounded `decodeWavPcm()` WAV chunk iteration to `MAX_WAV_CHUNKS = 1024` and returned `Object.freeze({ samples, sampleRate })`.
+    - Added `safeReadProp()` and single-read `safeCancelBody()` to `fetchVoiceTestAudioBlob()`, single-read `res.ok` and `res.arrayBuffer` (with `.call(res)`), and returned `Object.freeze({ blob, mime })`.
+- **Tests & verification**:
+  - Added 4 Cycle 705 unit tests across `src/lib/mind/voice/ollama-host.test.ts`, `src/lib/mind/voice/ollama-conductor.test.ts`, `src/lib/mind/voice/ollama-probe.test.ts`, and `src/lib/mind/voice/test-audio.test.ts`.
+  - `node --test src/lib/mind/voice/ollama-host.test.ts src/lib/mind/voice/ollama-conductor.test.ts src/lib/mind/voice/ollama-probe.test.ts src/lib/mind/voice/test-audio.test.ts`: **30 passed** (4 suites, 0 failures, 0.16 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 523.6 ms, `pipecat_ws`: 13.0 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 107.6 ms).
+- **Honest scope note**: Cycle 705 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 53% < 90%; not pushed).
