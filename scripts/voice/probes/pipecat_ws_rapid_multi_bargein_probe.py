@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+from collections.abc import Mapping
 import json
 import math
 import os
@@ -76,9 +77,13 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _has_control_chars(val: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in val)
+
+
 def _validate_pos_int(value: int, name: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise ValueError(f"{name} must be a positive int, got {value!r}")
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0 or value > sys.maxsize:
+        raise ValueError(f"{name} must be a positive int <= {sys.maxsize}, got {value!r}")
     return value
 
 
@@ -233,8 +238,8 @@ async def run_rapid_multi_bargein_profile(
     echo_delay_ms: float = 40.0,
     rt60_ms: float = 400.0,
 ) -> dict:
-    if not isinstance(name, str) or not name.strip():
-        raise ValueError(f"name must be a non-empty string, got {name!r}")
+    if not isinstance(name, str) or not name.strip() or _has_control_chars(name):
+        raise ValueError(f"name must be a non-empty string without control chars, got {name!r}")
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise ValueError(f"seed must be a non-negative int, got {seed!r}")
     _validate_pos_int(wire_sr, "wire_sr")
@@ -266,8 +271,9 @@ async def run_rapid_multi_bargein_profile(
 
     events: list[tuple[float, dict]] = []
 
-    def _emit(ev: dict) -> None:
-        events.append((time.perf_counter(), ev))
+    def _emit(ev: Mapping) -> None:
+        if isinstance(ev, Mapping):
+            events.append((time.perf_counter(), dict(ev)))
 
     saved_env = dict(os.environ)
     try:
@@ -470,10 +476,11 @@ async def run_rapid_multi_bargein_profile(
                         if isinstance(raw, str):
                             try:
                                 msg = json.loads(raw)
-                            except json.JSONDecodeError:
+                            except (json.JSONDecodeError, TypeError):
                                 continue
-                            if not isinstance(msg, dict):
+                            if not isinstance(msg, Mapping):
                                 continue
+                            msg = dict(msg)
                             ws_json_msgs.append((now, msg))
                             mtype = msg.get("type")
                             if mtype == "stt.final":
@@ -507,7 +514,10 @@ async def run_rapid_multi_bargein_profile(
                                 else:
                                     post_bargein2_interrupted_msgs += 1
                         elif isinstance(raw, (bytes, bytearray, memoryview)):
-                            raw_bytes = memoryview(raw).cast("B").tobytes()
+                            try:
+                                raw_bytes = memoryview(raw).cast("B").tobytes()
+                            except (BufferError, TypeError, ValueError):
+                                continue
                             even_bytes = raw_bytes[: len(raw_bytes) & ~1]
                             if even_bytes:
                                 samples = np.frombuffer(even_bytes, dtype=np.int16).astype(np.float32).tolist()
@@ -717,8 +727,15 @@ def main() -> int:
             ),
         }
 
-    results = asyncio.run(_run_all())
-    all_passed = all(r["passed"] for r in results.values())
+    raw_results = asyncio.run(_run_all())
+    results = {
+        k: (dict(v) if isinstance(v, Mapping) else v)
+        for k, v in raw_results.items()
+    }
+    all_passed = bool(results) and all(
+        isinstance(r, Mapping) and r.get("passed") is True
+        for r in results.values()
+    )
     out = {
         "probe": "pipecat_ws_rapid_multi_bargein",
         "scope_honesty": (
@@ -732,7 +749,7 @@ def main() -> int:
     }
     out_path = ROOT / "probe-results" / "pipecat_ws_rapid_multi_bargein_probe.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(out, indent=2, allow_nan=False) + "\n")
+    out_path.write_text(json.dumps(out, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     print(json.dumps(out, indent=2, allow_nan=False))
     return 0 if all_passed else 1
 

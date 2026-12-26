@@ -2471,3 +2471,96 @@ def test_cycle732_ws_multiturn_hybrid_and_acoustic_guards(tmp_path, monkeypatch,
     ac_out = json.loads(capsys.readouterr().out)
     assert ac_out["ok"] is True
     assert len(ac_out["cases"]) == 2
+
+
+def test_cycle733_ws_resumption_and_rapid_multi_bargein_guards(tmp_path, monkeypatch, capsys):
+    """Cycle 733: ws_bargein_to_resumption, ws_pre_tts_resumption & ws_rapid_multi_bargein guards."""
+    import json
+    import types
+    import numpy as np
+
+    br = _load_mod("pipecat_ws_bargein_resump_c733", "scripts/voice/probes/pipecat_ws_bargein_to_resumption_probe.py")
+    pt = _load_mod("pipecat_ws_pre_tts_resump_c733", "scripts/voice/probes/pipecat_ws_pre_tts_resumption_probe.py")
+    rm = _load_mod("pipecat_ws_rapid_multi_c733", "scripts/voice/probes/pipecat_ws_rapid_multi_bargein_probe.py")
+
+    fix_dir = tmp_path / "fixtures" / "audio"
+    fix_dir.mkdir(parents=True)
+    clip1 = fix_dir / "probe_clip_24k.pcm"
+    clip2 = fix_dir / "synth_pause_clip_24k.pcm"
+    pcm = np.zeros(24000 * 3, dtype=np.int16).tobytes()
+    clip1.write_bytes(pcm)
+    clip2.write_bytes(pcm)
+
+    # 1. Control-char name rejection & sys.maxsize upper bound
+    for bad in ("bad\x00name", "bad\nname", "bad\x7fname"):
+        with pytest.raises(ValueError, match="control"):
+            asyncio.run(br.run_bargein_to_resumption_profile(bad, clip1, clip2, 8000, 0.0, 0.0, 0.0))
+        with pytest.raises(ValueError, match="control"):
+            asyncio.run(pt.run_pre_tts_resumption_profile(bad, clip1, clip2, 8000, 0.0, 0.0, 0.0))
+        with pytest.raises(ValueError, match="control"):
+            asyncio.run(rm.run_rapid_multi_bargein_profile(bad, clip1, clip2, 8000, 0.0, 0.0, 0.0))
+
+    with pytest.raises(ValueError, match="positive int"):
+        br._validate_pos_int("wire_sr", sys.maxsize + 1)
+    with pytest.raises(ValueError, match="positive int"):
+        pt._validate_pos_int(sys.maxsize + 1, "wire_sr")
+    with pytest.raises(ValueError, match="positive int"):
+        rm._validate_pos_int(sys.maxsize + 1, "wire_sr")
+
+    # 2. Source-level Mapping + memoryview cast guards
+    for rel in (
+        "scripts/voice/probes/pipecat_ws_bargein_to_resumption_probe.py",
+        "scripts/voice/probes/pipecat_ws_pre_tts_resumption_probe.py",
+        "scripts/voice/probes/pipecat_ws_rapid_multi_bargein_probe.py",
+    ):
+        src = (ROOT / rel).read_text(encoding="utf-8")
+        assert "isinstance(ev, Mapping)" in src
+        assert "if not isinstance(msg, Mapping):" in src
+        assert "except (BufferError, TypeError, ValueError):" in src
+        assert 'encoding="utf-8"' in src
+
+    # 3. main() strict boolean exit checks & MappingProxyType normalization
+    monkeypatch.setattr(br, "ROOT", tmp_path)
+    monkeypatch.setattr(br.wl, "preload_models", lambda **kw: {"ok": True})
+    async def _br_truthy(**kw):
+        return {"passed": "true"}
+    monkeypatch.setattr(br, "run_bargein_to_resumption_profile", _br_truthy)
+    assert br.main() == 1
+    capsys.readouterr()
+
+    async def _br_ok(**kw):
+        return types.MappingProxyType({"passed": True})
+    monkeypatch.setattr(br, "run_bargein_to_resumption_profile", _br_ok)
+    assert br.main() == 0
+    br_out = json.loads(capsys.readouterr().out)
+    assert br_out["all_passed"] is True
+
+    monkeypatch.setattr(pt, "ROOT", tmp_path)
+    monkeypatch.setattr(pt.wl, "preload_models", lambda **kw: {"warmup_ms": {"stt": 1.0}})
+    async def _pt_truthy(**kw):
+        return {"passed": 1}
+    monkeypatch.setattr(pt, "run_pre_tts_resumption_profile", _pt_truthy)
+    assert pt.main() == 1
+    capsys.readouterr()
+
+    async def _pt_ok(**kw):
+        return types.MappingProxyType({"passed": True})
+    monkeypatch.setattr(pt, "run_pre_tts_resumption_profile", _pt_ok)
+    assert pt.main() == 0
+    pt_out = json.loads(capsys.readouterr().out)
+    assert pt_out["all_passed"] is True
+
+    monkeypatch.setattr(rm, "ROOT", tmp_path)
+    monkeypatch.setattr(rm.wl, "preload_models", lambda **kw: {"ok": True})
+    async def _rm_truthy(**kw):
+        return {"passed": "yes"}
+    monkeypatch.setattr(rm, "run_rapid_multi_bargein_profile", _rm_truthy)
+    assert rm.main() == 1
+    capsys.readouterr()
+
+    async def _rm_ok(**kw):
+        return types.MappingProxyType({"passed": True})
+    monkeypatch.setattr(rm, "run_rapid_multi_bargein_profile", _rm_ok)
+    assert rm.main() == 0
+    rm_out = json.loads(capsys.readouterr().out)
+    assert rm_out["all_passed"] is True
