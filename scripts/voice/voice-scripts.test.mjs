@@ -15,7 +15,9 @@ import {
   safeWsSend,
   wavToPcm16,
   MAX_CHUNKS,
+  MAX_API_KEY_CHARS,
   MAX_ENV_FILE_BYTES,
+  MAX_PATH_CHARS as HARNESS_MAX_PATH_CHARS,
   MAX_URL_CHARS,
   MAX_VAR_NAME_CHARS,
   MAX_WAV_BYTES,
@@ -40,9 +42,10 @@ import {
   MAX_TEXT_CHARS as E2E_MAX_TEXT_CHARS,
   assertSafePath as e2eAssertSafePath,
   boundText as e2eBoundText,
+  isRegularFile as e2eIsRegularFile,
 } from "./e2e-voice-clickthrough.mjs";
-import { synthesizePromptPcm } from "./roundtrip.mjs";
-import { captureOnlyRoundtrip, mint, stt, tts } from "./verify-integration.mjs";
+import { assertSafeOutDir, synthesizePromptPcm } from "./roundtrip.mjs";
+import { assertSafePath as viAssertSafePath, captureOnlyRoundtrip, mint, stt, tts } from "./verify-integration.mjs";
 
 const VOICE_DIR = fileURLToPath(new URL(".", import.meta.url));
 
@@ -514,7 +517,102 @@ describe("scripts/voice live-roundtrip, browser-roundtrip & e2e-voice-clickthrou
 
     const e2eSrc = readFileSync(join(VOICE_DIR, "e2e-voice-clickthrough.mjs"), "utf8");
     assert.ok(e2eSrc.includes("assertSafePath(WAV"));
-    assert.ok(e2eSrc.includes("statSync(WAV).isFile()"));
+    assert.ok(e2eSrc.includes("isRegularFile(WAV)"));
     assert.ok(e2eSrc.includes("await page?.close().catch(() => {})"));
+  });
+});
+
+describe("scripts/voice harness edge-case hardening (Cycle 743)", () => {
+  it("parseEnvSecret and loadVoiceKey reject non-string content, string paths, control-char secrets, and oversized paths", () => {
+    assert.throws(() => parseEnvSecret(Symbol("x")), TypeError);
+    assert.throws(() => parseEnvSecret(Object.create(null)), TypeError);
+    assert.equal(parseEnvSecret("XAI_VOICE_API_KEY=bad\x1bval"), null);
+    assert.equal(parseEnvSecret("XAI_VOICE_API_KEY=bad\x7fval"), null);
+    assert.throws(() => loadVoiceKey({ env: {}, paths: "/tmp/single.env" }), TypeError);
+    assert.throws(
+      () => loadVoiceKey({ env: { XAI_VOICE_API_KEY: "bad\x1bkey" }, paths: [] }),
+      /missing from secrets files/i,
+    );
+    assert.throws(
+      () => loadVoiceKey({ env: {}, paths: ["/tmp/bad\npath.env"] }),
+      RangeError,
+    );
+    assert.throws(
+      () => loadVoiceKey({ env: {}, paths: ["/" + "a".repeat(HARNESS_MAX_PATH_CHARS + 1)] }),
+      RangeError,
+    );
+  });
+
+  it("wavToPcm16 rejects control-char/oversized paths and WAVs missing fmt chunk", () => {
+    assert.throws(() => wavToPcm16("/tmp/bad\n.wav"), RangeError);
+    assert.throws(
+      () => wavToPcm16("/" + "a".repeat(HARNESS_MAX_PATH_CHARS + 1)),
+      RangeError,
+    );
+    // Minimal RIFF/WAVE with data chunk only (no fmt chunk)
+    const noFmt = Buffer.alloc(12 + 8 + 4);
+    noFmt.write("RIFF", 0);
+    noFmt.writeUInt32LE(noFmt.length - 8, 4);
+    noFmt.write("WAVE", 8);
+    noFmt.write("data", 12);
+    noFmt.writeUInt32LE(4, 16);
+    assert.throws(() => wavToPcm16(noFmt), /missing fmt chunk/i);
+  });
+
+  it("normalizeHttpBaseUrl rejects non-string rawUrl and query/hash components", () => {
+    assert.throws(() => normalizeHttpBaseUrl(123), TypeError);
+    assert.throws(() => normalizeHttpBaseUrl({}), TypeError);
+    assert.throws(() => normalizeHttpBaseUrl("http://127.0.0.1:8091/?a=1"), TypeError);
+    assert.throws(() => normalizeHttpBaseUrl("http://127.0.0.1:8091/#frag"), TypeError);
+  });
+
+  it("roundtrip, verify-integration, and live-roundtrip cap API key length and validate output/WAV paths", async () => {
+    const hugeKey = "x".repeat(MAX_API_KEY_CHARS + 1);
+    await assert.rejects(() => synthesizePromptPcm(hugeKey, "hello"), RangeError);
+    await assert.rejects(() => mint(hugeKey), RangeError);
+    await assert.rejects(() => tts(hugeKey, "hello"), RangeError);
+    await assert.rejects(() => stt(hugeKey, "/tmp/x.wav"), RangeError);
+    await assert.rejects(() => stt("valid-key", "/tmp/bad\n.wav"), TypeError);
+    await assert.rejects(
+      () => stt("valid-key", "/" + "a".repeat(HARNESS_MAX_PATH_CHARS + 1)),
+      RangeError,
+    );
+    assert.throws(() => assertValidApiKey(hugeKey), RangeError);
+    assert.throws(() => assertSafeOutDir("/tmp/bad\ndir"), TypeError);
+    assert.throws(() => assertSafeOutDir("/" + "a".repeat(HARNESS_MAX_PATH_CHARS + 1)), RangeError);
+    assert.throws(() => viAssertSafePath("/tmp/bad\x1bdir"), TypeError);
+    assert.throws(() => viAssertSafePath("/" + "a".repeat(HARNESS_MAX_PATH_CHARS + 1)), RangeError);
+  });
+
+  it("live-roundtrip parseRealtimeFrame handles Uint8Array/ArrayBuffer and safely rejects Symbol/null-proto", () => {
+    const encoded = new TextEncoder().encode(JSON.stringify({ type: "session.created" }));
+    assert.equal(parseRealtimeFrame(encoded)?.type, "session.created");
+    assert.equal(parseRealtimeFrame(encoded.buffer)?.type, "session.created");
+    assert.equal(parseRealtimeFrame(Symbol("frame")), null);
+    assert.equal(parseRealtimeFrame(Object.create(null)), null);
+    assert.equal(parseRealtimeFrame(null), null);
+    assert.equal(parseRealtimeFrame(undefined), null);
+    assert.equal(parseRealtimeFrame(42), null);
+  });
+
+  it("browser-roundtrip and e2e-voice-clickthrough boundText guard invalid max and isRegularFile handles non-files", () => {
+    assert.equal(brBoundText("hello", 0), "");
+    assert.equal(brBoundText("hello", -1), "hello");
+    assert.equal(brBoundText("hello", Number.NaN), "hello");
+    assert.equal(e2eBoundText("hello", 0), "");
+    assert.equal(e2eBoundText("hello", -5), "hello");
+    assert.equal(e2eBoundText("hello", 1.5), "hello");
+
+    const dir = mkdtempSync(join(tmpdir(), "vs-e2e-file-"));
+    try {
+      const f = join(dir, "sample.wav");
+      writeFileSync(f, "data");
+      assert.equal(e2eIsRegularFile(f), true);
+      assert.equal(e2eIsRegularFile(dir), false);
+      assert.equal(e2eIsRegularFile(join(dir, "missing.wav")), false);
+      assert.equal(e2eIsRegularFile(null), false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

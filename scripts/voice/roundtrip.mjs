@@ -15,6 +15,8 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import {
+  MAX_API_KEY_CHARS,
+  MAX_PATH_CHARS,
   MAX_PCM_BYTES,
   MAX_WAV_BYTES,
   chunkBase64,
@@ -51,9 +53,25 @@ function assertValidApiKey(apiKey, fnName) {
   if (typeof apiKey !== 'string' || !apiKey.trim()) {
     throw new TypeError(`${fnName} requires a non-empty apiKey`);
   }
+  if (apiKey.length > MAX_API_KEY_CHARS) {
+    throw new RangeError(`${fnName} apiKey length ${apiKey.length} exceeds cap ${MAX_API_KEY_CHARS}`);
+  }
   if (ASCII_CTRL_RE.test(apiKey)) {
     throw new TypeError(`${fnName} apiKey must not contain ASCII control characters`);
   }
+}
+
+export function assertSafeOutDir(dirPath, label = 'VOICE_TEST_DIR') {
+  if (typeof dirPath !== 'string' || !dirPath.trim()) {
+    throw new TypeError(`${label} must be a non-empty string`);
+  }
+  if (dirPath.length > MAX_PATH_CHARS) {
+    throw new RangeError(`${label} length ${dirPath.length} exceeds cap ${MAX_PATH_CHARS}`);
+  }
+  if (ASCII_CTRL_RE.test(dirPath)) {
+    throw new TypeError(`${label} must not contain ASCII control characters`);
+  }
+  return dirPath;
 }
 
 export async function synthesizePromptPcm(apiKey, text) {
@@ -105,6 +123,7 @@ export async function synthesizePromptPcm(apiKey, text) {
   if (wavBytes.length > MAX_WAV_BYTES) {
     throw new RangeError(`TTS audio payload size ${wavBytes.length} exceeds cap ${MAX_WAV_BYTES}`);
   }
+  assertSafeOutDir(OUT_DIR, 'VOICE_TEST_DIR');
   mkdirSync(OUT_DIR, { recursive: true });
   const rawTts = join(OUT_DIR, 'prompt-tts.bin');
   writeFileSync(rawTts, wavBytes);
@@ -138,6 +157,7 @@ export async function synthesizePromptPcm(apiKey, text) {
 }
 
 export async function run() {
+  assertSafeOutDir(OUT_DIR, 'VOICE_TEST_DIR');
   const apiKey = loadVoiceKey();
   assertValidApiKey(apiKey, 'run');
   mkdirSync(OUT_DIR, { recursive: true });

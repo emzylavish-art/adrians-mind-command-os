@@ -39,10 +39,14 @@ export const MAX_EVENT_TYPE_CHARS = 128;
 export const MAX_ERROR_TEXT_CHARS = 512;
 export const MAX_WS_MESSAGE_BYTES = 4 * 1024 * 1024;
 export const MAX_PATH_CHARS = 4096;
+export const MAX_API_KEY_CHARS = 4096;
 
 export function assertValidApiKey(apiKey, label = "apiKey") {
   if (typeof apiKey !== "string" || !apiKey.trim()) {
     throw new TypeError(`${label} requires a non-empty string`);
+  }
+  if (apiKey.length > MAX_API_KEY_CHARS) {
+    throw new RangeError(`${label} length ${apiKey.length} exceeds cap ${MAX_API_KEY_CHARS}`);
   }
   if (CONTROL_CHAR_RE.test(apiKey)) {
     throw new TypeError(`${label} must not contain ASCII control characters`);
@@ -64,13 +68,25 @@ export function assertValidPath(pathValue, label = "path") {
 }
 
 export function parseRealtimeFrame(data) {
-  const byteLen = Buffer.isBuffer(data)
-    ? data.length
-    : Buffer.byteLength(typeof data === "string" ? data : String(data ?? ""));
-  if (byteLen > MAX_WS_MESSAGE_BYTES) return null;
+  let raw;
+  if (typeof data === "string") {
+    if (Buffer.byteLength(data, "utf8") > MAX_WS_MESSAGE_BYTES) return null;
+    raw = data;
+  } else if (Buffer.isBuffer(data)) {
+    if (data.length > MAX_WS_MESSAGE_BYTES) return null;
+    raw = data.toString("utf8");
+  } else if (data instanceof Uint8Array) {
+    if (data.byteLength > MAX_WS_MESSAGE_BYTES) return null;
+    raw = Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString("utf8");
+  } else if (data instanceof ArrayBuffer) {
+    if (data.byteLength > MAX_WS_MESSAGE_BYTES) return null;
+    raw = Buffer.from(data).toString("utf8");
+  } else {
+    return null;
+  }
   let msg;
   try {
-    msg = JSON.parse(typeof data === "string" ? data : data.toString());
+    msg = JSON.parse(raw);
   } catch {
     return null;
   }

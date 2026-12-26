@@ -19,6 +19,14 @@ export const MAX_STAGES = 80;
 export const MAX_TEXT_CHARS = 4096;
 export const MAX_PATH_CHARS = 4096;
 
+export function isRegularFile(pathValue) {
+  try {
+    return typeof pathValue === "string" && existsSync(pathValue) && statSync(pathValue).isFile();
+  } catch {
+    return false;
+  }
+}
+
 export function assertSafePath(pathValue, label = "path") {
   if (typeof pathValue !== "string" || !pathValue.trim()) {
     throw new TypeError(`${label} must be a non-empty string`);
@@ -33,7 +41,8 @@ export function assertSafePath(pathValue, label = "path") {
 }
 
 export function boundText(s, max = MAX_TEXT_CHARS) {
-  return redactSecret(s).slice(0, max);
+  const cap = Number.isInteger(max) && max >= 0 ? Math.min(max, MAX_TEXT_CHARS) : MAX_TEXT_CHARS;
+  return redactSecret(s).slice(0, cap);
 }
 
 export async function main() {
@@ -62,7 +71,7 @@ export async function main() {
       args: [
         "--use-fake-ui-for-media-stream",
         "--use-fake-device-for-media-stream",
-        ...(existsSync(WAV) && statSync(WAV).isFile() ? [`--use-file-for-fake-audio-capture=${WAV}`] : []),
+        ...(isRegularFile(WAV) ? [`--use-file-for-fake-audio-capture=${WAV}`] : []),
         "--autoplay-policy=no-user-gesture-required",
         "--disable-dev-shm-usage",
         "--disable-gpu",

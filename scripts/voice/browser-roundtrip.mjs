@@ -34,7 +34,8 @@ export function assertSafePath(pathValue, label = "path") {
 }
 
 export function boundText(s, max = MAX_TEXT_CHARS) {
-  return redactSecret(s).slice(0, max);
+  const cap = Number.isInteger(max) && max >= 0 ? Math.min(max, MAX_TEXT_CHARS) : MAX_TEXT_CHARS;
+  return redactSecret(s).slice(0, cap);
 }
 
 export async function main() {

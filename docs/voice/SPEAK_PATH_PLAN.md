@@ -6221,3 +6221,24 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/pytest -q server/whisper_loop/test_loop_profile.py server/whisper_loop/test_turn_gate.py server/whisper_loop/test_whisper_stt_guard.py server/whisper_loop/test_echo_guard.py server/whisper_loop/test_echo_cancel.py`: **139 passed** (0 failures, 9.13s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 401.7 ms, `pipecat_ws`: 15.0 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 47.9 ms).
 - **Honest scope note**: Cycle 742 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 60.5% < 90%; not pushed).
+### Cycle 743 — Harden JS Voice Harness Scripts (`_harness_utils.mjs`, `roundtrip.mjs`, `verify-integration.mjs`, `live-roundtrip.mjs`, `browser-roundtrip.mjs`, `e2e-voice-clickthrough.mjs`) (2026-12-26)
+- **Changes**:
+  - `scripts/voice/_harness_utils.mjs`:
+    - Exported `MAX_PATH_CHARS = 4096` and `MAX_API_KEY_CHARS = 4096`.
+    - Hardened `parseEnvSecret()` to reject non-string non-nullish `content` (preventing `Symbol`/null-prototype `TypeError`s) and reject any ASCII control character in parsed secret values (not just NUL).
+    - Hardened `loadVoiceKey()` to reject bare string `paths` (preventing char-by-char iteration), reject ASCII control chars in env secrets and secret file paths, and cap path length at `MAX_PATH_CHARS`.
+    - Hardened `wavToPcm16()` to reject ASCII control chars and oversized file paths, and to require a `fmt ` chunk (`sawFmt`) before accepting WAV PCM data.
+    - Hardened `normalizeHttpBaseUrl()` to reject non-string non-nullish `rawUrl` and embedded query string or fragment components (`parsed.search || parsed.hash`).
+  - `scripts/voice/roundtrip.mjs` & `scripts/voice/verify-integration.mjs`:
+    - Capped API key length at `MAX_API_KEY_CHARS`, added `assertSafeOutDir` / `assertSafePath` validation for `VOICE_TEST_DIR` before `mkdirSync`, and generalized `verify-integration.mjs` `stt()` `wavPath` validation to all ASCII control chars and `MAX_PATH_CHARS`.
+  - `scripts/voice/live-roundtrip.mjs`:
+    - Capped API key length at `MAX_API_KEY_CHARS` in `assertValidApiKey()`.
+    - Hardened `parseRealtimeFrame()` to handle `Buffer`, `Uint8Array`, `ArrayBuffer`, and `string` payloads and return `null` safely on `Symbol`, null-prototype objects, and other non-frame inputs without throwing.
+  - `scripts/voice/browser-roundtrip.mjs` & `scripts/voice/e2e-voice-clickthrough.mjs`:
+    - Hardened `boundText()` so negative, `NaN`, or non-integer `max` values safely fall back to `MAX_TEXT_CHARS` instead of slicing from the end.
+    - Added `isRegularFile()` helper in `e2e-voice-clickthrough.mjs` so broken symlinks or unreadable `WAV` paths do not crash Chromium launch.
+  - **Tests**: Added Cycle 743 unit tests in `scripts/voice/voice-scripts.test.mjs`.
+- **Tests & verification**:
+  - `node --test scripts/voice/voice-scripts.test.mjs scripts/voice/voice-shell-scripts.test.mjs`: **45 passed** (0 failures, 352.5 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 435.7 ms, `pipecat_ws`: 11.1 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 59.2 ms).
+- **Honest scope note**: Cycle 743 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 60.7% < 90%; not pushed).

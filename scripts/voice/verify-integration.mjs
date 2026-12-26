@@ -8,6 +8,8 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync } from 'no
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import {
+  MAX_API_KEY_CHARS,
+  MAX_PATH_CHARS,
   MAX_PCM_BYTES,
   MAX_WAV_BYTES,
   chunkBase64,
@@ -35,9 +37,25 @@ function assertValidKey(key, fnName) {
   if (typeof key !== 'string' || !key.trim()) {
     throw new TypeError(`${fnName} requires a non-empty API key`);
   }
+  if (key.length > MAX_API_KEY_CHARS) {
+    throw new RangeError(`${fnName} API key length ${key.length} exceeds cap ${MAX_API_KEY_CHARS}`);
+  }
   if (ASCII_CTRL_RE.test(key)) {
     throw new TypeError(`${fnName} API key must not contain ASCII control characters`);
   }
+}
+
+export function assertSafePath(pathValue, label = 'path') {
+  if (typeof pathValue !== 'string' || !pathValue.trim()) {
+    throw new TypeError(`${label} must be a non-empty string`);
+  }
+  if (pathValue.length > MAX_PATH_CHARS) {
+    throw new RangeError(`${label} length ${pathValue.length} exceeds cap ${MAX_PATH_CHARS}`);
+  }
+  if (ASCII_CTRL_RE.test(pathValue)) {
+    throw new TypeError(`${label} must not contain ASCII control characters`);
+  }
+  return pathValue;
 }
 
 export async function mint(key) {
@@ -79,8 +97,11 @@ export async function stt(key, wavPath) {
   if (typeof wavPath !== 'string' || !wavPath.trim()) {
     throw new TypeError('stt requires a non-empty wavPath');
   }
-  if (wavPath.includes('\0')) {
-    throw new TypeError('stt wavPath must not contain NUL bytes');
+  if (wavPath.length > MAX_PATH_CHARS) {
+    throw new RangeError(`stt wavPath length ${wavPath.length} exceeds cap ${MAX_PATH_CHARS}`);
+  }
+  if (ASCII_CTRL_RE.test(wavPath)) {
+    throw new TypeError('stt wavPath must not contain ASCII control characters');
   }
   const st = statSync(wavPath);
   if (!st.isFile()) {
@@ -227,6 +248,7 @@ export async function captureOnlyRoundtrip(secret, pcm) {
 }
 
 export async function main() {
+  assertSafePath(OUT, 'VOICE_TEST_DIR');
   const key = loadVoiceKey();
   assertValidKey(key, 'main');
   mkdirSync(OUT, { recursive: true });

@@ -10,6 +10,8 @@ export const MAX_CHUNKS = 65_536;
 export const MAX_ENV_FILE_BYTES = 256 * 1024;
 export const MAX_VAR_NAME_CHARS = 128;
 export const MAX_URL_CHARS = 4096;
+export const MAX_PATH_CHARS = 4096;
+export const MAX_API_KEY_CHARS = 4096;
 export const MAX_WS_PAYLOAD_BYTES = 4 * 1024 * 1024;
 
 const SECRET_ENVS = Object.freeze([
@@ -64,7 +66,10 @@ export function redactSecret(s) {
 
 export function parseEnvSecret(content, varName = "XAI_VOICE_API_KEY") {
   const key = validateVarName(varName);
-  const text = String(content ?? "");
+  if (content != null && typeof content !== "string") {
+    throw new TypeError("content must be a string");
+  }
+  const text = content ?? "";
   if (text.length > MAX_ENV_FILE_BYTES) {
     throw new RangeError(`env content length ${text.length} exceeds cap ${MAX_ENV_FILE_BYTES}`);
   }
@@ -82,7 +87,7 @@ export function parseEnvSecret(content, varName = "XAI_VOICE_API_KEY") {
     ) {
       val = val.slice(1, -1).trim();
     }
-    if (val && !val.includes("\0")) return val;
+    if (val && !CONTROL_CHAR_RE.test(val)) return val;
   }
   return null;
 }
@@ -93,15 +98,18 @@ export function loadVoiceKey({
   varName = "XAI_VOICE_API_KEY",
 } = {}) {
   const key = validateVarName(varName);
-  if (!paths || typeof paths[Symbol.iterator] !== "function") {
-    throw new TypeError("paths must be iterable");
+  if (!paths || typeof paths === "string" || typeof paths[Symbol.iterator] !== "function") {
+    throw new TypeError("paths must be an iterable of file paths");
   }
   const fromEnv = typeof env?.[key] === "string" ? env[key].trim() : "";
-  if (fromEnv && !fromEnv.includes("\0")) return fromEnv;
+  if (fromEnv && !CONTROL_CHAR_RE.test(fromEnv)) return fromEnv;
   for (const p of paths) {
     if (typeof p !== "string" || !p.trim()) continue;
-    if (p.includes("\0")) {
-      throw new RangeError("Secret file path must not contain NUL bytes");
+    if (p.length > MAX_PATH_CHARS) {
+      throw new RangeError(`Secret file path length ${p.length} exceeds cap ${MAX_PATH_CHARS}`);
+    }
+    if (CONTROL_CHAR_RE.test(p)) {
+      throw new RangeError("Secret file path must not contain ASCII control characters");
     }
     if (existsSync(p)) {
       const st = statSync(p);
@@ -158,8 +166,11 @@ export function wavToPcm16(bufOrPath, defaultRate = 24000) {
     if (!bufOrPath.trim()) {
       throw new RangeError("WAV path must be a non-empty string");
     }
-    if (bufOrPath.includes("\0")) {
-      throw new RangeError("WAV path must not contain NUL bytes");
+    if (bufOrPath.length > MAX_PATH_CHARS) {
+      throw new RangeError(`WAV path length ${bufOrPath.length} exceeds cap ${MAX_PATH_CHARS}`);
+    }
+    if (CONTROL_CHAR_RE.test(bufOrPath)) {
+      throw new RangeError("WAV path must not contain ASCII control characters");
     }
     const st = statSync(bufOrPath);
     if (!st.isFile()) {
@@ -186,6 +197,7 @@ export function wavToPcm16(bufOrPath, defaultRate = 24000) {
   let dataOffset = -1;
   let dataSize = 0;
   let rate = defaultRate;
+  let sawFmt = false;
   let chunksSeen = 0;
   while (offset + 8 <= buf.length) {
     if (++chunksSeen > MAX_WAV_CHUNKS) {
@@ -195,6 +207,7 @@ export function wavToPcm16(bufOrPath, defaultRate = 24000) {
     const size = buf.readUInt32LE(offset + 4);
     offset += 8;
     if (id === "fmt ") {
+      sawFmt = true;
       if (size < 16 || offset + 16 > buf.length) {
         throw new Error("WAV fmt chunk truncated");
       }
@@ -222,6 +235,9 @@ export function wavToPcm16(bufOrPath, defaultRate = 24000) {
     const advance = size + (size % 2);
     if (advance <= 0 && size !== 0) break;
     offset += advance;
+  }
+  if (!sawFmt) {
+    throw new Error("WAV missing fmt chunk");
   }
   if (dataOffset < 0 || dataSize <= 0) {
     throw new Error("WAV missing non-empty data chunk");
@@ -289,6 +305,9 @@ export function isMainModule(metaUrl) {
 }
 
 export function normalizeHttpBaseUrl(rawUrl, fallback = "http://127.0.0.1:8091") {
+  if (rawUrl != null && typeof rawUrl !== "string") {
+    throw new TypeError("baseUrl must be a string");
+  }
   const candidate =
     typeof rawUrl === "string" && rawUrl.trim() ? rawUrl.trim() : fallback;
   if (typeof candidate !== "string" || !candidate.trim()) {
@@ -311,6 +330,9 @@ export function normalizeHttpBaseUrl(rawUrl, fallback = "http://127.0.0.1:8091")
   }
   if (parsed.username || parsed.password) {
     throw new TypeError("Base URL must not include embedded credentials");
+  }
+  if (parsed.search || parsed.hash) {
+    throw new TypeError("Base URL must not include query string or fragment");
   }
   const cleanPath = parsed.pathname.replace(/\/+$/, "");
   return {
