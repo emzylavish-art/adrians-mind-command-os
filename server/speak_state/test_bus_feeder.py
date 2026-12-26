@@ -551,3 +551,43 @@ def test_cycle685_next_event_requeues_completed_get_on_cancel():
         assert feeder.handled == 1 and feeder.interrupts == 1
 
     asyncio.run(main())
+
+def test_cycle713_feeder_isolates_handler_and_reset_exceptions():
+    """Cycle 713: throwing handle_speak_event or reset does not kill the bus feeder loop."""
+    import asyncio
+    from bus_feeder import SpeakStateBusFeeder
+
+    class FlakyBridge:
+        def __init__(self):
+            self.seen = []
+
+        async def handle_speak_event(self, ev):
+            ev["mutated_by_handler"] = True
+            self.seen.append(ev["type"])
+            if ev["type"] == "boom":
+                raise ValueError("bad event")
+            return ev["type"] == "bargein"
+
+        def reset(self):
+            raise RuntimeError("bridge reset boom")
+
+    async def run():
+        bridge = FlakyBridge()
+        feeder = SpeakStateBusFeeder(bridge)
+        src_ev = {"type": "boom"}
+        feeder.publish(src_ev)
+        feeder.publish({"type": "bargein"})
+        feeder.close()
+        await feeder.run()
+        assert "mutated_by_handler" not in src_ev
+        assert bridge.seen == ["boom", "bargein"]
+        assert feeder.handler_errors == 1
+        assert feeder.handled == 1
+        assert feeder.interrupts == 1
+
+        feeder.publish({"type": "vad.speech_end"})
+        dropped = feeder.reset(reset_bridge=True)
+        assert dropped == 1
+        assert feeder.reset_errors == 1
+
+    asyncio.run(run())

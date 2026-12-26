@@ -20,6 +20,8 @@ from typing import Any, Callable, Optional
 
 from speak_state_bridge import PIPELINE_MODES, mode_event
 
+_MAX_OUTBOUND_MSGS_PER_EVENT = 256
+
 
 
 
@@ -49,12 +51,14 @@ class SpeakModeRouter:
         self.switches = 0
         self._switch_lock = asyncio.Lock()
         self._reset_gen = 0
+        self.truncated_deliveries = 0
         self.emit(mode_event(mode))
 
     def announce_mode(self) -> None:
         """Emit the current pipeline.mode (e.g. on client connect/reconnect)."""
-        if callable(self.emit):
-            self.emit(mode_event(self.mode))
+        emit = self.emit
+        if callable(emit):
+            emit(mode_event(self.mode))
 
     def reset(self, *, reannounce: bool = False) -> None:
         """Clear per-session state on every target on client disconnect/reconnect.
@@ -88,7 +92,7 @@ class SpeakModeRouter:
         if callable(handler):
             gen = self._reset_gen
             self.routed[mode] += 1
-            r = handler(event)
+            r = handler(dict(event))
             res = bool(await r) if inspect.isawaitable(r) else bool(r)
             return False if self._reset_gen != gen else res
         on_ev = getattr(target, "on_speak_event", None)
@@ -98,7 +102,7 @@ class SpeakModeRouter:
             )
         gen = self._reset_gen
         self.routed[mode] += 1
-        out = on_ev(event)
+        out = on_ev(dict(event))
         if inspect.isawaitable(out):
             out = await out
         if self._reset_gen != gen:
@@ -122,12 +126,18 @@ class SpeakModeRouter:
                     f"on_speak_event for mode {mode!r} must return an iterable of messages, got {type(out).__name__}"
                 ) from exc
         cancelled = False
+        sent_count = 0
         try:
             for msg in msgs:
+                if sent_count >= _MAX_OUTBOUND_MSGS_PER_EVENT:
+                    self.truncated_deliveries += 1
+                    break
+                sent_count += 1
                 if self._reset_gen != gen:
                     return False
-                if callable(self.send):
-                    r = self.send(msg)
+                send_fn = self.send
+                if callable(send_fn):
+                    r = send_fn(msg)
                     if inspect.isawaitable(r):
                         await r
                 if self._reset_gen != gen:

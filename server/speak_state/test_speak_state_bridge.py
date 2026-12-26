@@ -596,3 +596,70 @@ if __name__ == "__main__":
         print("PASS", t.__name__)
     print(f"{len(tests)} passed")
     sys.exit(0)
+
+def test_cycle713_bridge_bounds_and_process_frame_emit_isolation():
+    """Cycle 713: oversized context_id/text/bargein target are bounded and throwing/mutating emit never drops frames."""
+    import asyncio
+    from pipecat.frames.frames import (
+        InterimTranscriptionFrame,
+        TTSStartedFrame,
+        TranscriptionFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+    from speak_state_bridge import (
+        BridgeState,
+        SpeakStateBridge,
+        _MAX_TEXT_CHARS,
+        _MAX_UTTERANCE_ID_CHARS,
+    )
+
+    state = BridgeState(clock=lambda: 1.0)
+    ev_start = state.frame_to_inbound(TTSStartedFrame(context_id="x" * (_MAX_UTTERANCE_ID_CHARS + 10)))
+    assert ev_start == {"type": "tts.start", "utterance_id": "utt-1"}
+
+    # Oversized bargein target is treated as stale and does not cancel active utterance
+    assert state.on_speak_event({"type": "bargein", "tts_utterance_id": "x" * (_MAX_UTTERANCE_ID_CHARS + 5)}) is None
+    assert state.stale_bargeins == 1
+    assert state.utterance_id == "utt-1"
+
+    # Oversized STT partial/final text is clamped to _MAX_TEXT_CHARS
+    big_text = "a" * (_MAX_TEXT_CHARS + 500)
+    ev_partial = state.frame_to_inbound(InterimTranscriptionFrame(text=big_text, user_id="u", timestamp="0"))
+    assert ev_partial is not None and len(ev_partial["text"]) == _MAX_TEXT_CHARS
+    ev_final = state.frame_to_inbound(TranscriptionFrame(text=big_text, user_id="u", timestamp="0"))
+    assert ev_final is not None and len(ev_final["text"]) == _MAX_TEXT_CHARS
+
+    async def run():
+        pushed = []
+        emitted = []
+        calls = [0]
+
+        def flaky_mutating_emit(ev):
+            calls[0] += 1
+            ev["mutated"] = True
+            if calls[0] <= 2:
+                raise RuntimeError("sink down")
+            emitted.append(ev)
+
+        bridge = SpeakStateBridge(emit=flaky_mutating_emit, mode="pipecat")
+
+        async def fake_push(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        bridge.push_frame = fake_push
+
+        # First frame: both announce_mode() and tts.start emit throw -> frame still pushed, _announced stays False
+        f1 = TTSStartedFrame(context_id="utt-ok")
+        await bridge.process_frame(f1, FrameDirection.DOWNSTREAM)
+        assert pushed == [f1]
+        assert bridge._announced is False
+        assert bridge.emit_errors == 2
+
+        # Second frame: emit recovers -> retries announce_mode() and emits stt.final
+        f2 = TranscriptionFrame(text="hello", user_id="u", timestamp="0")
+        await bridge.process_frame(f2, FrameDirection.DOWNSTREAM)
+        assert pushed == [f1, f2]
+        assert bridge._announced is True
+        assert [e["type"] for e in emitted] == ["pipeline.mode", "stt.final"]
+
+    asyncio.run(run())

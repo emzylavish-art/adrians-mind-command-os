@@ -30,6 +30,8 @@ from pipecat.frames.frames import (
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 PIPELINE_MODES = ("pipecat", "whisper_loop", "xai_realtime")
+_MAX_UTTERANCE_ID_CHARS = 256
+_MAX_TEXT_CHARS = 32_768
 INBOUND_TYPES = (
     "tts.start",
     "tts.chunk_played",
@@ -118,8 +120,9 @@ class BridgeState:
         if isinstance(frame, TTSStartedFrame):
             self.utterance_seq += 1
             ctx = getattr(frame, "context_id", None)
-            if isinstance(ctx, str) and ctx.strip():
-                self.utterance_id = ctx.strip()
+            stripped = ctx.strip() if isinstance(ctx, str) else ""
+            if stripped and len(stripped) <= _MAX_UTTERANCE_ID_CHARS:
+                self.utterance_id = stripped
             else:
                 self.utterance_id = f"utt-{self.utterance_seq}"
             return {"type": "tts.start", "utterance_id": self.utterance_id}
@@ -139,10 +142,10 @@ class BridgeState:
             self.utterance_id = None
             return ev
         if isinstance(frame, InterimTranscriptionFrame):
-            text = frame.text if isinstance(frame.text, str) else ""
+            text = frame.text[:_MAX_TEXT_CHARS] if isinstance(frame.text, str) else ""
             return {"type": "stt.partial", "text": text, "latency_ms": self._stt_latency_ms()}
         if isinstance(frame, TranscriptionFrame):
-            text = frame.text if isinstance(frame.text, str) else ""
+            text = frame.text[:_MAX_TEXT_CHARS] if isinstance(frame.text, str) else ""
             latency_ms = self._stt_latency_ms()
             self.speech_end_t = None
             return {"type": "stt.final", "text": text, "latency_ms": latency_ms}
@@ -158,7 +161,11 @@ class BridgeState:
             return None
         if t == "bargein":
             target = event.get("tts_utterance_id")
-            if target is not None and (not isinstance(target, str) or target.strip() != self.utterance_id):
+            if target is not None and (
+                not isinstance(target, str)
+                or len(target.strip()) > _MAX_UTTERANCE_ID_CHARS
+                or target.strip() != self.utterance_id
+            ):
                 # Stale barge-in for an utterance that already ended or was replaced:
                 # ignore it so it cannot cut a newer reply.
                 self.stale_bargeins += 1
@@ -190,10 +197,12 @@ class SpeakStateBridge(FrameProcessor):
         self.mode = mode
         self._announced = False
         self._reset_gen = 0
+        self.emit_errors = 0
 
     def announce_mode(self) -> None:
-        if callable(self.emit):
-            self.emit(mode_event(self.mode))
+        emit = self.emit
+        if callable(emit):
+            emit(mode_event(self.mode))
             self._announced = True
 
     def set_mode(self, mode: str) -> bool:
@@ -259,9 +268,17 @@ class SpeakStateBridge(FrameProcessor):
                 await self.push_frame(frame, direction)
                 return
         if not self._announced:
-            self.announce_mode()
+            try:
+                self.announce_mode()
+            except Exception:
+                self.emit_errors += 1
         if direction == FrameDirection.DOWNSTREAM or isinstance(frame, InterruptionFrame):
             ev = self.state.frame_to_inbound(frame)
-            if ev is not None and callable(self.emit):
-                self.emit(ev)
+            if ev is not None:
+                emit = self.emit
+                if callable(emit):
+                    try:
+                        emit(dict(ev))
+                    except Exception:
+                        self.emit_errors += 1
         await self.push_frame(frame, direction)

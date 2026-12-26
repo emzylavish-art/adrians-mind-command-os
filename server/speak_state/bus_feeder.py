@@ -82,6 +82,8 @@ class SpeakStateBusFeeder:
         self.dropped_on_reset = 0
         self.dropped_malformed = 0
         self.dropped_overflow = 0
+        self.handler_errors = 0
+        self.reset_errors = 0
         self.latencies_ms: list[float] = []
         self._reset_gen = 0
 
@@ -171,7 +173,10 @@ class SpeakStateBusFeeder:
         if reset_bridge:
             reset_fn = getattr(self.bridge, "reset", None)
             if callable(reset_fn):
-                reset_fn()
+                try:
+                    reset_fn()
+                except Exception:
+                    self.reset_errors += 1
         return dropped
 
     async def _next_event(self, until: Optional[asyncio.Event]) -> Optional[dict[str, Any]]:
@@ -226,8 +231,16 @@ class SpeakStateBusFeeder:
                 continue
             gen = self._reset_gen
             t_enq = _to_finite_float(ev.get("t_enq"))
-            res = self.bridge.handle_speak_event(ev)
-            interrupted = bool(await res) if inspect.isawaitable(res) else bool(res)
+            handler = getattr(self.bridge, "handle_speak_event", None)
+            if not callable(handler):
+                self.handler_errors += 1
+                continue
+            try:
+                res = handler(dict(ev))
+                interrupted = bool(await res) if inspect.isawaitable(res) else bool(res)
+            except Exception:
+                self.handler_errors += 1
+                continue
             self.handled += 1
             if self._reset_gen == gen:
                 if interrupted:

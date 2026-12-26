@@ -5706,3 +5706,22 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python -m pytest server/pipecat/test_ws_server.py -q`: **64 passed** (0 failures, 48.07 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 405.3 ms, `pipecat_ws`: 10.3 ms, `whisper_loop`: 2.2 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 51.8 ms).
 - **Honest scope note**: Cycle 712 verification ran locally on Node unit/loopback suites, Python pytest suites, and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 54.5% < 90%; not pushed).
+
+### Cycle 713 (20261226T052339Z) — Harden `server/speak_state/` & `server/pipecat/pipeline.py` Bounds, Queue/Generator Caps & Callback Isolation
+- **Changes**:
+  - `server/speak_state/speak_state_bridge.py`:
+    - Added `_MAX_UTTERANCE_ID_CHARS = 256` and `_MAX_TEXT_CHARS = 32_768` aligned with `ws_server.py`.
+    - Hardened `BridgeState.frame_to_inbound()` to fall back to `utt-<seq>` on oversized `TTSStartedFrame.context_id` and clamp oversized `InterimTranscriptionFrame` / `TranscriptionFrame` text to `_MAX_TEXT_CHARS`; hardened `on_speak_event()` to treat oversized `bargein` `tts_utterance_id` as stale.
+    - Hardened `SpeakStateBridge.process_frame()` with single-read `emit` capture, shallow event copy `dict(ev)`, and `try/except Exception` isolation (tracking `emit_errors`) around `announce_mode()` and inbound event emission so throwing/mutating sinks never drop downstream Pipecat frames while preserving direct `set_mode()` / `announce_mode()` retry semantics.
+  - `server/speak_state/bus_feeder.py`:
+    - Hardened `SpeakStateBusFeeder.run()` to pass a shallow copy `dict(ev)` and isolate `Exception` from `bridge.handle_speak_event()` (tracking `handler_errors`) so one malformed/rejected event cannot kill the bus consumer loop and break barge-in for the rest of the session.
+    - Hardened `SpeakStateBusFeeder.reset()` to isolate `Exception` from `bridge.reset()` (tracking `reset_errors`) while still draining stale events and returning `dropped`.
+  - `server/speak_state/mode_router.py`:
+    - Added `_MAX_OUTBOUND_MSGS_PER_EVENT = 256` and `truncated_deliveries` counter in `SpeakModeRouter._deliver()` so a runaway `on_speak_event` generator is bounded and cleanly closed in `finally`; added single-read `emit`/`send` captures and shallow `dict(event)` copies before target dispatch.
+  - `server/pipecat/pipeline.py`:
+    - Added `_MAX_TEXT_CHARS = 32_768` in `StubLLM.process_frame()` to clamp oversized `TranscriptionFrame` and `TextFrame` payloads.
+  - Unit tests: Added Cycle 713 tests in `server/speak_state/test_speak_state_bridge.py`, `server/speak_state/test_bus_feeder.py`, `server/speak_state/test_mode_router.py`, and `server/pipecat/test_pipecat_streaming.py`.
+- **Tests & verification**:
+  - `server/pipecat/.venv/bin/python -m pytest server/speak_state server/pipecat/test_pipecat_streaming.py -q`: **72 passed** (0 failures, 1.24 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 411.5 ms, `pipecat_ws`: 10.3 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 47.6 ms).
+- **Honest scope note**: Cycle 713 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 54.8% < 90%; not pushed).

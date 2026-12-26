@@ -36,6 +36,7 @@ from speak_state_bridge import PIPELINE_MODES, SpeakStateBridge  # noqa: E402
 
 
 TURN_SRC_KEY = "vs_turn_src_id"
+_MAX_TEXT_CHARS = 32_768
 
 
 def _valid_frame_id(val: Any) -> int | None:
@@ -102,7 +103,7 @@ class StubLLM(FrameProcessor):
             ):
                 self.dropped_turns += 1
                 return
-            text = frame.text if isinstance(frame.text, str) else ""
+            text = frame.text[:_MAX_TEXT_CHARS] if isinstance(frame.text, str) else ""
             reply = TextFrame(text=f"[stub-llm] {text}")
             if fid is not None:
                 reply.metadata[TURN_SRC_KEY] = fid  # turn = id of the transcript it answers
@@ -118,7 +119,7 @@ class StubLLM(FrameProcessor):
             ):
                 self.dropped_turns += 1
                 return
-            text = frame.text if isinstance(frame.text, str) else ""
+            text = frame.text[:_MAX_TEXT_CHARS] if isinstance(frame.text, str) else ""
             reply = TextFrame(text=f"[stub-llm] {text}")
             turn_src = src if src is not None else fid
             if turn_src is not None:

@@ -436,3 +436,30 @@ def test_cycle683_build_pipeline_forwards_args_and_build_worker_validates_pipeli
     for bad in ("not-a-pipeline", [], 123, object()):
         with pytest.raises(TypeError, match="pipeline must be a Pipeline or None"):
             build_worker(bad)
+
+def test_cycle713_stub_llm_bounds_oversized_text_payloads():
+    """Cycle 713: StubLLM clamps oversized TranscriptionFrame and TextFrame payloads to _MAX_TEXT_CHARS."""
+    import asyncio
+    from pipecat.frames.frames import TextFrame, TranscriptionFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    from pipeline import StubLLM, _MAX_TEXT_CHARS
+
+    async def run():
+        llm = StubLLM()
+        out = []
+
+        async def capture(frame, direction=FrameDirection.DOWNSTREAM):
+            out.append(frame)
+
+        llm.push_frame = capture
+        huge = "z" * (_MAX_TEXT_CHARS + 1024)
+        await llm.process_frame(TranscriptionFrame(text=huge, user_id="u", timestamp="0"), FrameDirection.DOWNSTREAM)
+        await llm.process_frame(TextFrame(text=huge), FrameDirection.DOWNSTREAM)
+
+        replies = [f for f in out if isinstance(f, TextFrame) and not isinstance(f, TranscriptionFrame)]
+        assert len(replies) == 2
+        expected_len = len("[stub-llm] ") + _MAX_TEXT_CHARS
+        assert len(replies[0].text) == expected_len
+        assert len(replies[1].text) == expected_len
+
+    asyncio.run(run())

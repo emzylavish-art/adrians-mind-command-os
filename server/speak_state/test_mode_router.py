@@ -566,3 +566,40 @@ def test_cycle685_mutated_non_callable_emit_and_send_do_not_crash():
         assert r.switches == 1
 
     asyncio.run(go())
+
+def test_cycle713_router_caps_outbound_msgs_and_copies_events():
+    """Cycle 713: runaway on_speak_event generator is bounded & closed, and caller event is not mutated."""
+    import asyncio
+    from mode_router import SpeakModeRouter, _MAX_OUTBOUND_MSGS_PER_EVENT
+
+    closed = [False]
+
+    class RunawayAdapter:
+        def on_speak_event(self, ev):
+            ev["mutated"] = True
+
+            def gen():
+                try:
+                    for i in range(_MAX_OUTBOUND_MSGS_PER_EVENT + 50):
+                        yield {"type": "noop", "i": i}
+                finally:
+                    closed[0] = True
+
+            return gen()
+
+    async def run():
+        sent = []
+        router = SpeakModeRouter(
+            targets={"xai_realtime": RunawayAdapter()},
+            mode="xai_realtime",
+            send=sent.append,
+        )
+        caller_ev = {"type": "bargein"}
+        res = await router.handle(caller_ev)
+        assert res is False
+        assert "mutated" not in caller_ev
+        assert len(sent) == _MAX_OUTBOUND_MSGS_PER_EVENT
+        assert closed[0] is True
+        assert router.truncated_deliveries == 1
+
+    asyncio.run(run())
