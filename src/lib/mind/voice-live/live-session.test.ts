@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { LiveVoiceSession } from "./live-session.ts";
+import {
+  LiveVoiceSession,
+  MAX_LIVE_ERROR_SCAN_LEN,
+  MAX_LIVE_TEXT_SCAN_LEN,
+  MAX_LIVE_WS_TOKEN_SCAN_LEN,
+} from "./live-session.ts";
 import { SharedAudioOutput } from "../voice/audio-output.ts";
 import {
   acquireLiveVoiceOccupancy,
@@ -1643,6 +1648,143 @@ describe("LiveVoiceSession", () => {
     await new Promise((r) => setTimeout(r, 10));
     assert.deepEqual(transcripts5, [], "stale orchestrator reply must be dropped after sendText()");
     s5.end();
+    setLiveVoiceOccupied(false);
+  });
+
+  it("hardens array/hostile-getter/scan bounds & strict boolean guards (cycle 764)", async () => {
+    setLiveVoiceOccupied(false);
+
+    // 1. Array-as-handlers / deps / playback / speaker / localStorage rejected cleanly
+    const lsDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    const arrStorage = Object.assign([], { getItem: () => "0.25" });
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: arrStorage,
+    });
+    try {
+      const sArr = new LiveVoiceSession(
+        [] as unknown as ConstructorParameters<typeof LiveVoiceSession>[0],
+        [] as unknown as ConstructorParameters<typeof LiveVoiceSession>[1],
+      );
+      assert.equal(sArr.state.phase, "off");
+      sArr.end();
+
+      const sArrPlay = new LiveVoiceSession(
+        {},
+        {
+          mintSecret: async () => ({ ok: true, value: "ek_764_arr", expiresAt: Date.now() + 60_000 }),
+          playback: [] as unknown as NonNullable<ConstructorParameters<typeof LiveVoiceSession>[1]["playback"]>,
+          speaker: [] as unknown as NonNullable<ConstructorParameters<typeof LiveVoiceSession>[1]["speaker"]>,
+        },
+      );
+      assert.equal(sArrPlay.state.phase, "off");
+      sArrPlay.end();
+    } finally {
+      if (lsDesc) Object.defineProperty(globalThis, "localStorage", lsDesc);
+      else delete (globalThis as Record<string, unknown>).localStorage;
+    }
+
+    // 2. Hostile globalThis.WebSocket getter fails cleanly via defaultSocketFactory
+    const wsDesc = Object.getOwnPropertyDescriptor(globalThis, "WebSocket");
+    Object.defineProperty(globalThis, "WebSocket", {
+      configurable: true,
+      get() {
+        throw new Error("hostile WebSocket getter");
+      },
+    });
+    const wsErrors: string[] = [];
+    try {
+      const sHostileWs = new LiveVoiceSession(
+        { onError: (m) => wsErrors.push(m) },
+        {
+          mintSecret: async () => ({ ok: true, value: "ek_764_ws", expiresAt: Date.now() + 60_000 }),
+          probeMic: async () => ({ ok: true as const }),
+          skipMic: true,
+        },
+      );
+      await sHostileWs.start();
+      assert.ok(wsErrors.length >= 1, "hostile globalThis.WebSocket getter must fail cleanly");
+      sHostileWs.end();
+    } finally {
+      if (wsDesc) Object.defineProperty(globalThis, "WebSocket", wsDesc);
+      else delete (globalThis as Record<string, unknown>).WebSocket;
+      setLiveVoiceOccupied(false);
+    }
+
+    // 3. Array returned by socketFactory is rejected cleanly
+    const arrWsErrors: string[] = [];
+    const sArrWs = new LiveVoiceSession(
+      { onError: (m) => arrWsErrors.push(m) },
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_764_arrws", expiresAt: Date.now() + 60_000 }),
+        probeMic: async () => ({ ok: true as const }),
+        skipMic: true,
+        socketFactory: () =>
+          Object.assign([], { addEventListener() {}, send() {}, close() {}, readyState: 1 }) as unknown as FakeSocket,
+      },
+    );
+    await sArrWs.start();
+    assert.ok(arrWsErrors.length >= 1, "array socketFactory return value must be rejected");
+    sArrWs.end();
+    setLiveVoiceOccupied(false);
+
+    // 4. Oversized whitespace-padded token is rejected before trim; oversized error/text inputs are bounded
+    const tokenErrors: string[] = [];
+    const paddedToken = " ".repeat(MAX_LIVE_WS_TOKEN_SCAN_LEN) + "ek_764_ok";
+    const sBigTok = new LiveVoiceSession(
+      { onError: (m) => tokenErrors.push(m) },
+      {
+        mintSecret: async () => ({ ok: true, value: paddedToken, expiresAt: Date.now() + 60_000 }),
+        probeMic: async () => ({ ok: true as const }),
+        skipMic: true,
+      },
+    );
+    await sBigTok.start();
+    assert.ok(
+      tokenErrors.some((e) => e.includes("empty or malformed")),
+      "oversized whitespace-padded secret token must be rejected before trim",
+    );
+    sBigTok.end();
+    setLiveVoiceOccupied(false);
+
+    // 5. Strict boolean setMuted & pre-trim scan bounds on sendText / attachImageContext / error
+    let ws: FakeSocket | undefined;
+    const errs: string[] = [];
+    const sLive = new LiveVoiceSession(
+      { onError: (m) => errs.push(m) },
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_764_live", expiresAt: Date.now() + 60_000 }),
+        probeMic: async () => ({ ok: true as const }),
+        skipMic: true,
+        socketFactory: () => {
+          ws = new FakeSocket();
+          queueMicrotask(() => ws?.openNow());
+          return ws;
+        },
+      },
+    );
+    await sLive.start();
+    assert.equal(sLive.state.muted, false);
+    sLive.setMuted("true" as unknown as boolean);
+    assert.equal(sLive.state.muted, false, "non-boolean setMuted must be ignored");
+    sLive.setMuted(true);
+    assert.equal(sLive.state.muted, true);
+    sLive.setMuted(0 as unknown as boolean);
+    assert.equal(sLive.state.muted, true, "non-boolean setMuted(0) must be ignored");
+
+    // Whitespace beyond MAX_LIVE_TEXT_SCAN_LEN drops text cleanly without full-string trim scan
+    assert.equal(sLive.sendText(" ".repeat(MAX_LIVE_TEXT_SCAN_LEN) + "hidden"), false);
+    const att = sLive.attachImageContext("abc", " ".repeat(MAX_LIVE_TEXT_SCAN_LEN) + "hidden");
+    assert.equal(att.captionSent, false);
+
+    // Oversized error message falls back cleanly
+    ws!.emitMessage({
+      type: "error",
+      error: { message: " ".repeat(MAX_LIVE_ERROR_SCAN_LEN) + "late error" },
+    });
+    assert.equal(errs.at(-1), "Live voice realtime error.");
+
+    sLive.end();
     setLiveVoiceOccupied(false);
   });
 });

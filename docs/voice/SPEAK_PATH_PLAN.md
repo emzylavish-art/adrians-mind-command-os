@@ -6583,3 +6583,19 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --experimental-strip-types --test src/lib/mind/voice-live/pipecat-session.test.ts src/lib/mind/voice-live/transport-selector.test.ts`: **104 passed** (0 failures, 89697.2 ms, including live `--real-local` 4G-jitter WS loopback tests).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 410.2 ms, `pipecat_ws`: 10.3 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 48.6 ms).
 - **Honest scope note**: Cycle 763 verification ran locally with `node --test` (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 64% < 90%; not pushed).
+
+### Cycle 764 (20261226T183044Z) — Harden Live-Session & Playback Array/Hostile-Getter/Scan Bounds & Strict Boolean Guards
+- **Changes**:
+  - `src/lib/mind/voice-live/live-session.ts`:
+    - Exported `MAX_LIVE_ERROR_SCAN_LEN` (8192), `MAX_LIVE_TEXT_SCAN_LEN` (65536), `MAX_LIVE_WS_TOKEN_SCAN_LEN` (16384), and `MAX_LIVE_TRANSCRIPT_SCAN_LEN` (131072).
+    - Replaced direct `globalThis.WebSocket` access in `defaultSocketFactory()` with `safeReadProp(globalThis, "WebSocket")` + `typeof ... !== "function"` so hostile getters fail cleanly without uncaught throws.
+    - Rejected `Array.isArray()` via `isPlainRecord()` in `getSafeLocalStorage()`, `LiveVoiceSession` constructor (`handlers`, `deps`, `playback`, `speaker`), and `connectAndCapture()` socketFactory return validation.
+    - Bounded string lengths *before* `.trim()` via `boundTrim()` in `safeFormatError()`, `safeFormatMicError()`, `fail()`, `start()` mic-probe error, `sendText()`, `attachImageContext()`, `connectAndCapture()` secret error/token validation, `handleServerMessage()` error/transcript/leftover paths, `handleUserTranscript()` conductor error/replyText, and `speakForce()`.
+    - Tightened `setMuted()` and `skipMic` dep reads to strict boolean checks (`typeof next !== "boolean"` and `=== true`).
+  - `src/lib/mind/voice-live/playback.ts`:
+    - Rejected `Array.isArray()` and non-objects in `getSafeLocalStorage()` and `createLivePlayback(speaker)` (falling back cleanly to default `LiveSpeakerGain`), while preserving the intentional Cycle 674 `Boolean()` coercion contract on `isPlaying`.
+  - **Tests**: Added Cycle 764 regression tests in `src/lib/mind/voice-live/live-session.test.ts` and `src/lib/mind/voice-live/playback.test.ts`.
+- **Tests & verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/live-session.test.ts src/lib/mind/voice-live/playback.test.ts`: **36 passed** (0 failures, 494.5 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 618.1 ms, `pipecat_ws`: 20.0 ms, `whisper_loop`: 3.5 ms, `xai_realtime`: 0.6 ms, `whisper_loop_fast`: 172.7 ms).
+- **Honest scope note**: Cycle 764 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 64.2% < 90%; not pushed).

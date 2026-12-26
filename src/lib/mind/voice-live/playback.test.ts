@@ -230,4 +230,22 @@ describe("voice-live playback", () => {
     assert.equal(calls, 2);
     pb.dispose?.();
   });
+
+  it("rejects array-as-speaker and array-as-localStorage cleanly (cycle 764)", () => {
+    const origDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    const arrStorage = Object.assign([], { getItem: () => "0.25" });
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: arrStorage,
+    });
+    try {
+      const pbFromArrSpeaker = createLivePlayback([] as unknown as LiveSpeakerGain);
+      assert.equal(Array.isArray(pbFromArrSpeaker.speaker), false);
+      assert.equal(pbFromArrSpeaker.speaker.volumeLevel, 1);
+      pbFromArrSpeaker.dispose?.();
+    } finally {
+      if (origDesc) Object.defineProperty(globalThis, "localStorage", origDesc);
+      else delete (globalThis as Record<string, unknown>).localStorage;
+    }
+  });
 });

@@ -33,8 +33,9 @@ function freezeResult<T extends object>(value: T): T {
 function getSafeLocalStorage(): Pick<Storage, "getItem"> | null {
   try {
     const storage = safeReadProp<Storage>(globalThis, "localStorage");
+    if (!storage || typeof storage !== "object" || Array.isArray(storage)) return null;
     const getItem = safeReadProp<Storage["getItem"]>(storage, "getItem");
-    if (!storage || typeof getItem !== "function") return null;
+    if (typeof getItem !== "function") return null;
     return storage;
   } catch {
     /* Sandboxed iframes / strict privacy browsers can throw SecurityError on getter access */
@@ -43,7 +44,9 @@ function getSafeLocalStorage(): Pick<Storage, "getItem"> | null {
 }
 
 export function createLivePlayback(speaker?: LiveSpeakerGain): LivePlayback {
-  const sp = speaker ?? new LiveSpeakerGain(readStoredVolume(getSafeLocalStorage()));
+  const validSpeaker =
+    speaker && typeof speaker === "object" && !Array.isArray(speaker) ? speaker : undefined;
+  const sp = validSpeaker ?? new LiveSpeakerGain(readStoredVolume(getSafeLocalStorage()));
   let disposed = false;
   return freezeResult({
     speaker: sp,

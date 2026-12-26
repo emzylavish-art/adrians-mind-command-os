@@ -97,10 +97,11 @@ type WsLike = {
 };
 
 function defaultSocketFactory(url: string, protocols: string[]): WsLike {
-  if (typeof WebSocket !== "function") {
+  const WebSocketCtor = safeReadProp(globalThis, "WebSocket");
+  if (typeof WebSocketCtor !== "function") {
     throw new Error("WebSocket is not available in this environment.");
   }
-  return new WebSocket(url, protocols) as unknown as WsLike;
+  return new (WebSocketCtor as unknown as new (u: string, p: string[]) => WsLike)(url, protocols);
 }
 
 const INTERRUPTED_FLASH_MS = 350;
@@ -112,6 +113,10 @@ const MAX_INBOUND_JSON_CHARS = 1_500_000;
 const MAX_AUDIO_DELTA_BASE64_CHARS = 1_398_104;
 const MAX_PCM_FRAME_BYTES = 1_048_576;
 const MAX_ERROR_MSG_CHARS = 1024;
+export const MAX_LIVE_ERROR_SCAN_LEN = 8_192;
+export const MAX_LIVE_TEXT_SCAN_LEN = 65_536;
+export const MAX_LIVE_WS_TOKEN_SCAN_LEN = 16_384;
+export const MAX_LIVE_TRANSCRIPT_SCAN_LEN = 131_072;
 const INVALID_WS_TOKEN_RE = /[\s,\x00-\x1f\x7f]/;
 
 function safeReadProp(obj: unknown, key: string): unknown {
@@ -123,11 +128,22 @@ function safeReadProp(obj: unknown, key: string): unknown {
   }
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function boundTrim(raw: string, maxScan: number, maxOut: number): string {
+  const scanned = raw.length > maxScan ? raw.slice(0, maxScan) : raw;
+  const trimmed = scanned.trim();
+  return trimmed.length > maxOut ? trimmed.slice(0, maxOut) : trimmed;
+}
+
 function safeFormatError(err: unknown, fallback: string): string {
   try {
     const formatted = formatVoiceClientError(err);
-    if (typeof formatted === "string" && formatted.trim()) {
-      return formatted.slice(0, MAX_ERROR_MSG_CHARS);
+    if (typeof formatted === "string") {
+      const bounded = boundTrim(formatted, MAX_LIVE_ERROR_SCAN_LEN, MAX_ERROR_MSG_CHARS);
+      if (bounded) return bounded;
     }
   } catch {
     /* ignore */
@@ -138,8 +154,9 @@ function safeFormatError(err: unknown, fallback: string): string {
 function safeFormatMicError(err: unknown): string {
   try {
     const formatted = formatMicCaptureError(err);
-    if (typeof formatted === "string" && formatted.trim()) {
-      return formatted.slice(0, MAX_ERROR_MSG_CHARS);
+    if (typeof formatted === "string") {
+      const bounded = boundTrim(formatted, MAX_LIVE_ERROR_SCAN_LEN, MAX_ERROR_MSG_CHARS);
+      if (bounded) return bounded;
     }
   } catch {
     /* ignore */
@@ -200,7 +217,7 @@ function safeMicSetMuted(mic: LiveMicStream | null, muted: boolean): void {
 function getSafeLocalStorage(): Storage | null {
   try {
     const storage = safeReadProp(globalThis, "localStorage");
-    if (!storage || typeof storage !== "object") return null;
+    if (!isPlainRecord(storage)) return null;
     const getItem = safeReadProp(storage, "getItem");
     return typeof getItem === "function" ? (storage as Storage) : null;
   } catch {
@@ -246,16 +263,16 @@ export class LiveVoiceSession {
   private dropCancelledResponseOutput = false;
 
   constructor(handlers: LiveSessionHandlers = {}, deps: LiveSessionDeps) {
-    this.handlers = handlers && typeof handlers === "object" ? handlers : {};
-    const safeDeps = (deps && typeof deps === "object" ? deps : {}) as LiveSessionDeps;
+    this.handlers = isPlainRecord(handlers) ? (handlers as LiveSessionHandlers) : {};
+    const safeDeps = (isPlainRecord(deps) ? deps : {}) as LiveSessionDeps;
     this.deps = safeDeps;
     const injectedPlayback = safeReadProp(safeDeps, "playback");
-    if (injectedPlayback && typeof injectedPlayback === "object") {
+    if (isPlainRecord(injectedPlayback)) {
       this.ownsSpeaker = false;
-      this.playback = injectedPlayback as LivePlayback;
+      this.playback = injectedPlayback as unknown as LivePlayback;
     } else {
       const injectedSpeaker = safeReadProp(safeDeps, "speaker");
-      const hasSpeaker = Boolean(injectedSpeaker && typeof injectedSpeaker === "object");
+      const hasSpeaker = isPlainRecord(injectedSpeaker);
       this.ownsSpeaker = !hasSpeaker;
       this.playback = createLivePlayback(
         hasSpeaker
@@ -396,10 +413,11 @@ export class LiveVoiceSession {
   }
 
   private fail(message: string) {
-    const bounded =
-      typeof message === "string" && message.trim()
-        ? message.trim().slice(0, MAX_ERROR_MSG_CHARS)
-        : "Live voice error.";
+    const trimmed =
+      typeof message === "string"
+        ? boundTrim(message, MAX_LIVE_ERROR_SCAN_LEN, MAX_ERROR_MSG_CHARS)
+        : "";
+    const bounded = trimmed || "Live voice error.";
     this.clearErrorSettle();
     this.clearReconnect();
     this.error = bounded;
@@ -499,11 +517,11 @@ export class LiveVoiceSession {
       const probeOk = safeReadProp(probe, "ok") === true;
       if (!probeOk) {
         const rawErr = safeReadProp(probe, "error");
-        this.fail(
-          typeof rawErr === "string" && rawErr.trim()
-            ? rawErr.trim().slice(0, MAX_ERROR_MSG_CHARS)
-            : "Microphone check failed.",
-        );
+        const probeErr =
+          typeof rawErr === "string"
+            ? boundTrim(rawErr, MAX_LIVE_ERROR_SCAN_LEN, MAX_ERROR_MSG_CHARS)
+            : "";
+        this.fail(probeErr || "Microphone check failed.");
         return;
       }
       await this.connectAndCapture(ticket.generation, connectAbort.signal);
@@ -548,7 +566,7 @@ export class LiveVoiceSession {
   /** Typed Ask Anything → realtime input_text + response.create when live. */
   sendText(text: string) {
     if (typeof text !== "string") return false;
-    const trimmed = text.trim().slice(0, MAX_SEND_TEXT_CHARS);
+    const trimmed = boundTrim(text, MAX_LIVE_TEXT_SCAN_LEN, MAX_SEND_TEXT_CHARS);
     if (!trimmed) return false;
     if (this.intentionalClose || !this.open || this.phase === "off" || this.phase === "error") {
       return false;
@@ -596,7 +614,10 @@ export class LiveVoiceSession {
     caption?: string,
   ): { native: boolean; note: string; captionSent: boolean } {
     void _jpegBase64;
-    const trimmed = typeof caption === "string" ? caption.trim() : "";
+    const trimmed =
+      typeof caption === "string"
+        ? boundTrim(caption, MAX_LIVE_TEXT_SCAN_LEN, MAX_SEND_TEXT_CHARS)
+        : "";
     if (trimmed) {
       const captionSent = this.sendText(`(Attached image) ${trimmed}`);
       return Object.freeze({
@@ -646,8 +667,9 @@ export class LiveVoiceSession {
   }
 
   setMuted(next: boolean) {
+    if (typeof next !== "boolean") return;
     if (this.phase === "off" || this.phase === "error") return;
-    const muted = Boolean(next);
+    const muted = next;
     this.muted = muted;
     if (muted) this.level = 0;
     safeMicSetMuted(this.mic, muted);
@@ -783,16 +805,18 @@ export class LiveVoiceSession {
     const secretOk = safeReadProp(secret, "ok") === true;
     if (!secretOk) {
       const rawErr = safeReadProp(secret, "error");
-      this.handleConnectFailure(
-        typeof rawErr === "string" && rawErr.trim()
-          ? rawErr.trim().slice(0, MAX_ERROR_MSG_CHARS)
-          : "Voice secret could not be minted.",
-        reconnecting,
-      );
+      const errText =
+        typeof rawErr === "string"
+          ? boundTrim(rawErr, MAX_LIVE_ERROR_SCAN_LEN, MAX_ERROR_MSG_CHARS)
+          : "";
+      this.handleConnectFailure(errText || "Voice secret could not be minted.", reconnecting);
       return;
     }
     const rawToken = safeReadProp(secret, "value");
-    const token = typeof rawToken === "string" ? rawToken.trim() : "";
+    const token =
+      typeof rawToken === "string" && rawToken.length <= MAX_LIVE_WS_TOKEN_SCAN_LEN
+        ? rawToken.trim()
+        : "";
     if (!token || token.length > MAX_WS_TOKEN_CHARS || INVALID_WS_TOKEN_RE.test(token)) {
       this.handleConnectFailure("Voice secret was empty or malformed.", reconnecting);
       return;
@@ -812,7 +836,7 @@ export class LiveVoiceSession {
       return;
     }
     const addEventListenerFn = safeReadProp(ws, "addEventListener");
-    if (!ws || typeof ws !== "object" || typeof addEventListenerFn !== "function") {
+    if (!isPlainRecord(ws) || typeof addEventListenerFn !== "function") {
       this.handleConnectFailure("Live voice connection failed.", reconnecting);
       return;
     }
@@ -943,7 +967,7 @@ export class LiveVoiceSession {
       },
     });
 
-    const skipMic = Boolean(safeReadProp(this.deps, "skipMic"));
+    const skipMic = safeReadProp(this.deps, "skipMic") === true;
     if (!skipMic) {
       this.mic = new LiveMicStream(
         {
@@ -1138,10 +1162,11 @@ export class LiveVoiceSession {
     if (type === "error") {
       const errObj = safeReadProp(msg, "error");
       const rawErrMsg = safeReadProp(errObj, "message");
-      const errMsg =
-        typeof rawErrMsg === "string" && rawErrMsg.trim()
-          ? rawErrMsg.trim().slice(0, MAX_ERROR_MSG_CHARS)
-          : "Live voice realtime error.";
+      const trimmedErr =
+        typeof rawErrMsg === "string"
+          ? boundTrim(rawErrMsg, MAX_LIVE_ERROR_SCAN_LEN, MAX_ERROR_MSG_CHARS)
+          : "";
+      const errMsg = trimmedErr || "Live voice realtime error.";
       this.callHandler("onError", errMsg);
       return;
     }
@@ -1169,7 +1194,10 @@ export class LiveVoiceSession {
     }
     if (type === "conversation.item.input_audio_transcription.completed") {
       const rawTranscript = safeReadProp(msg, "transcript");
-      const text = (typeof rawTranscript === "string" ? rawTranscript : "").trim();
+      const text =
+        typeof rawTranscript === "string"
+          ? boundTrim(rawTranscript, MAX_LIVE_TRANSCRIPT_SCAN_LEN, MAX_LIVE_TRANSCRIPT_SCAN_LEN)
+          : "";
       void this.handleUserTranscript(text);
       return;
     }
@@ -1233,7 +1261,11 @@ export class LiveVoiceSession {
         typeof msgTranscript === "string" && msgTranscript
           ? msgTranscript
           : this.pendingAssistantText;
-      const text = rawTranscript.trim().slice(0, MAX_PENDING_ASSISTANT_TEXT_CHARS);
+      const text = boundTrim(
+        rawTranscript,
+        MAX_LIVE_TRANSCRIPT_SCAN_LEN,
+        MAX_PENDING_ASSISTANT_TEXT_CHARS,
+      );
       this.pendingAssistantText = "";
       if (text) this.callHandler("onAssistantTranscript", text);
       return;
@@ -1243,7 +1275,11 @@ export class LiveVoiceSession {
       const doneSeq = this.conductorSeq;
       const wasDroppingCancelled = this.dropCancelledResponseOutput;
       this.dropCancelledResponseOutput = false;
-      const leftover = this.pendingAssistantText.trim().slice(0, MAX_PENDING_ASSISTANT_TEXT_CHARS);
+      const leftover = boundTrim(
+        this.pendingAssistantText,
+        MAX_LIVE_TRANSCRIPT_SCAN_LEN,
+        MAX_PENDING_ASSISTANT_TEXT_CHARS,
+      );
       this.pendingAssistantText = "";
       this.assistantPlaying = false;
       this.speakingStartedAtMs = null;
@@ -1367,12 +1403,11 @@ export class LiveVoiceSession {
     const resultOk = safeReadProp(result, "ok") === true;
     if (!resultOk) {
       const rawErr = safeReadProp(result, "error");
-      this.callHandler(
-        "onNotice",
-        typeof rawErr === "string" && rawErr.trim()
-          ? rawErr.trim().slice(0, MAX_ERROR_MSG_CHARS)
-          : OLLAMA_UNREACHABLE,
-      );
+      const errNotice =
+        typeof rawErr === "string"
+          ? boundTrim(rawErr, MAX_LIVE_ERROR_SCAN_LEN, MAX_ERROR_MSG_CHARS)
+          : "";
+      this.callHandler("onNotice", errNotice || OLLAMA_UNREACHABLE);
       if (this.intentionalClose || !this.open || this.phase === "off" || this.phase === "error") {
         return;
       }
@@ -1381,8 +1416,11 @@ export class LiveVoiceSession {
       return;
     }
     const rawResultText = safeReadProp(result, "text");
-    const replyText = typeof rawResultText === "string" ? rawResultText : "";
-    if (!replyText.trim()) {
+    const replyText =
+      typeof rawResultText === "string"
+        ? boundTrim(rawResultText, MAX_LIVE_TEXT_SCAN_LEN, MAX_PENDING_ASSISTANT_TEXT_CHARS)
+        : "";
+    if (!replyText) {
       this.setPhase(this.muted ? "muted" : "listening");
       return;
     }
@@ -1403,7 +1441,7 @@ export class LiveVoiceSession {
   /** Speak orchestrator text over the same realtime output (force_message). */
   speakForce(text: string) {
     if (typeof text !== "string") return;
-    const trimmed = text.trim().slice(0, MAX_SPEAK_FORCE_CHARS);
+    const trimmed = boundTrim(text, MAX_LIVE_TEXT_SCAN_LEN, MAX_SPEAK_FORCE_CHARS);
     if (
       !trimmed ||
       this.intentionalClose ||
