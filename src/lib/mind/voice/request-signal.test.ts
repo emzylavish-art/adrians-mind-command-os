@@ -217,4 +217,57 @@ describe("createRequestSignal and caller AbortSignal hygiene across voice HTTP h
     assert.equal(hFake.signal.aborted, false);
     hFake.cleanup();
   });
+
+  it("guards single-read hostile/flipping callerSignal getters, post-register abort race, and freezes handle (cycle 702)", () => {
+    // Throwing aborted/reason getters must not throw from createRequestSignal
+    const hostileAborted = {
+      get aborted(): boolean {
+        throw new Error("aborted boom");
+      },
+      get reason(): unknown {
+        throw new Error("reason boom");
+      },
+    } as unknown as AbortSignal;
+    const hHostile = createRequestSignal(5_000, hostileAborted);
+    assert.equal(Object.isFrozen(hHostile), true);
+    assert.equal(hHostile.signal.aborted, false);
+    hHostile.cleanup();
+
+    // Flipping addEventListener/removeEventListener getters must be read once each
+    let addReads = 0;
+    let removeReads = 0;
+    const flippingSignal = {
+      aborted: false,
+      get addEventListener() {
+        addReads += 1;
+        if (addReads === 1) return () => {};
+        throw new Error("second addEventListener read");
+      },
+      get removeEventListener() {
+        removeReads += 1;
+        if (removeReads === 1) return () => {};
+        throw new Error("second removeEventListener read");
+      },
+    } as unknown as AbortSignal;
+    const hFlip = createRequestSignal(5_000, flippingSignal);
+    assert.equal(addReads, 1);
+    hFlip.cleanup();
+    assert.equal(removeReads, 1);
+
+    // Abort racing during addEventListener registration must still abort the combined signal
+    let abortedFlag = false;
+    const racingSignal = {
+      get aborted(): boolean {
+        return abortedFlag;
+      },
+      reason: "raced-abort",
+      addEventListener() {
+        abortedFlag = true;
+      },
+      removeEventListener() {},
+    } as unknown as AbortSignal;
+    const hRace = createRequestSignal(5_000, racingSignal);
+    assert.equal(hRace.signal.aborted, true);
+    hRace.cleanup();
+  });
 });

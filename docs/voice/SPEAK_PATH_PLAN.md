@@ -5522,3 +5522,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test src/lib/mind/voice/errors.test.ts src/lib/mind/voice/connection-stages.test.ts src/lib/mind/voice/voices.test.ts`: **21 passed** (4 suites, 0 failures, 0.18 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 509.0 ms, `pipecat_ws`: 18.5 ms, `whisper_loop`: 2.7 ms, `xai_realtime`: 0.9 ms, `whisper_loop_fast`: 68.7 ms).
 - **Honest scope note**: Cycle 701 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 52.5% < 90%; not pushed).
+
+### Cycle 702 (20261226T023810Z) — Harden Barge-In, Spam-Guard & Request-Signal Single-Read, Abort-Race & Freeze Guards
+- **Files hardened**:
+  - `src/lib/mind/voice/barge-in.ts`:
+    - Added `safeRead()` and `freezeState()` so `createBargeInState()`, `isInEchoGuard()`, `speakingMinVisibleMet()`, `shouldCutPlayback()`, and `reduceBargeIn()` single-read state/action fields inside `try/catch` (blocking flipping-getter TOCTOU on `action.level`, `state.phase`, and `state.speakingElapsedMs`) and freeze all newly constructed `BargeInState` snapshots while preserving reference identity on no-op transitions.
+  - `src/lib/mind/voice/spam-guard.ts`:
+    - Single-read `gate.generation` in `beginFlight()`, `budget.windowStartMs` and `budget.count` in `allowCancel()`, `dedupe.last` and `dedupe.atMs` in `shouldAcceptTranscript()`, and `stream.getTracks` via `.call(stream)` in `allTracksEnded()` to prevent flipping-getter TOCTOU bypasses.
+    - Returned `Object.freeze(...)` from `beginFlight()` and `nextMuteState()`.
+  - `src/lib/mind/voice/request-signal.ts`:
+    - Added `readSignalAborted()` and `readSignalReason()` so throwing `callerSignal.aborted` / `callerSignal.reason` getters fail closed instead of throwing synchronously.
+    - Single-read `callerSignal.addEventListener`, `callerSignal.removeEventListener`, and `timer.unref` via `.call(...)`, re-checked `readSignalAborted(callerSignal)` immediately after listener registration to close the pre-register abort race, and returned `Object.freeze({ signal, cleanup })`.
+- **Tests & verification**:
+  - Added 3 Cycle 702 unit tests across `src/lib/mind/voice/barge-in.test.ts`, `src/lib/mind/voice/spam-guard.test.ts`, and `src/lib/mind/voice/request-signal.test.ts`.
+  - `node --test src/lib/mind/voice/barge-in.test.ts src/lib/mind/voice/spam-guard.test.ts src/lib/mind/voice/request-signal.test.ts`: **33 passed** (5 suites, 0 failures, 0.29 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 435.7 ms, `pipecat_ws`: 11.1 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 60.9 ms).
+- **Honest scope note**: Cycle 702 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 52.6% < 90%; not pushed).
+

@@ -15,6 +15,24 @@ function normalizeTimerMs(raw: number): number {
   return Math.max(1, Math.min(MAX_TIMER_MS, Math.trunc(raw)));
 }
 
+function readSignalAborted(signal: AbortSignal | undefined): boolean {
+  if (!signal || typeof signal !== "object") return false;
+  try {
+    return Boolean(signal.aborted);
+  } catch {
+    return false;
+  }
+}
+
+function readSignalReason(signal: AbortSignal | undefined): unknown {
+  if (!signal || typeof signal !== "object") return undefined;
+  try {
+    return signal.reason;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Combine a bounded timeout with an optional caller AbortSignal.
  * Call `cleanup()` in a `finally` block so timers and abort listeners are released
@@ -33,22 +51,23 @@ export function createRequestSignal(
       clearTimeout(timer);
       timer = null;
     }
-    if (callerSignal && onCallerAbort) {
+    if (callerSignal && typeof callerSignal === "object" && onCallerAbort) {
       const listener = onCallerAbort;
       onCallerAbort = null;
-      if (typeof callerSignal.removeEventListener === "function") {
-        try {
-          callerSignal.removeEventListener("abort", listener);
-        } catch {
-          /* ignore */
+      try {
+        const removeEventListener = callerSignal.removeEventListener;
+        if (typeof removeEventListener === "function") {
+          removeEventListener.call(callerSignal, "abort", listener);
         }
+      } catch {
+        /* ignore */
       }
     }
   };
 
-  if (callerSignal?.aborted) {
-    controller.abort(callerSignal.reason);
-    return { signal: controller.signal, cleanup };
+  if (readSignalAborted(callerSignal)) {
+    controller.abort(readSignalReason(callerSignal));
+    return Object.freeze({ signal: controller.signal, cleanup });
   }
 
   timer = setTimeout(() => {
@@ -61,21 +80,40 @@ export function createRequestSignal(
       );
     }
   }, normalizeTimerMs(timeoutMs));
-  (timer as { unref?: () => void }).unref?.();
+  try {
+    const unref = (timer as { unref?: unknown }).unref;
+    if (typeof unref === "function") {
+      unref.call(timer);
+    }
+  } catch {
+    /* ignore */
+  }
 
-  if (callerSignal && typeof callerSignal.addEventListener === "function") {
+  if (callerSignal && typeof callerSignal === "object") {
     onCallerAbort = () => {
       cleanup();
       if (!controller.signal.aborted) {
-        controller.abort(callerSignal.reason);
+        controller.abort(readSignalReason(callerSignal));
       }
     };
     try {
-      callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+      const addEventListener = callerSignal.addEventListener;
+      if (typeof addEventListener === "function") {
+        addEventListener.call(callerSignal, "abort", onCallerAbort, { once: true });
+        // Close TOCTOU window if callerSignal aborted right before listener registration.
+        if (readSignalAborted(callerSignal)) {
+          cleanup();
+          if (!controller.signal.aborted) {
+            controller.abort(readSignalReason(callerSignal));
+          }
+        }
+      } else {
+        onCallerAbort = null;
+      }
     } catch {
       onCallerAbort = null;
     }
   }
 
-  return { signal: controller.signal, cleanup };
+  return Object.freeze({ signal: controller.signal, cleanup });
 }

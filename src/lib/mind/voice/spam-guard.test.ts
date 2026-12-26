@@ -175,4 +175,83 @@ describe("spam-guard transcript/speak/secret", () => {
     });
     assert.equal(allTracksEnded(hostileStream as unknown as Parameters<typeof allTracksEnded>[0]), false);
   });
+
+  it("guards single-read flipping getters on flight/cancel/dedupe/tracks and freezes result objects (cycle 702)", () => {
+    // Flipping generation getter on FlightGate must be read once
+    let genReads = 0;
+    let storedGen = 4;
+    const gate = {
+      inflight: false,
+      get generation(): number {
+        genReads += 1;
+        return genReads === 1 ? storedGen : Number.NaN;
+      },
+      set generation(v: number) {
+        storedGen = v;
+      },
+    };
+    const flight = beginFlight(gate);
+    assert.equal(genReads, 1);
+    assert.deepEqual(flight, { generation: 5 });
+    assert.equal(Object.isFrozen(flight), true);
+    assert.equal(storedGen, 5);
+
+    // Flipping windowStartMs/count getters on CancelBudget must be read once each
+    let startReads = 0;
+    let countReads = 0;
+    let storedStart = 1000;
+    let storedCount = 1;
+    const budget = {
+      get windowStartMs(): number {
+        startReads += 1;
+        return startReads === 1 ? storedStart : Number.NaN;
+      },
+      set windowStartMs(v: number) {
+        storedStart = v;
+      },
+      get count(): number {
+        countReads += 1;
+        return countReads === 1 ? storedCount : 999;
+      },
+      set count(v: number) {
+        storedCount = v;
+      },
+    };
+    assert.equal(allowCancel(budget, 1500), true);
+    assert.equal(startReads, 1);
+    assert.equal(countReads, 1);
+    assert.equal(storedCount, 2);
+
+    // Flipping atMs getter on TranscriptDedupe must be read once
+    let atMsReads = 0;
+    let storedAt = 1000;
+    const dedupe = {
+      last: "hello",
+      get atMs(): number {
+        atMsReads += 1;
+        return atMsReads === 1 ? storedAt : Number.NaN;
+      },
+      set atMs(v: number) {
+        storedAt = v;
+      },
+    };
+    assert.equal(shouldAcceptTranscript(dedupe, "hello", 1500, 2000), false);
+    assert.equal(atMsReads, 1);
+
+    // Flipping getTracks getter on stream must be read once
+    let getTracksReads = 0;
+    const flippingStream = {
+      get getTracks() {
+        getTracksReads += 1;
+        if (getTracksReads === 1) return () => [{ readyState: "ended" }];
+        throw new Error("second read boom");
+      },
+    };
+    assert.equal(allTracksEnded(flippingStream), true);
+    assert.equal(getTracksReads, 1);
+
+    // nextMuteState returns frozen objects
+    assert.equal(Object.isFrozen(nextMuteState(false, true)), true);
+    assert.equal(Object.isFrozen(nextMuteState(true, true)), true);
+  });
 });

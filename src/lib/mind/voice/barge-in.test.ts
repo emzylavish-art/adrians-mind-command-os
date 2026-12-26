@@ -192,4 +192,41 @@ describe("barge-in cutoff state machine", () => {
     assert.equal(shouldCutPlayback("speaking" as never, interrupted), false);
     assert.equal(shouldCutPlayback(speaking, "interrupted" as never), false);
   });
+
+  it("guards single-read hostile/flipping getters and freezes newly constructed states (cycle 702)", () => {
+    const idle = createBargeInState();
+    assert.equal(Object.isFrozen(idle), true);
+
+    const speaking = reduceBargeIn(idle, { type: "session_speaking" });
+    assert.equal(Object.isFrozen(speaking), true);
+
+    // Flipping level getter on local_rms must be read only once
+    let levelReads = 0;
+    const postGuard = reduceBargeIn(speaking, { type: "tick", dtMs: BARGE_IN_ECHO_GUARD_MS });
+    const hostileAction = {
+      type: "local_rms" as const,
+      dtMs: BARGE_IN_HOLD_MS,
+      get level(): number {
+        levelReads += 1;
+        return levelReads === 1 ? BARGE_IN_RMS_THRESHOLD + 0.3 : 0;
+      },
+    };
+    const cut = reduceBargeIn(postGuard, hostileAction);
+    assert.equal(levelReads, 1);
+    assert.equal(cut.phase, "interrupted");
+    assert.equal(Object.isFrozen(cut), true);
+
+    // Throwing getters on state must fail closed without throwing
+    const hostileState = {
+      get phase(): never {
+        throw new Error("hostile phase");
+      },
+      get speakingElapsedMs(): never {
+        throw new Error("hostile elapsed");
+      },
+    } as unknown as ReturnType<typeof createBargeInState>;
+    assert.equal(isInEchoGuard(hostileState), false);
+    assert.equal(speakingMinVisibleMet(hostileState), false);
+    assert.equal(shouldCutPlayback(hostileState, cut), false);
+  });
 });

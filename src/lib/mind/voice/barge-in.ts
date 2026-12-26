@@ -28,7 +28,7 @@ export const BARGE_IN_ECHO_GUARD_MS = 900;
 /** Keep Speaking visible long enough for testers to hit Interrupt. */
 export const SPEAKING_MIN_VISIBLE_MS = 900;
 
-function safeNonNegMs(ms: number): number {
+function safeNonNegMs(ms: unknown): number {
   if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return 0;
   return ms > Number.MAX_SAFE_INTEGER ? Number.MAX_SAFE_INTEGER : ms;
 }
@@ -38,87 +38,128 @@ function safeAddMs(a: number, b: number): number {
   return Number.isFinite(sum) && sum <= Number.MAX_SAFE_INTEGER ? sum : Number.MAX_SAFE_INTEGER;
 }
 
+function safeRead<T>(obj: unknown, key: string): T | undefined {
+  try {
+    return (obj as Record<string, unknown>)[key] as T;
+  } catch {
+    return undefined;
+  }
+}
+
+function freezeState(
+  phase: BargeInPhase,
+  status: string,
+  hotMs: number,
+  speakingElapsedMs: number,
+): BargeInState {
+  return Object.freeze({ phase, status, hotMs, speakingElapsedMs });
+}
+
 export function createBargeInState(): BargeInState {
-  return { phase: "idle", status: "Voice mode", hotMs: 0, speakingElapsedMs: 0 };
+  return freezeState("idle", "Voice mode", 0, 0);
 }
 
 export function isInEchoGuard(state: BargeInState): boolean {
   if (!state || typeof state !== "object") return false;
-  return state.phase === "speaking" && safeNonNegMs(state.speakingElapsedMs) < BARGE_IN_ECHO_GUARD_MS;
+  return safeRead<unknown>(state, "phase") === "speaking" &&
+    safeNonNegMs(safeRead<unknown>(state, "speakingElapsedMs")) < BARGE_IN_ECHO_GUARD_MS;
 }
 
 export function speakingMinVisibleMet(state: BargeInState): boolean {
   if (!state || typeof state !== "object") return false;
-  return state.phase === "speaking" && safeNonNegMs(state.speakingElapsedMs) >= SPEAKING_MIN_VISIBLE_MS;
+  return safeRead<unknown>(state, "phase") === "speaking" &&
+    safeNonNegMs(safeRead<unknown>(state, "speakingElapsedMs")) >= SPEAKING_MIN_VISIBLE_MS;
 }
 
 export function reduceBargeIn(state: BargeInState, action: BargeInAction): BargeInState {
   if (!state || typeof state !== "object") return createBargeInState();
   if (!action || typeof action !== "object") return state;
 
-  switch (action.type) {
+  const actionType = safeRead<unknown>(action, "type");
+  const phase = safeRead<unknown>(state, "phase");
+
+  switch (actionType) {
     case "session_listening":
-      return { phase: "listening", status: "Listening…", hotMs: 0, speakingElapsedMs: 0 };
+      return freezeState("listening", "Listening…", 0, 0);
     case "session_speaking":
-      return { phase: "speaking", status: "Speaking…", hotMs: 0, speakingElapsedMs: 0 };
+      return freezeState("speaking", "Speaking…", 0, 0);
     case "session_idle":
-      return { phase: "idle", status: "Voice mode", hotMs: 0, speakingElapsedMs: 0 };
+      return freezeState("idle", "Voice mode", 0, 0);
     case "tick": {
-      if (state.phase !== "speaking") return state;
-      const speakingElapsedMs = safeAddMs(state.speakingElapsedMs, action.dtMs);
-      return {
-        ...state,
-        hotMs: safeNonNegMs(state.hotMs),
-        speakingElapsedMs,
-      };
+      if (phase !== "speaking") return state;
+      const rawStatus = safeRead<unknown>(state, "status");
+      const status = typeof rawStatus === "string" ? rawStatus : "Speaking…";
+      const hotMs = safeNonNegMs(safeRead<unknown>(state, "hotMs"));
+      const speakingElapsedMs = safeAddMs(
+        safeNonNegMs(safeRead<unknown>(state, "speakingElapsedMs")),
+        safeNonNegMs(safeRead<unknown>(action, "dtMs")),
+      );
+      return freezeState("speaking", status, hotMs, speakingElapsedMs);
     }
-    case "speech_started":
-      if (state.phase !== "speaking") {
+    case "speech_started": {
+      if (phase !== "speaking") {
         // Never resurrect an idle session or clobber an active interrupted state on late VAD events.
-        if (state.phase === "idle" || state.phase === "interrupted") return state;
-        return { phase: "listening", status: "Listening…", hotMs: 0, speakingElapsedMs: 0 };
+        if (phase === "idle" || phase === "interrupted") return state;
+        return freezeState("listening", "Listening…", 0, 0);
       }
       // Server VAD during playback — honor only after echo-guard so TTS does not barge itself in.
-      if (isInEchoGuard(state)) return state;
-      return { phase: "interrupted", status: "Interrupted — listening", hotMs: 0, speakingElapsedMs: 0 };
-    case "manual_interrupt":
-      if (state.phase !== "speaking" && state.phase !== "interrupted") return state;
+      if (safeNonNegMs(safeRead<unknown>(state, "speakingElapsedMs")) < BARGE_IN_ECHO_GUARD_MS) {
+        return state;
+      }
+      return freezeState("interrupted", "Interrupted — listening", 0, 0);
+    }
+    case "manual_interrupt": {
+      if (phase !== "speaking" && phase !== "interrupted") return state;
+      const hotMs = safeRead<unknown>(state, "hotMs");
+      const speakingElapsedMs = safeRead<unknown>(state, "speakingElapsedMs");
+      const status = safeRead<unknown>(state, "status");
       if (
-        state.phase === "interrupted" &&
-        state.hotMs === 0 &&
-        state.speakingElapsedMs === 0 &&
-        state.status === "Interrupted — listening"
+        phase === "interrupted" &&
+        hotMs === 0 &&
+        speakingElapsedMs === 0 &&
+        status === "Interrupted — listening"
       ) {
         return state;
       }
-      return { phase: "interrupted", status: "Interrupted — listening", hotMs: 0, speakingElapsedMs: 0 };
+      return freezeState("interrupted", "Interrupted — listening", 0, 0);
+    }
     case "local_rms": {
-      if (state.phase !== "speaking") {
-        if (state.hotMs === 0 && state.speakingElapsedMs === 0) return state;
-        return { ...state, hotMs: 0, speakingElapsedMs: 0 };
+      const rawHot = safeRead<unknown>(state, "hotMs");
+      const rawElapsed = safeRead<unknown>(state, "speakingElapsedMs");
+      if (phase !== "speaking") {
+        if (rawHot === 0 && rawElapsed === 0) return state;
+        const safePhase: BargeInPhase =
+          phase === "idle" || phase === "listening" || phase === "interrupted" ? phase : "idle";
+        const rawStatus = safeRead<unknown>(state, "status");
+        const status = typeof rawStatus === "string" ? rawStatus : "Voice mode";
+        return freezeState(safePhase, status, 0, 0);
       }
-      const prevElapsed = safeNonNegMs(state.speakingElapsedMs);
-      const dt = safeNonNegMs(action.dtMs);
+      const rawStatus = safeRead<unknown>(state, "status");
+      const status = typeof rawStatus === "string" ? rawStatus : "Speaking…";
+      const prevElapsed = safeNonNegMs(rawElapsed);
+      const dt = safeNonNegMs(safeRead<unknown>(action, "dtMs"));
       const speakingElapsedMs = safeAddMs(prevElapsed, dt);
-      const nextBase = { ...state, speakingElapsedMs };
-      if (isInEchoGuard(nextBase)) return { ...nextBase, hotMs: 0 };
-      if (typeof action.level !== "number" || !Number.isFinite(action.level) || action.level < BARGE_IN_RMS_THRESHOLD) {
-        return { ...nextBase, hotMs: 0 };
+      if (speakingElapsedMs < BARGE_IN_ECHO_GUARD_MS) {
+        return freezeState("speaking", status, 0, speakingElapsedMs);
+      }
+      const level = safeRead<unknown>(action, "level");
+      if (typeof level !== "number" || !Number.isFinite(level) || level < BARGE_IN_RMS_THRESHOLD) {
+        return freezeState("speaking", status, 0, speakingElapsedMs);
       }
       // Only count time spent after the echo-guard window toward the barge-in hold.
       const postGuardDt =
         prevElapsed < BARGE_IN_ECHO_GUARD_MS
           ? Math.max(0, speakingElapsedMs - BARGE_IN_ECHO_GUARD_MS)
           : dt;
-      const hotMs = safeAddMs(state.hotMs, postGuardDt);
+      const hotMs = safeAddMs(safeNonNegMs(rawHot), postGuardDt);
       if (hotMs >= BARGE_IN_HOLD_MS) {
-        return { phase: "interrupted", status: "Interrupted — listening", hotMs: 0, speakingElapsedMs: 0 };
+        return freezeState("interrupted", "Interrupted — listening", 0, 0);
       }
-      return { ...nextBase, hotMs };
+      return freezeState("speaking", status, hotMs, speakingElapsedMs);
     }
     case "resume_listening":
-      if (state.phase === "idle") return state;
-      return { phase: "listening", status: "Listening…", hotMs: 0, speakingElapsedMs: 0 };
+      if (phase === "idle") return state;
+      return freezeState("listening", "Listening…", 0, 0);
     default:
       return state;
   }
@@ -127,5 +168,5 @@ export function reduceBargeIn(state: BargeInState, action: BargeInAction): Barge
 /** True when the machine just crossed into interrupted and playback must be cut. */
 export function shouldCutPlayback(prev: BargeInState, next: BargeInState): boolean {
   if (!prev || typeof prev !== "object" || !next || typeof next !== "object") return false;
-  return prev.phase === "speaking" && next.phase === "interrupted";
+  return safeRead<unknown>(prev, "phase") === "speaking" && safeRead<unknown>(next, "phase") === "interrupted";
 }
