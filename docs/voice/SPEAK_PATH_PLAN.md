@@ -6496,3 +6496,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 574.7 ms, `pipecat_ws`: 14.2 ms, `whisper_loop`: 2.7 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 79.2 ms).
 - **Honest scope note**: Cycle 758 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 63.2% < 90%; not pushed).
 
+
+### Cycle 759 (20261226T171552Z) — Harden `test-audio.ts`, `keys.ts` & `request-signal.ts` Input Bounds and Strict Boolean Abort
+- **Changes**:
+  - `src/lib/mind/voice/test-audio.ts`:
+    - Exported `MAX_TEST_AUDIO_SEARCH_CHARS = 8_192` and `MAX_TEST_AUDIO_PARAM_CHARS = 2_048`.
+    - Bounded `readVoiceTestAudioParam(search, isDev)` before `new URLSearchParams()`, and bounded `resolveVoiceTestAudioUrl(raw)`, `expectedTranscriptForTestAudio(raw)`, and `fetchVoiceTestAudioBlob(raw, ...)` before trimming, lowercasing, or regex scanning.
+    - Tightened `fetchVoiceTestAudioBlob` caller abort pre-check to `safeReadProp<boolean>(parentSignal, "aborted") === true`.
+  - `src/lib/mind/voice/keys.ts`:
+    - Exported `MAX_SECRETS_PATH_CHARS = 4_096` and `MAX_VOICE_API_KEY_CHARS = 1_024`.
+    - Rejected oversized secrets file paths in `readVoiceSecretsFile()` and oversized `XAI_VOICE_API_KEY` / `VOICE_API_KEY` values in both `safeReadEnvString()` and `readVoiceSecretsFile()` before trimming or regex scanning.
+  - `src/lib/mind/voice/request-signal.ts`:
+    - Tightened `readSignalAborted()` from `Boolean(signal.aborted)` to strict `signal.aborted === true` so non-boolean truthy `aborted` values cannot falsely cancel requests.
+  - **Tests**: Added Cycle 759 regression tests in `src/lib/mind/voice/test-audio.test.ts`, `src/lib/mind/voice/keys.test.ts`, and `src/lib/mind/voice/request-signal.test.ts`.
+- **Tests & verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice/test-audio.test.ts src/lib/mind/voice/keys.test.ts src/lib/mind/voice/request-signal.test.ts`: **24 passed** (0 failures, 246.3 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 586.3 ms, `pipecat_ws`: 11.4 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 62.8 ms).
+- **Honest scope note**: Cycle 759 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 63.3% < 90%; not pushed).
+

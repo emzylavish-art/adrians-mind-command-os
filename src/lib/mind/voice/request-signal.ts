@@ -18,7 +18,7 @@ function normalizeTimerMs(raw: number): number {
 function readSignalAborted(signal: AbortSignal | undefined): boolean {
   if (!signal || typeof signal !== "object") return false;
   try {
-    return Boolean(signal.aborted);
+    return signal.aborted === true;
   } catch {
     return false;
   }

@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { readVoiceSecretsFile, resolveVoiceApiKey, voiceKeyConfigured } from "./keys.ts";
+import { MAX_SECRETS_PATH_CHARS, MAX_VOICE_API_KEY_CHARS, readVoiceSecretsFile, resolveVoiceApiKey, voiceKeyConfigured } from "./keys.ts";
 
 describe("voice keys", () => {
   it("reads the box-style secrets file", () => {
@@ -111,6 +111,29 @@ describe("voice keys", () => {
       const shallowPath = join(dir, "within-cap.env");
       writeFileSync(shallowPath, "\n".repeat(20) + "XAI_VOICE_API_KEY=xai-within-cap\n", "utf8");
       assert.equal(readVoiceSecretsFile(shallowPath), "xai-within-cap");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects oversized secret paths and oversized env/file API keys (cycle 759)", () => {
+    const hugePath = "/" + "a".repeat(MAX_SECRETS_PATH_CHARS + 1);
+    assert.equal(readVoiceSecretsFile(hugePath), undefined);
+
+    const dir = mkdtempSync(join(tmpdir(), "voice-keys-759-"));
+    try {
+      const envFile = join(dir, "keys.env");
+      const hugeKey = "xai-" + "k".repeat(MAX_VOICE_API_KEY_CHARS + 1);
+      writeFileSync(
+        envFile,
+        `XAI_VOICE_API_KEY=${hugeKey}\nXAI_VOICE_API_KEY=xai-valid-key-759\n`,
+        "utf8",
+      );
+      assert.equal(readVoiceSecretsFile(envFile), "xai-valid-key-759");
+      assert.equal(
+        resolveVoiceApiKey({ XAI_VOICE_API_KEY: hugeKey, VOICE_API_KEY: hugeKey }, envFile),
+        "xai-valid-key-759",
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

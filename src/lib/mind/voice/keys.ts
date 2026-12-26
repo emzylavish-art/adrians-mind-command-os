@@ -6,6 +6,8 @@ import { readFileSync, statSync } from "node:fs";
 export const XAI_VOICE_SECRETS_PATH = "/home/box/.secrets/xai_voice.env";
 const MAX_SECRETS_FILE_BYTES = 64 * 1024;
 const MAX_SECRETS_LINES = 1024;
+export const MAX_SECRETS_PATH_CHARS = 4_096;
+export const MAX_VOICE_API_KEY_CHARS = 1_024;
 /** Reject controls, whitespace, C1/BiDi, and non-ASCII so Bearer headers never fail ByteString validation. */
 const INVALID_KEY_CHAR_RE = /[^\u0021-\u007e]/;
 const INVALID_PATH_CHAR_RE = /[\u0000-\u001f\u007f]/;
@@ -14,7 +16,8 @@ function safeReadEnvString(env: Record<string, string | undefined> | undefined, 
   if (!env) return "";
   try {
     const val = env[key];
-    return typeof val === "string" ? val.trim() : "";
+    if (typeof val !== "string" || val.length > MAX_VOICE_API_KEY_CHARS) return "";
+    return val.trim();
   } catch {
     return "";
   }
@@ -22,7 +25,7 @@ function safeReadEnvString(env: Record<string, string | undefined> | undefined, 
 
 /** Read `XAI_VOICE_API_KEY=...` from the box secrets file. */
 export function readVoiceSecretsFile(path: string = XAI_VOICE_SECRETS_PATH): string | undefined {
-  if (typeof path !== "string") return undefined;
+  if (typeof path !== "string" || path.length > MAX_SECRETS_PATH_CHARS) return undefined;
   const trimmedPath = path.trim();
   if (!trimmedPath || INVALID_PATH_CHAR_RE.test(trimmedPath)) return undefined;
   let body: string;
@@ -50,7 +53,7 @@ export function readVoiceSecretsFile(path: string = XAI_VOICE_SECRETS_PATH): str
     } else {
       value = value.replace(/\s+#.*$/, "").trim();
     }
-    if (!value || INVALID_KEY_CHAR_RE.test(value)) continue;
+    if (!value || value.length > MAX_VOICE_API_KEY_CHARS || INVALID_KEY_CHAR_RE.test(value)) continue;
     return value;
   }
   return undefined;

@@ -9,6 +9,8 @@ import {
   resampleLinear,
   resolveVoiceTestAudioUrl,
   synthesizeTone,
+  MAX_TEST_AUDIO_PARAM_CHARS,
+  MAX_TEST_AUDIO_SEARCH_CHARS,
 } from "./test-audio.ts";
 
 describe("voice test audio", () => {
@@ -266,5 +268,38 @@ describe("voice test audio", () => {
       }) as unknown as Response) as typeof fetch);
     assert.ok(fetched);
     assert.equal(Object.isFrozen(fetched), true);
+  });
+
+  it("bounds search/param lengths before parsing and requires boolean signal.aborted (cycle 759)", async () => {
+    const hugeSearch = "?voiceTestAudio=hello&pad=" + "a".repeat(MAX_TEST_AUDIO_SEARCH_CHARS);
+    assert.equal(readVoiceTestAudioParam(hugeSearch, true), null);
+
+    const hugeParam = "a".repeat(MAX_TEST_AUDIO_PARAM_CHARS + 1);
+    assert.equal(readVoiceTestAudioParam(`?voiceTestAudio=${hugeParam}`, true), null);
+    assert.equal(resolveVoiceTestAudioUrl(hugeParam), "");
+    assert.equal(expectedTranscriptForTestAudio(hugeParam), null);
+
+    let fetchCalls = 0;
+    const countingFetch = (async () => {
+      fetchCalls += 1;
+      return {
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => new ArrayBuffer(128),
+      } as unknown as Response;
+    }) as typeof fetch;
+
+    assert.equal(await fetchVoiceTestAudioBlob(hugeParam, countingFetch), null);
+    assert.equal(fetchCalls, 0);
+
+    // Non-boolean truthy aborted ("no") must not falsely abort fetch
+    const nonBoolSignal = {
+      aborted: "no",
+      addEventListener() {},
+      removeEventListener() {},
+    } as unknown as AbortSignal;
+    const res = await fetchVoiceTestAudioBlob("hello", countingFetch, { signal: nonBoolSignal });
+    assert.ok(res);
+    assert.equal(fetchCalls, 1);
   });
 });

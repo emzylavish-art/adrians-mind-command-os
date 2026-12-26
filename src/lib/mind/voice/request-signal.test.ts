@@ -291,4 +291,18 @@ describe("createRequestSignal and caller AbortSignal hygiene across voice HTTP h
     handle.cleanup();
     assert.equal(removed, 1, "subsequent cleanup() must be idempotent");
   });
+
+  it("requires strict boolean aborted === true on callerSignal (cycle 759)", () => {
+    const fakeSignal = {
+      aborted: "no",
+      addEventListener() {},
+      removeEventListener() {},
+    } as unknown as AbortSignal;
+    const req = createRequestSignal(5_000, fakeSignal);
+    try {
+      assert.equal(req.signal.aborted, false);
+    } finally {
+      req.cleanup();
+    }
+  });
 });

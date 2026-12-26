@@ -10,6 +10,8 @@ const MAX_WAV_CHANNELS = 16;
 const MAX_WAV_CHUNKS = 1024;
 const MAX_RESAMPLED_SAMPLES = MAX_SAMPLE_RATE * MAX_TONE_SECONDS;
 const MAX_TEST_AUDIO_BYTES = 16 * 1024 * 1024;
+export const MAX_TEST_AUDIO_SEARCH_CHARS = 8_192;
+export const MAX_TEST_AUDIO_PARAM_CHARS = 2_048;
 const URL_CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/;
 const URL_CONTROL_GLOBAL_RE = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
 const URI_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
@@ -40,15 +42,15 @@ export function readVoiceTestAudioParam(
   isDev: boolean,
 ): string | null {
   if (isDev !== true) return null;
-  if (typeof search !== "string" || !search) return null;
+  if (typeof search !== "string" || !search || search.length > MAX_TEST_AUDIO_SEARCH_CHARS) return null;
   const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
   const raw = params.get("voiceTestAudio");
-  if (!raw) return null;
+  if (!raw || raw.length > MAX_TEST_AUDIO_PARAM_CHARS) return null;
   return raw.trim() || null;
 }
 
 export function resolveVoiceTestAudioUrl(raw: string): string {
-  if (typeof raw !== "string") return "";
+  if (typeof raw !== "string" || raw.length > MAX_TEST_AUDIO_PARAM_CHARS) return "";
   const trimmed = raw.trim();
   if (!trimmed) return "";
   if (trimmed === "hello") return "/voice-test/hello.wav";
@@ -207,7 +209,7 @@ export function resampleLinear(input: Float32Array, fromRate: number, toRate: nu
  */
 /** Honest named-clip transcripts shared by dictation + realtime testAudio. */
 export function expectedTranscriptForTestAudio(raw: string | null | undefined): string | null {
-  if (typeof raw !== "string" || !raw) return null;
+  if (typeof raw !== "string" || !raw || raw.length > MAX_TEST_AUDIO_PARAM_CHARS) return null;
   const key = raw.replace(URL_CONTROL_GLOBAL_RE, "").trim().toLowerCase();
   if (!key) return null;
   if (key === "hello") return "hello";
@@ -230,12 +232,12 @@ export async function fetchVoiceTestAudioBlob(
   fetchImpl: typeof fetch = fetch,
   options?: { timeoutMs?: number; signal?: AbortSignal },
 ): Promise<{ blob: Blob; mime: string } | null> {
-  if (typeof raw !== "string" || !raw.trim() || typeof fetchImpl !== "function") return null;
+  if (typeof raw !== "string" || raw.length > MAX_TEST_AUDIO_PARAM_CHARS || !raw.trim() || typeof fetchImpl !== "function") return null;
   let parentSignal: AbortSignal | undefined;
   let rawTimeout: unknown;
   try {
     parentSignal = options?.signal;
-    if (parentSignal?.aborted) return null;
+    if (safeReadProp<boolean>(parentSignal, "aborted") === true) return null;
     rawTimeout = options?.timeoutMs;
   } catch {
     return null;
