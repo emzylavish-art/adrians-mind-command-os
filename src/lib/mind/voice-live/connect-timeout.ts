@@ -5,6 +5,7 @@ export const MINT_TIMEOUT_MS = 10_000;
 export const WS_OPEN_TIMEOUT_MS = 10_000;
 export const MIC_START_TIMEOUT_MS = 8_000;
 export const MAX_TIMEOUT_MS = 2_147_483_647;
+export const MAX_TIMEOUT_MESSAGE_CHARS = 512;
 
 function safeReadProp(obj: unknown, key: string): unknown {
   if (!obj || typeof obj !== "object") return undefined;
@@ -16,10 +17,17 @@ function safeReadProp(obj: unknown, key: string): unknown {
 }
 
 function safeErrorMessage(message: unknown): string {
-  if (typeof message === "string") return message;
+  if (typeof message === "string") {
+    return message.length > MAX_TIMEOUT_MESSAGE_CHARS
+      ? message.slice(0, MAX_TIMEOUT_MESSAGE_CHARS)
+      : message;
+  }
   if (message == null) return "Connect timed out.";
   try {
-    return String(message);
+    const text = String(message);
+    return text.length > MAX_TIMEOUT_MESSAGE_CHARS
+      ? text.slice(0, MAX_TIMEOUT_MESSAGE_CHARS)
+      : text;
   } catch {
     return "Connect timed out.";
   }

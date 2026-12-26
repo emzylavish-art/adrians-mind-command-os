@@ -11,6 +11,8 @@ export const MAX_TEXT_FILE_CHARS = 4_000;
 export const MAX_VIDEO_FRAMES = 8;
 export const VIDEO_SAMPLE_FPS = 1;
 export const SCREEN_FRAME_INTERVAL_MS = 2_000;
+export const MAX_ATTACH_NAME_CHARS = 512;
+export const MAX_ATTACH_MIME_CHARS = 256;
 
 const MAX_STREAM_TRACKS = 64;
 const MAX_ENSURE_LIVE_POLLS = 10_000;
@@ -71,7 +73,7 @@ function safeErrorMessage(err: unknown, fallback: string): string {
 }
 
 function sanitizeAttachmentName(name: unknown): string {
-  if (typeof name !== "string") return "";
+  if (typeof name !== "string" || name.length > MAX_ATTACH_NAME_CHARS) return "";
   return name.replace(CONTROL_AND_BIDI_RE, "").trim();
 }
 
@@ -110,7 +112,10 @@ export function validateAttachment(file: { name: string; type: string; size: num
       error: `That file is too large (${Math.round(size / 1024)} KB). Max is ${Math.round(MAX_ATTACH_BYTES / 1024)} KB.`,
     });
   }
-  const rawMime = typeof rawType === "string" ? rawType.replace(CONTROL_AND_BIDI_RE, "").trim().toLowerCase() : "";
+  const rawMime =
+    typeof rawType === "string" && rawType.length <= MAX_ATTACH_MIME_CHARS
+      ? rawType.replace(CONTROL_AND_BIDI_RE, "").trim().toLowerCase()
+      : "";
   const mime = rawMime.split(";")[0]?.trim() ?? "";
   const safeName = sanitizeAttachmentName(rawName);
   const ext = extOf(safeName || "file");
@@ -199,7 +204,7 @@ export function endFrame(gate: FrameGate): void {
 }
 
 export function revokeUrl(url: string | null | undefined) {
-  if (!url) return;
+  if (typeof url !== "string" || !url) return;
   try {
     URL.revokeObjectURL(url);
   } catch {
@@ -667,7 +672,7 @@ export function dispatchStartSpeak(params: {
 }): StartSpeakResult {
   const active = safeReadProp(params, "active") === true;
   const phase = safeReadProp(params, "phase") as LiveVoicePhase;
-  const dictating = Boolean(safeReadProp(params, "dictating"));
+  const dictating = safeReadProp(params, "dictating") === true;
   const isOverlayMicOpen = safeReadProp(params, "isOverlayMicOpen");
   const stopOverlayMic = safeReadProp(params, "stopOverlayMic");
   const pressMic = safeReadProp(params, "pressMic");
@@ -772,7 +777,7 @@ export async function dispatchVideoAttachment(params: {
   const safeFileName = sanitizeAttachmentName(fileName) || "video.mp4";
   const batch = frames.slice(0, maxFrames);
   let sent = 0;
-  let wasLiveActive = typeof getLiveActive === "function" && Boolean(getLiveActive());
+  let wasLiveActive = typeof getLiveActive === "function" && getLiveActive() === true;
 
   for (let i = 0; i < batch.length; i += 1) {
     if (typeof isCancelled === "function" && isCancelled()) {
@@ -790,7 +795,7 @@ export async function dispatchVideoAttachment(params: {
       await pushFrame(frame, `Video frame from ${safeFileName}`);
     }
     sent += 1;
-    if (typeof getLiveActive === "function" && getLiveActive()) {
+    if (typeof getLiveActive === "function" && getLiveActive() === true) {
       wasLiveActive = true;
     }
   }
@@ -1109,7 +1114,7 @@ export async function runVisionFallback(params: {
     return freezeResult({ status: "cancelled", stage: "before_start" });
   }
 
-  const nativeImage = rawNativeImage !== undefined ? Boolean(rawNativeImage) : REALTIME_NATIVE_INPUT_IMAGE;
+  const nativeImage = rawNativeImage === true;
   if (!getLiveActive()) {
     onNotice?.(
       "Not live yet — starting live voice, then attaching via chat/vision fallback (realtime has no native input_image).",

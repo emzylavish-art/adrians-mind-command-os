@@ -6514,3 +6514,19 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 586.3 ms, `pipecat_ws`: 11.4 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 62.8 ms).
 - **Honest scope note**: Cycle 759 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 63.3% < 90%; not pushed).
 
+### Cycle 760 (20261226T172954Z) — Harden `attachments.ts`, `occupancy.ts` & `connect-timeout.ts` Input Bounds and Strict Boolean Flags
+- **Changes**:
+  - `src/lib/mind/voice-live/attachments.ts`:
+    - Exported `MAX_ATTACH_NAME_CHARS = 512` and `MAX_ATTACH_MIME_CHARS = 256`.
+    - Bounded `sanitizeAttachmentName()` and `validateAttachment()` MIME inputs before regex scanning, trimming, lowercasing, or splitting.
+    - Hardened `revokeUrl()` with a `typeof url !== "string"` guard.
+    - Tightened `dispatchStartSpeak` (`dictating`), `dispatchVideoAttachment` (`getLiveActive()`), and `runVisionFallback` (`realtimeNativeInputImage`) from truthy/`Boolean()` checks to strict `=== true` boolean checks.
+  - `src/lib/mind/voice-live/occupancy.ts`:
+    - Exported `MAX_OCCUPANCY_OWNER_CHARS = 256` and rejected oversized owner strings in `acquireLiveVoiceOccupancy()` and `releaseLiveVoiceOccupancy()` before `.trim()`.
+  - `src/lib/mind/voice-live/connect-timeout.ts`:
+    - Exported `MAX_TIMEOUT_MESSAGE_CHARS = 512` and capped `safeErrorMessage()` output length for both string and stringified object messages.
+  - **Tests**: Added Cycle 760 regression tests in `src/lib/mind/voice-live/attachments.test.ts`, `src/lib/mind/voice-live/occupancy.test.ts`, and `src/lib/mind/voice-live/connect-timeout.test.ts`.
+- **Tests & verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/attachments.test.ts src/lib/mind/voice-live/bar-state.test.ts src/lib/mind/voice-live/connect-timeout.test.ts src/lib/mind/voice-live/occupancy.test.ts`: **45 passed** (0 failures, 194.2 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 440.8 ms, `pipecat_ws`: 12.9 ms, `whisper_loop`: 2.5 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 71.1 ms).
+- **Honest scope note**: Cycle 760 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 63.5% < 90%; not pushed).

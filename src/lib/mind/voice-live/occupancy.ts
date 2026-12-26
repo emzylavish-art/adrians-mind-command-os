@@ -6,6 +6,7 @@ type OccupancyEntry = { listener: () => void };
 
 const MAX_EMIT_DEPTH = 16;
 export const MAX_OCCUPANCY_LISTENERS = 1024;
+export const MAX_OCCUPANCY_OWNER_CHARS = 256;
 
 let liveActive = false;
 let activeOwner: string | null = null;
@@ -47,7 +48,7 @@ export function setLiveVoiceOccupied(next: boolean): void {
 }
 
 export function acquireLiveVoiceOccupancy(owner: string): boolean {
-  if (typeof owner !== "string") return false;
+  if (typeof owner !== "string" || owner.length > MAX_OCCUPANCY_OWNER_CHARS) return false;
   const normalized = owner.trim();
   if (!normalized) return false;
   if (liveActive && activeOwner !== normalized) {
@@ -62,7 +63,7 @@ export function acquireLiveVoiceOccupancy(owner: string): boolean {
 }
 
 export function releaseLiveVoiceOccupancy(owner: string): boolean {
-  if (typeof owner !== "string") return false;
+  if (typeof owner !== "string" || owner.length > MAX_OCCUPANCY_OWNER_CHARS) return false;
   const normalized = owner.trim();
   if (!normalized || !liveActive || activeOwner !== normalized) {
     return false;

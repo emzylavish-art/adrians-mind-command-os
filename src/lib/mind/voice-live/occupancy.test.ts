@@ -6,6 +6,7 @@ import {
   isLiveVoiceOccupied,
   releaseLiveVoiceOccupancy,
   setLiveVoiceOccupied,
+  MAX_OCCUPANCY_OWNER_CHARS,
   subscribeLiveVoiceOccupied,
 } from "./occupancy.ts";
 
@@ -148,5 +149,17 @@ it("enforces strict boolean occupancy and rejects non-string owners (Cycle 673)"
       for (const unsub of unsubs) unsub();
       setLiveVoiceOccupied(false);
     }
+  });
+
+  it("rejects oversized occupancy owner strings before trimming (Cycle 760)", () => {
+    setLiveVoiceOccupied(false);
+    const hugeOwner = "o".repeat(MAX_OCCUPANCY_OWNER_CHARS + 1);
+    assert.equal(acquireLiveVoiceOccupancy(hugeOwner), false);
+    assert.equal(isLiveVoiceOccupied(), false);
+    assert.equal(acquireLiveVoiceOccupancy("voice-bar"), true);
+    assert.equal(releaseLiveVoiceOccupancy(hugeOwner), false);
+    assert.equal(isLiveVoiceOccupied(), true);
+    assert.equal(releaseLiveVoiceOccupancy("voice-bar"), true);
+    assert.equal(isLiveVoiceOccupied(), false);
   });
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ConnectTimeoutError, isAbortError, withTimeout } from "./connect-timeout.ts";
+import {ConnectTimeoutError, isAbortError, withTimeout, MAX_TIMEOUT_MESSAGE_CHARS } from "./connect-timeout.ts";
 
 describe("connect-timeout", () => {
   it("times out a hung promise into ConnectTimeoutError", async () => {
@@ -198,5 +198,13 @@ describe("connect-timeout", () => {
     assert.equal(removeReads, 1);
     assert.equal(addThis, flippingSignal);
     assert.equal(removeThis, flippingSignal);
+  });
+
+  it("bounds oversized ConnectTimeoutError messages from strings and objects (Cycle 760)", () => {
+    const huge = "m".repeat(MAX_TIMEOUT_MESSAGE_CHARS + 128);
+    const err1 = new ConnectTimeoutError("ws", huge);
+    assert.equal(err1.message.length, MAX_TIMEOUT_MESSAGE_CHARS);
+    const err2 = new ConnectTimeoutError("mint", { toString: () => huge } as unknown as string);
+    assert.equal(err2.message.length, MAX_TIMEOUT_MESSAGE_CHARS);
   });
 });

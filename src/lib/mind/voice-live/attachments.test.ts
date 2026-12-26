@@ -18,6 +18,8 @@ import {
   dispatchVisionAttachment,
   endFrame,
   extOf,
+  MAX_ATTACH_MIME_CHARS,
+  MAX_ATTACH_NAME_CHARS,
   REALTIME_NATIVE_INPUT_IMAGE,
   runVisionFallback,
   validateAttachment,
@@ -1674,5 +1676,67 @@ describe("live-voice attachments", () => {
     });
     assert.equal(visionRes.status, "cancelled");
     assert.equal(Object.isFrozen(visionRes), true);
+  });
+
+  it("bounds attachment name/MIME inputs and enforces strict boolean flags (Cycle 760)", async () => {
+    const hugeName = "a".repeat(MAX_ATTACH_NAME_CHARS + 16) + ".jpg";
+    assert.equal(extOf(hugeName), "");
+    const hugeNamePhoto = validateAttachment({ name: hugeName, type: "image/jpeg", size: 128 }, "photo");
+    assert.equal(hugeNamePhoto.ok, true);
+    if (hugeNamePhoto.ok) {
+      assert.equal(hugeNamePhoto.name, "photo.jpg");
+    }
+
+    const hugeMime = "image/" + "x".repeat(MAX_ATTACH_MIME_CHARS + 16);
+    const hugeMimeRes = validateAttachment({ name: "noext", type: hugeMime, size: 128 }, "photo");
+    assert.equal(hugeMimeRes.ok, false);
+
+    // Non-boolean truthy dictating must NOT trigger stopOverlayMic
+    let stoppedOverlay = 0;
+    let startedMic = 0;
+    const speakRes = dispatchStartSpeak({
+      active: false,
+      phase: "idle",
+      dictating: "false" as unknown as boolean,
+      stopOverlayMic: () => {
+        stoppedOverlay += 1;
+      },
+      pressMic: () => {
+        startedMic += 1;
+      },
+    });
+    assert.equal(speakRes.action, "started");
+    assert.equal(stoppedOverlay, 0);
+    assert.equal(startedMic, 1);
+
+    // Non-boolean truthy realtimeNativeInputImage must NOT suppress fallback notice
+    const notices: string[] = [];
+    const visionRes = await runVisionFallback({
+      jpegBase64: "abc",
+      caption: "look",
+      isCancelled: () => false,
+      getLiveActive: () => true,
+      ensureLive: async () => ({ ok: true, status: "already_ready", phase: "listening", started: false }),
+      analyzeImage: async () => "desk",
+      sendText: () => true,
+      onNotice: (m) => notices.push(m),
+      realtimeNativeInputImage: "true" as unknown as boolean,
+    });
+    assert.equal(visionRes.status, "dispatched");
+    assert.equal(notices.some((n) => n.includes("Realtime ignores input_image")), true);
+
+    // Non-boolean truthy getLiveActive in dispatchVideoAttachment must NOT count as live-active
+    let pushed = 0;
+    const vidRes = await dispatchVideoAttachment({
+      frames: ["f1", "f2"],
+      fileName: "clip.mp4",
+      isCancelled: () => false,
+      getLiveActive: () => "yes" as unknown as boolean,
+      pushFrame: async () => {
+        pushed += 1;
+      },
+    });
+    assert.equal(vidRes.aborted, false);
+    assert.equal(pushed, 2);
   });
 });
