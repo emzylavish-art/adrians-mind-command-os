@@ -4697,3 +4697,81 @@ def test_cycle712_serializer_bounds_and_callback_isolation():
         assert fwd._pending == [{"type": "pipeline.mode", "mode": "pipecat"}]
 
     asyncio.run(_run())
+
+
+def test_cycle717_ws_server_defaults_playback_bounds_and_reset_isolation():
+    """Cycle 717: HANDS_FREE_ECHO_DEFAULTS is immutable, BotSpeechMonitor clamps runaway
+    playback durations/lookahead, and reset_vad_processor isolates volume_tracker failures
+    so model.reset_states() and window counters still reset."""
+    import ws_server as ws_mod
+    from pipecat.audio.vad.vad_analyzer import VADState
+
+    # 1. HANDS_FREE_ECHO_DEFAULTS is read-only
+    try:
+        ws_mod.HANDS_FREE_ECHO_DEFAULTS["VS_ECHO_GUARD"] = "corrupted"  # type: ignore[index]
+        raise AssertionError("expected TypeError mutating HANDS_FREE_ECHO_DEFAULTS")
+    except TypeError:
+        pass
+
+    # 2. BotSpeechMonitor clamps runaway audio durations and lookahead window
+    now = [100.0]
+    mon = ws_mod.BotSpeechMonitor(clock=lambda: now[0])
+    huge_frame = OutputAudioRawFrame(audio=b"\x00\x01" * 500_000, sample_rate=1, num_channels=1)
+    assert mon.on_frame(huge_frame) is True
+    assert mon._play_end <= now[0] + ws_mod._MAX_PLAY_DURATION_S + 1e-6
+    for _ in range(10):
+        mon.on_frame(huge_frame)
+    assert mon._play_end <= now[0] + ws_mod._MAX_PLAY_AHEAD_S + 1e-6
+    mon.speaking = False
+    mon.on_wire_audio_out(10**9, sample_rate=1)
+    assert mon._play_end <= now[0] + ws_mod._MAX_PLAY_AHEAD_S + 1e-6
+    now[0] += ws_mod._MAX_PLAY_AHEAD_S + 1.0
+    assert mon.speaking is False
+
+    # 3. reset_vad_processor isolates volume_tracker.reset() failure so model & counters still reset
+    async def _run():
+        model_reset_calls = 0
+
+        class _BoomVolTracker:
+            def reset(self):
+                raise RuntimeError("vt-boom")
+
+        class _GoodModel:
+            def reset_states(self):
+                nonlocal model_reset_calls
+                model_reset_calls += 1
+
+        class _FakeAna:
+            _vad_buffer = b"abc"
+            _vad_state = VADState.SPEAKING
+            _vad_starting_count = 3
+            _vad_stopping_count = 2
+            _prev_volume = 0.9
+            _volume_tracker = _BoomVolTracker()
+            _model = _GoodModel()
+            _windows_since_reset = 42
+            _low_confidence_windows = 7
+            _executor = None
+
+        class _FakeCtrl:
+            _vad_analyzer = _FakeAna()
+            _vad_state = VADState.SPEAKING
+            _speech_activity_time = 9.0
+            _last_audio_time = 0.0
+
+        class _FakeVad:
+            _vad_controller = _FakeCtrl()
+
+        vad = _FakeVad()
+        try:
+            await ws_mod.reset_vad_processor(vad)
+            raise AssertionError("expected RuntimeError from _BoomVolTracker.reset")
+        except RuntimeError as exc:
+            assert "vt-boom" in str(exc)
+
+        assert model_reset_calls == 1
+        assert vad._vad_controller._vad_analyzer._windows_since_reset == 0
+        assert vad._vad_controller._vad_analyzer._low_confidence_windows == 0
+        assert vad._vad_controller._vad_state == VADState.QUIET
+
+    asyncio.run(_run())

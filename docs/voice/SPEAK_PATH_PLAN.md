@@ -5774,3 +5774,19 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 403.7 ms, `pipecat_ws`: 19.8 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.7 ms, `whisper_loop_fast`: 48.4 ms).
 - **Honest scope note**: Cycle 716 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 55.3% < 90%; not pushed).
 
+
+### Cycle 717 — Harden `server/whisper_loop/loop_profile.py` & `server/pipecat/ws_server.py` Immutability, Playback Bounds & Reset Isolation (2026-12-26)
+- **Changes**:
+  - `server/whisper_loop/loop_profile.py`:
+    - Froze `PROFILES` and its inner profile maps with `types.MappingProxyType` to prevent accidental runtime mutation.
+    - Added `_MAX_NAME_CHARS = 256` and `_MAX_VALUE_CHARS = 4096`: rejected NUL bytes and oversized setting names, validated `fallback` is a `str` (`TypeError` otherwise), and clamped oversized `os.environ` values to `_MAX_VALUE_CHARS`.
+  - `server/pipecat/ws_server.py`:
+    - Froze `HANDS_FREE_ECHO_DEFAULTS` with `types.MappingProxyType`.
+    - Added `_MAX_PLAY_DURATION_S = 60.0` and `_MAX_PLAY_AHEAD_S = 120.0` to `BotSpeechMonitor`, clamping per-frame and wire-out durations and total lookahead so malformed/oversized audio frames or tiny sample rates cannot wedge `speaking=True`.
+    - Isolated `_volume_tracker.reset()` and `_model.reset_states()` inside `reset_vad_processor()` so a failing volume tracker never skips ONNX model state reset or window counter zeroing (while still propagating the first error).
+    - Isolated `EchoCancelIn` / `PlaybackRef` calls inside serializer `_on_audio_out`, `_on_interruption`, and `_on_wire_config` hooks with `try ... finally` so `BotSpeechMonitor` and `AcousticBargeIn` always update cleanly.
+  - Unit tests: Added Cycle 717 tests in `server/whisper_loop/test_loop_profile.py` and `server/pipecat/test_ws_server.py`.
+- **Tests & verification**:
+  - `server/pipecat/.venv/bin/python -m pytest server/whisper_loop/test_loop_profile.py server/pipecat -q`: **93 passed** (0 failures, 50.51 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 395.4 ms, `pipecat_ws`: 10.0 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 46.1 ms).
+- **Honest scope note**: Cycle 717 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 55.4% < 90%; not pushed).

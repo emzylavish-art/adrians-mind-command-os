@@ -7,19 +7,35 @@ three off. An explicitly set individual variable always wins over the profile.
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
+from types import MappingProxyType
 
-PROFILES = {
-    "default": {},
-    "fast": {"VS_WHISPER_PREFIX": "1", "VS_WHISPER_CHUNK": "auto", "VS_LLM_STRIP_END": "1"},
-}
+_MAX_NAME_CHARS = 256
+_MAX_VALUE_CHARS = 4096
+
+PROFILES: Mapping[str, Mapping[str, str]] = MappingProxyType(
+    {
+        "default": MappingProxyType({}),
+        "fast": MappingProxyType(
+            {"VS_WHISPER_PREFIX": "1", "VS_WHISPER_CHUNK": "auto", "VS_LLM_STRIP_END": "1"}
+        ),
+    }
+)
 
 
 def setting(name: str, fallback: str = "") -> str:
     if not isinstance(name, str) or not name.strip():
         raise ValueError(f"setting name must be a non-empty string, got {name!r}")
+    if "\x00" in name:
+        raise ValueError("setting name must not contain NUL bytes")
     key = name.strip()
+    if len(key) > _MAX_NAME_CHARS:
+        raise ValueError(f"setting name too long ({len(key)} > {_MAX_NAME_CHARS})")
+    if not isinstance(fallback, str):
+        raise TypeError(f"fallback must be a str, got {type(fallback).__name__}")
     if key in os.environ:
-        return os.environ[key]
+        val = os.environ[key]
+        return val[:_MAX_VALUE_CHARS] if len(val) > _MAX_VALUE_CHARS else val
     raw_prof = os.environ.get("VS_WHISPER_LOOP_PROFILE")
     prof = raw_prof.strip().lower() if isinstance(raw_prof, str) else ""
     if not prof:

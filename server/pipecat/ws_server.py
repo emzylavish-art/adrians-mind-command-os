@@ -32,7 +32,8 @@ import os
 import sys
 import time
 from pathlib import Path
-from collections.abc import MutableMapping
+from collections.abc import Mapping, MutableMapping
+from types import MappingProxyType
 from typing import Any, Callable, List
 
 import numpy as np
@@ -574,6 +575,10 @@ class SpeakStateForwarder(FrameProcessor):
         await self._flush()
 
 
+_MAX_PLAY_DURATION_S = 60.0
+_MAX_PLAY_AHEAD_S = 120.0
+
+
 class BotSpeechMonitor:
     """Tracks active bot synthesis AND real-time paced playback window for AcousticBargeIn.
 
@@ -642,7 +647,8 @@ class BotSpeechMonitor:
                 ch = raw_ch if _is_pos_int(raw_ch) else 1
                 dur_s = nbytes / float(2 * sr * ch)
                 if math.isfinite(dur_s) and dur_s > 0.0:
-                    next_end = max(self._play_end, now) + dur_s
+                    dur_s = min(dur_s, _MAX_PLAY_DURATION_S)
+                    next_end = min(max(self._play_end, now) + dur_s, now + _MAX_PLAY_AHEAD_S)
                     if math.isfinite(next_end):
                         self._play_end = next_end
         elif isinstance(frame, TTSStoppedFrame):
@@ -661,10 +667,11 @@ class BotSpeechMonitor:
         sr = sample_rate if _is_pos_int(sample_rate) else 16000
         dur_s = n_bytes / float(2 * sr)
         if math.isfinite(dur_s) and dur_s > 0.0:
+            dur_s = min(dur_s, _MAX_PLAY_DURATION_S)
             now = _safe_clock(self._clock)
-            next_end = now + dur_s + 0.05
+            next_end = min(now + dur_s + 0.05, now + _MAX_PLAY_AHEAD_S)
             if math.isfinite(next_end):
-                self._play_end = max(self._play_end, next_end)
+                self._play_end = min(max(self._play_end, next_end), now + _MAX_PLAY_AHEAD_S)
 
 
 class BotSpeechTap(FrameProcessor):
@@ -848,7 +855,7 @@ def build_ws_transport(
 # Verified hands-free full-duplex MDF EchoCancelIn defaults (Cycle 146-147):
 # 0 false acoustic barge-ins + sub-1s Turn-2 V2V across 16 kHz / 8 kHz narrowband,
 # -12 dB and louder -6 dB RT60=400 ms reverb, and simulated 4G jitter/packet-drop.
-HANDS_FREE_ECHO_DEFAULTS: dict[str, str] = {
+HANDS_FREE_ECHO_DEFAULTS: Mapping[str, str] = MappingProxyType({
     "VS_ECHO_GUARD": "mdf",
     "VS_ECHO_TAPS_MS": "480",
     "VS_ECHO_MAXLAG_MS": "360",
@@ -874,7 +881,7 @@ HANDS_FREE_ECHO_DEFAULTS: dict[str, str] = {
     "VS_ACOUSTIC_FAST_DT_FRAMES": "4",
     "VS_ACOUSTIC_FAST_DT_MIN_RMS": "3500",
     "VS_VAD_STOP_SECS": "0.3",
-}
+})
 
 
 def apply_hands_free_echo_defaults(env: MutableMapping[str, str] | None = None) -> dict[str, str]:
@@ -912,16 +919,26 @@ async def reset_vad_processor(vad_proc: Any) -> None:
         ana._vad_starting_count = 0
         ana._vad_stopping_count = 0
         ana._prev_volume = 0.0
+        first_err: BaseException | None = None
         vt = getattr(ana, "_volume_tracker", None)
         if vt is not None and hasattr(vt, "reset"):
-            vt.reset()
+            try:
+                vt.reset()
+            except BaseException as exc:
+                first_err = exc
         model = getattr(ana, "_model", None)
         if model is not None and hasattr(model, "reset_states"):
-            model.reset_states()
+            try:
+                model.reset_states()
+            except BaseException as exc:
+                if first_err is None:
+                    first_err = exc
         if hasattr(ana, "_windows_since_reset"):
             ana._windows_since_reset = 0
         if hasattr(ana, "_low_confidence_windows"):
             ana._low_confidence_windows = 0
+        if first_err is not None:
+            raise first_err
 
     executor = getattr(ana, "_executor", None) if ana is not None else None
     try:
@@ -1090,27 +1107,33 @@ def build_ws_processors(
                             _ref.cut() if isinstance(f, (InterruptionFrame, CancelFrame, EndFrame)) else None
                         )
                 def _on_audio_out(raw: bytes, sr: int, _ref=ec_proc.ref, _mon=monitor) -> None:
-                    _ref.write(raw, sr)
-                    if _mon is not None:
-                        _mon.on_wire_audio_out(len(raw), sr)
+                    try:
+                        _ref.write(raw, sr)
+                    finally:
+                        if _mon is not None:
+                            _mon.on_wire_audio_out(len(raw), sr)
 
                 def _on_interruption(_ref=ec_proc.ref, _mon=monitor) -> None:
-                    _ref.cut()
-                    if _mon is not None:
-                        _mon.speaking = False
+                    try:
+                        _ref.cut()
+                    finally:
+                        if _mon is not None:
+                            _mon.speaking = False
 
                 ser.on_audio_out = _on_audio_out
                 ser.on_interruption = _on_interruption
 
                 def _on_wire_config(_sr: int, _ec=ec_proc, _bi=bargein_proc, _mon=monitor) -> None:
-                    if hasattr(_ec, "reset"):
-                        _ec.reset(clear_ref=True)
-                    else:
-                        _ec.ref.cut()
-                    if _mon is not None:
-                        _mon.speaking = False
-                    if _bi is not None and hasattr(_bi, "reset"):
-                        _bi.reset()
+                    try:
+                        if hasattr(_ec, "reset"):
+                            _ec.reset(clear_ref=True)
+                        else:
+                            _ec.ref.cut()
+                    finally:
+                        if _mon is not None:
+                            _mon.speaking = False
+                        if _bi is not None and hasattr(_bi, "reset"):
+                            _bi.reset()
 
                 ser.on_wire_config = _on_wire_config
             elif isinstance(ser, RawPcmSpeakSerializer) and monitor is not None:

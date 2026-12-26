@@ -61,3 +61,28 @@ def test_cycle557_setting_strips_name_whitespace(monkeypatch):
     assert setting("  VS_WHISPER_PREFIX  ") == "1"
     monkeypatch.setenv("VS_WHISPER_PREFIX", "0")
     assert setting("  VS_WHISPER_PREFIX  ") == "0"
+
+
+def test_cycle717_profiles_immutable_and_setting_bounds(monkeypatch):
+    from loop_profile import PROFILES, _MAX_NAME_CHARS, _MAX_VALUE_CHARS
+
+    # PROFILES and its inner maps are read-only
+    with pytest.raises(TypeError):
+        PROFILES["custom"] = {}  # type: ignore[index]
+    with pytest.raises(TypeError):
+        PROFILES["fast"]["VS_WHISPER_PREFIX"] = "0"  # type: ignore[index]
+
+    # NUL byte or overly long setting names rejected
+    with pytest.raises(ValueError):
+        setting("VS_WHISPER\x00_PREFIX")
+    with pytest.raises(ValueError):
+        setting("A" * (_MAX_NAME_CHARS + 1))
+
+    # Non-str fallback rejected
+    with pytest.raises(TypeError):
+        setting("VS_WHISPER_PREFIX", 123)  # type: ignore[arg-type]
+
+    # Oversized environment values are bounded
+    monkeypatch.setenv("VS_WHISPER_PREFIX", "x" * (_MAX_VALUE_CHARS + 500))
+    got = setting("VS_WHISPER_PREFIX")
+    assert len(got) == _MAX_VALUE_CHARS and got == "x" * _MAX_VALUE_CHARS
