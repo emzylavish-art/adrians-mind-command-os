@@ -6,6 +6,22 @@ export type MicPreflightResult =
   | { ok: true }
   | { ok: false; error: string; code: "unavailable" | "no_device" | "denied" | "not_found" | "not_readable" | "other" };
 
+const MAX_ENUMERATED_DEVICES = 256;
+const MAX_STREAM_TRACKS = 64;
+
+function freezeResult<T extends MicPreflightResult>(res: T): T {
+  return Object.freeze(res);
+}
+
+function safeReadProp<T>(obj: unknown, key: string): T | undefined {
+  if (!obj || typeof obj !== "object") return undefined;
+  try {
+    return (obj as Record<string, unknown>)[key] as T | undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function safeReadNavigatorMediaDevices(): MediaDevices | undefined {
   try {
     return typeof navigator !== "undefined" ? navigator.mediaDevices : undefined;
@@ -49,17 +65,22 @@ function extractErrorMessage(caught: unknown): string {
 }
 
 function stopStreamTracks(stream: MediaStream | null | undefined): void {
-  if (!stream || typeof stream !== "object" || typeof stream.getTracks !== "function") return;
-  let tracks: MediaStreamTrack[];
+  const getTracks = safeReadProp<unknown>(stream, "getTracks");
+  if (typeof getTracks !== "function") return;
+  let tracks: unknown;
   try {
-    tracks = stream.getTracks();
+    tracks = (getTracks as (this: MediaStream) => MediaStreamTrack[]).call(stream as MediaStream);
   } catch {
     return;
   }
   if (!Array.isArray(tracks)) return;
-  for (const track of tracks) {
+  const limit = Math.min(tracks.length, MAX_STREAM_TRACKS);
+  for (let i = 0; i < limit; i++) {
+    const track = tracks[i];
+    const stop = safeReadProp<unknown>(track, "stop");
+    if (typeof stop !== "function") continue;
     try {
-      track?.stop?.();
+      (stop as (this: MediaStreamTrack) => void).call(track as MediaStreamTrack);
     } catch {
       // Continue stopping remaining tracks.
     }
@@ -74,15 +95,20 @@ export async function hasAudioInputDevice(
       ? enumerateDevices
       : () => {
           const mediaDevices = safeReadNavigatorMediaDevices();
-          if (!mediaDevices || typeof mediaDevices.enumerateDevices !== "function") {
+          const nativeEnumerate = safeReadProp<unknown>(mediaDevices, "enumerateDevices");
+          if (typeof nativeEnumerate !== "function") {
             return Promise.resolve([] as MediaDeviceInfo[]);
           }
-          return mediaDevices.enumerateDevices();
+          return (nativeEnumerate as (this: MediaDevices) => Promise<MediaDeviceInfo[]>).call(
+            mediaDevices as MediaDevices,
+          );
         };
   try {
     const devices = await enumerate();
     if (!Array.isArray(devices)) return false;
-    for (const d of devices) {
+    const limit = Math.min(devices.length, MAX_ENUMERATED_DEVICES);
+    for (let i = 0; i < limit; i++) {
+      const d = devices[i];
       if (!d || typeof d !== "object") continue;
       try {
         if (d.kind === "audioinput") return true;
@@ -105,35 +131,35 @@ export function mapGetUserMediaError(caught: unknown): MicPreflightResult {
     name === "SecurityError" ||
     /permission|notallowed|denied/i.test(message)
   ) {
-    return {
+    return freezeResult({
       ok: false,
       code: "denied",
       error: "Microphone permission was denied. Allow mic access in the browser, then Retry.",
-    };
+    });
   }
   if (
     name === "NotFoundError" ||
     name === "DevicesNotFoundError" ||
     /notfound|no device|requested device not found/i.test(message)
   ) {
-    return {
+    return freezeResult({
       ok: false,
       code: "not_found",
       error: "No microphone found. Connect a mic (or use ?voiceTestAudio=hello in local preview), then Retry.",
-    };
+    });
   }
   if (
     name === "NotReadableError" ||
     name === "TrackStartError" ||
     /notreadable|track.*start|could not start/i.test(message)
   ) {
-    return {
+    return freezeResult({
       ok: false,
       code: "not_readable",
       error: "Microphone is busy or unreadable. Close other apps using the mic, then Retry.",
-    };
+    });
   }
-  return { ok: false, code: "other", error: message || "Microphone could not be opened." };
+  return freezeResult({ ok: false, code: "other", error: message || "Microphone could not be opened." });
 }
 
 const PROBE_ABORTED = Symbol("probe_aborted");
@@ -141,22 +167,29 @@ const PROBE_ABORTED = Symbol("probe_aborted");
 function raceWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T | typeof PROBE_ABORTED> {
   if (!signal || typeof signal !== "object") return promise;
   if (isSignalAborted(signal)) return Promise.resolve(PROBE_ABORTED);
-  if (typeof signal.addEventListener !== "function") return promise;
+  const addListener = safeReadProp<unknown>(signal, "addEventListener");
+  if (typeof addListener !== "function") return promise;
   let onAbort: (() => void) | null = null;
   const abortPromise = new Promise<typeof PROBE_ABORTED>((resolve) => {
     onAbort = () => resolve(PROBE_ABORTED);
     try {
-      signal.addEventListener("abort", onAbort, { once: true });
+      (addListener as AbortSignal["addEventListener"]).call(signal, "abort", onAbort, { once: true });
+      if (isSignalAborted(signal)) {
+        resolve(PROBE_ABORTED);
+      }
     } catch {
       onAbort = null;
     }
   });
   return Promise.race([promise, abortPromise]).finally(() => {
-    if (onAbort && typeof signal.removeEventListener === "function") {
-      try {
-        signal.removeEventListener("abort", onAbort);
-      } catch {
-        // Ignore hostile removeEventListener.
+    if (onAbort) {
+      const removeListener = safeReadProp<unknown>(signal, "removeEventListener");
+      if (typeof removeListener === "function") {
+        try {
+          (removeListener as AbortSignal["removeEventListener"]).call(signal, "abort", onAbort);
+        } catch {
+          // Ignore hostile removeEventListener.
+        }
       }
       onAbort = null;
     }
@@ -172,30 +205,45 @@ export async function probeMicrophone(options?: {
   getUserMedia?: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
   signal?: AbortSignal;
 }): Promise<MicPreflightResult> {
-  const opts = options && typeof options === "object" ? options : undefined;
-  const signal = opts?.signal;
+  const signal = safeReadProp<AbortSignal>(options, "signal");
   if (isSignalAborted(signal)) {
-    return { ok: false, code: "other", error: "Microphone check was cancelled." };
+    return freezeResult({ ok: false, code: "other", error: "Microphone check was cancelled." });
   }
   const mediaDevices = safeReadNavigatorMediaDevices();
-  const customGetUserMedia = typeof opts?.getUserMedia === "function" ? opts.getUserMedia : undefined;
-  if (!customGetUserMedia && (!mediaDevices || typeof mediaDevices.getUserMedia !== "function")) {
-    return { ok: false, code: "unavailable", error: "Microphone access is not available in this browser." };
+  const rawCustomGetUserMedia = safeReadProp<unknown>(options, "getUserMedia");
+  const customGetUserMedia =
+    typeof rawCustomGetUserMedia === "function"
+      ? (rawCustomGetUserMedia as (constraints: MediaStreamConstraints) => Promise<MediaStream>)
+      : undefined;
+  const nativeGetUserMedia = !customGetUserMedia ? safeReadProp<unknown>(mediaDevices, "getUserMedia") : undefined;
+  if (!customGetUserMedia && typeof nativeGetUserMedia !== "function") {
+    return freezeResult({
+      ok: false,
+      code: "unavailable",
+      error: "Microphone access is not available in this browser.",
+    });
   }
-  const hasInput = await raceWithSignal(hasAudioInputDevice(opts?.enumerateDevices), signal);
+  const rawEnumerate = safeReadProp<unknown>(options, "enumerateDevices");
+  const enumerateDevices =
+    typeof rawEnumerate === "function" ? (rawEnumerate as () => Promise<MediaDeviceInfo[]>) : undefined;
+  const hasInput = await raceWithSignal(hasAudioInputDevice(enumerateDevices), signal);
   if (hasInput === PROBE_ABORTED || isSignalAborted(signal)) {
-    return { ok: false, code: "other", error: "Microphone check was cancelled." };
+    return freezeResult({ ok: false, code: "other", error: "Microphone check was cancelled." });
   }
   if (!hasInput) {
-    return {
+    return freezeResult({
       ok: false,
       code: "no_device",
       error: "No microphone found. Connect a mic (or use ?voiceTestAudio=hello in local preview), then Retry.",
-    };
+    });
   }
   const getUserMedia =
     customGetUserMedia ??
-    ((constraints: MediaStreamConstraints) => mediaDevices!.getUserMedia(constraints));
+    ((constraints: MediaStreamConstraints) =>
+      (nativeGetUserMedia as (this: MediaDevices, c: MediaStreamConstraints) => Promise<MediaStream>).call(
+        mediaDevices as MediaDevices,
+        constraints,
+      ));
   const streamPromise = Promise.resolve().then(() => getUserMedia({ audio: true, video: false }));
   // Ensure any late-resolving stream after abort still has its tracks stopped immediately.
   void streamPromise.then(
@@ -208,16 +256,16 @@ export async function probeMicrophone(options?: {
     const stream = await raceWithSignal(streamPromise, signal);
     if (stream === PROBE_ABORTED || isSignalAborted(signal)) {
       if (stream !== PROBE_ABORTED) stopStreamTracks(stream);
-      return { ok: false, code: "other", error: "Microphone check was cancelled." };
+      return freezeResult({ ok: false, code: "other", error: "Microphone check was cancelled." });
     }
     if (!stream || typeof stream !== "object") {
-      return { ok: false, code: "other", error: "Microphone returned no audio stream." };
+      return freezeResult({ ok: false, code: "other", error: "Microphone returned no audio stream." });
     }
     stopStreamTracks(stream);
-    return { ok: true };
+    return freezeResult({ ok: true });
   } catch (caught) {
     if (isSignalAborted(signal)) {
-      return { ok: false, code: "other", error: "Microphone check was cancelled." };
+      return freezeResult({ ok: false, code: "other", error: "Microphone check was cancelled." });
     }
     return mapGetUserMediaError(caught);
   }

@@ -12,7 +12,7 @@ const CONTROL_CHARS_RE =
 const STRICT_BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 
 /** Base types only; parameters (e.g. codecs=) are stripped before matching. */
-export const ALLOWED_AUDIO_MIME_BASES = [
+export const ALLOWED_AUDIO_MIME_BASES = Object.freeze([
   "audio/webm",
   "audio/wav",
   "audio/wave",
@@ -23,11 +23,15 @@ export const ALLOWED_AUDIO_MIME_BASES = [
   "audio/mp4",
   "audio/m4a",
   "audio/x-m4a",
-] as const;
+] as const);
 
 export type VoiceInputOk<T> = { ok: true } & T;
 export type VoiceInputErr = { ok: false; error: string };
 export type VoiceInputResult<T> = VoiceInputOk<T> | VoiceInputErr;
+
+function freezeResult<T>(res: VoiceInputResult<T>): VoiceInputResult<T> {
+  return Object.freeze(res);
+}
 
 function sliceWithoutSplitSurrogate(text: string, max: number): string {
   if (max <= 0) return "";
@@ -40,7 +44,7 @@ function sliceWithoutSplitSurrogate(text: string, max: number): string {
 
 export function audioMimeBase(mime: string): string {
   if (typeof mime !== "string") return "";
-  return mime.trim().toLowerCase().split(";", 1)[0]!.trim();
+  return mime.replace(CONTROL_CHARS_RE, "").trim().toLowerCase().split(";", 1)[0]!.trim();
 }
 
 export function isAllowedAudioMime(mime: unknown): mime is string {
@@ -81,15 +85,15 @@ export function sanitizeAudioFilename(filename: unknown, mimeFallback: string): 
 
 export function validateSpeakTextInput(text: unknown): VoiceInputResult<{ text: string }> {
   if (typeof text !== "string") {
-    return { ok: false, error: "Nothing to read. Text must be a short string." };
+    return freezeResult({ ok: false, error: "Nothing to read. Text must be a short string." });
   }
   if (text.length > SPEAK_TEXT_HARD_MAX) {
-    return { ok: false, error: "Text is too long to read aloud. Nothing was played." };
+    return freezeResult({ ok: false, error: "Text is too long to read aloud. Nothing was played." });
   }
   const cleaned = text.replace(CONTROL_CHARS_RE, "").trim();
   const clamped = sliceWithoutSplitSurrogate(cleaned, SPEAK_TEXT_SEND_MAX).trim();
-  if (!clamped) return { ok: false, error: "Nothing to read." };
-  return { ok: true, text: clamped };
+  if (!clamped) return freezeResult({ ok: false, error: "Nothing to read." });
+  return freezeResult({ ok: true, text: clamped });
 }
 
 export function validateTranscribeAudioInput(input: unknown): VoiceInputResult<{
@@ -98,7 +102,7 @@ export function validateTranscribeAudioInput(input: unknown): VoiceInputResult<{
   filename: string;
 }> {
   if (input === null || typeof input !== "object" || Array.isArray(input)) {
-    return { ok: false, error: "No audio was recorded. Nothing was transcribed." };
+    return freezeResult({ ok: false, error: "No audio was recorded. Nothing was transcribed." });
   }
   let audioBase64Val: unknown;
   let mimeVal: unknown;
@@ -109,42 +113,42 @@ export function validateTranscribeAudioInput(input: unknown): VoiceInputResult<{
     mimeVal = data.mime;
     filenameVal = data.filename;
   } catch {
-    return { ok: false, error: "Recorded audio could not be read." };
+    return freezeResult({ ok: false, error: "Recorded audio could not be read." });
   }
   if (typeof audioBase64Val !== "string") {
-    return { ok: false, error: "Recorded audio was not a string. Nothing was transcribed." };
+    return freezeResult({ ok: false, error: "Recorded audio was not a string. Nothing was transcribed." });
   }
   // Cap encoded length BEFORE any trim/decode so huge payloads never hit Buffer.from.
   if (audioBase64Val.length > MAX_AUDIO_BASE64_CHARS) {
-    return { ok: false, error: "Recorded audio was too large. Nothing was transcribed." };
+    return freezeResult({ ok: false, error: "Recorded audio was too large. Nothing was transcribed." });
   }
   const raw = audioBase64Val.trim();
-  if (!raw) return { ok: false, error: "No audio was recorded. Nothing was transcribed." };
+  if (!raw) return freezeResult({ ok: false, error: "No audio was recorded. Nothing was transcribed." });
   if (raw.length > MAX_AUDIO_BASE64_CHARS) {
-    return { ok: false, error: "Recorded audio was too large. Nothing was transcribed." };
+    return freezeResult({ ok: false, error: "Recorded audio was too large. Nothing was transcribed." });
   }
 
   let mime = "audio/webm";
   if (mimeVal !== undefined && mimeVal !== null && mimeVal !== "") {
     if (!isAllowedAudioMime(mimeVal)) {
-      return {
+      return freezeResult({
         ok: false,
         error: "That audio type is not supported. Use webm, wav, ogg, mpeg, or mp4. Nothing was transcribed.",
-      };
+      });
     }
     mime = audioMimeBase(mimeVal);
   }
 
   const filename = sanitizeAudioFilename(filenameVal, mime);
-  return { ok: true, audioBase64: raw, mime, filename };
+  return freezeResult({ ok: true, audioBase64: raw, mime, filename });
 }
 
 export function decodeAudioBase64(audioBase64: string): VoiceInputResult<{ bytes: Buffer }> {
   if (typeof audioBase64 !== "string") {
-    return { ok: false, error: "Recorded audio was not a string. Nothing was transcribed." };
+    return freezeResult({ ok: false, error: "Recorded audio was not a string. Nothing was transcribed." });
   }
   if (audioBase64.length > MAX_AUDIO_BASE64_CHARS) {
-    return { ok: false, error: "Recorded audio was too large. Nothing was transcribed." };
+    return freezeResult({ ok: false, error: "Recorded audio was too large. Nothing was transcribed." });
   }
   const compact = audioBase64.replace(/\s+/g, "");
   if (
@@ -153,16 +157,16 @@ export function decodeAudioBase64(audioBase64: string): VoiceInputResult<{ bytes
     (compact.includes("=") && compact.length % 4 !== 0) ||
     !STRICT_BASE64_RE.test(compact)
   ) {
-    return { ok: false, error: "Recorded audio could not be read." };
+    return freezeResult({ ok: false, error: "Recorded audio could not be read." });
   }
   let bytes: Buffer;
   try {
     bytes = Buffer.from(compact, "base64");
   } catch {
-    return { ok: false, error: "Recorded audio could not be read." };
+    return freezeResult({ ok: false, error: "Recorded audio could not be read." });
   }
   if (bytes.length < MIN_AUDIO_DECODED_BYTES || bytes.length > MAX_AUDIO_DECODED_BYTES) {
-    return { ok: false, error: "Recorded audio was empty or too large. Nothing was transcribed." };
+    return freezeResult({ ok: false, error: "Recorded audio was empty or too large. Nothing was transcribed." });
   }
-  return { ok: true, bytes };
+  return freezeResult({ ok: true, bytes });
 }

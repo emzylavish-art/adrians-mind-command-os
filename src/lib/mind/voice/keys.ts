@@ -5,8 +5,10 @@ import { readFileSync, statSync } from "node:fs";
 
 export const XAI_VOICE_SECRETS_PATH = "/home/box/.secrets/xai_voice.env";
 const MAX_SECRETS_FILE_BYTES = 64 * 1024;
+const MAX_SECRETS_LINES = 1024;
 /** Reject controls, whitespace, C1/BiDi, and non-ASCII so Bearer headers never fail ByteString validation. */
 const INVALID_KEY_CHAR_RE = /[^\u0021-\u007e]/;
+const INVALID_PATH_CHAR_RE = /[\u0000-\u001f\u007f]/;
 
 function safeReadEnvString(env: Record<string, string | undefined> | undefined, key: string): string {
   if (!env) return "";
@@ -22,7 +24,7 @@ function safeReadEnvString(env: Record<string, string | undefined> | undefined, 
 export function readVoiceSecretsFile(path: string = XAI_VOICE_SECRETS_PATH): string | undefined {
   if (typeof path !== "string") return undefined;
   const trimmedPath = path.trim();
-  if (!trimmedPath || trimmedPath.includes("\0")) return undefined;
+  if (!trimmedPath || INVALID_PATH_CHAR_RE.test(trimmedPath)) return undefined;
   let body: string;
   try {
     const st = statSync(trimmedPath);
@@ -32,8 +34,10 @@ export function readVoiceSecretsFile(path: string = XAI_VOICE_SECRETS_PATH): str
     return undefined;
   }
   const normalizedBody = body.charCodeAt(0) === 0xfeff ? body.slice(1) : body;
-  for (const line of normalizedBody.split(/\r?\n/)) {
-    const trimmed = line.trim();
+  const lines = normalizedBody.split(/\r?\n/);
+  const limit = Math.min(lines.length, MAX_SECRETS_LINES);
+  for (let i = 0; i < limit; i++) {
+    const trimmed = lines[i]!.trim();
     if (!trimmed || trimmed.startsWith("#")) continue;
     const match = trimmed.match(/^(?:export\s+)?(?:XAI_VOICE_API_KEY|VOICE_API_KEY)=(.*)$/);
     if (!match) continue;

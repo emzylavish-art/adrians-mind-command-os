@@ -99,4 +99,20 @@ describe("voice keys", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+  it("bounds secrets file line scans to 1024 lines and rejects control characters in paths (cycle 703)", () => {
+    assert.equal(readVoiceSecretsFile("/tmp/bad\npath.env"), undefined);
+    assert.equal(readVoiceSecretsFile("/tmp/bad\rpath.env"), undefined);
+    const dir = mkdtempSync(join(tmpdir(), "voice-keys-703-"));
+    try {
+      const deepPath = join(dir, "many-lines.env");
+      writeFileSync(deepPath, "\n".repeat(1030) + "XAI_VOICE_API_KEY=xai-too-deep\n", "utf8");
+      assert.equal(readVoiceSecretsFile(deepPath), undefined);
+
+      const shallowPath = join(dir, "within-cap.env");
+      writeFileSync(shallowPath, "\n".repeat(20) + "XAI_VOICE_API_KEY=xai-within-cap\n", "utf8");
+      assert.equal(readVoiceSecretsFile(shallowPath), "xai-within-cap");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

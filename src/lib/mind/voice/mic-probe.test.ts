@@ -146,4 +146,48 @@ describe("mic probe", () => {
       assert.match(nullStream.error, /no audio stream/i);
     }
   });
+  it("isolates hostile/flipping getters, bounds device/track scans, and freezes results (cycle 703)", async () => {
+    let getTracksReads = 0;
+    let stopReads = 0;
+    let stopped = 0;
+    const track = {} as MediaStreamTrack;
+    Object.defineProperty(track, "stop", {
+      get() {
+        stopReads += 1;
+        return stopReads === 1 ? () => { stopped += 1; } : () => { throw new Error("second read"); };
+      },
+    });
+    const stream = {} as MediaStream;
+    Object.defineProperty(stream, "getTracks", {
+      get() {
+        getTracksReads += 1;
+        return getTracksReads === 1 ? () => [track] : () => { throw new Error("second read"); };
+      },
+    });
+
+    const okRes = await probeMicrophone({
+      enumerateDevices: async () => [{ kind: "audioinput" } as MediaDeviceInfo],
+      getUserMedia: async () => stream,
+    });
+    assert.equal(okRes.ok, true);
+    assert.equal(Object.isFrozen(okRes), true);
+    assert.equal(getTracksReads, 1);
+    assert.equal(stopReads, 1);
+    assert.equal(stopped, 1);
+
+    // Bounded device scan: audioinput beyond 256 cap is ignored.
+    const manySpeakers = Array.from({ length: 300 }, () => ({ kind: "audiooutput" } as MediaDeviceInfo));
+    manySpeakers.push({ kind: "audioinput" } as MediaDeviceInfo);
+    assert.equal(await hasAudioInputDevice(async () => manySpeakers), false);
+
+    // Hostile getter on options fails closed without throwing.
+    const hostileOpts = {} as Parameters<typeof probeMicrophone>[0];
+    Object.defineProperty(hostileOpts, "signal", {
+      get() { throw new Error("boom"); },
+    });
+    const errRes = await probeMicrophone(hostileOpts);
+    assert.equal(errRes.ok, false);
+    assert.equal(Object.isFrozen(errRes), true);
+    assert.equal(Object.isFrozen(mapGetUserMediaError(new Error("boom"))), true);
+  });
 });

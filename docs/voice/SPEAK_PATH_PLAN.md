@@ -5539,3 +5539,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 435.7 ms, `pipecat_ws`: 11.1 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 60.9 ms).
 - **Honest scope note**: Cycle 702 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 52.6% < 90%; not pushed).
 
+### Cycle 703 (20261226T025814Z) — Harden `mic-probe`, `voice-input` & `keys` Single-Read, Bounded-Scan & Freeze Guards
+- **Changes**:
+  - `src/lib/mind/voice/mic-probe.ts`:
+    - Added `safeReadProp()` and `freezeResult()` so `stopStreamTracks()`, `hasAudioInputDevice()`, `raceWithSignal()`, and `probeMicrophone()` single-read hostile/flipping getters (`getTracks`, `stop`, `enumerateDevices`, `getUserMedia`, `addEventListener`, `removeEventListener`, and `options.*`) inside `try/catch` with explicit `.call(...)` binding.
+    - Re-checked `isSignalAborted(signal)` immediately after `addEventListener` registration in `raceWithSignal()` to close the pre-register abort race.
+    - Bounded `hasAudioInputDevice()` device scans to `MAX_ENUMERATED_DEVICES = 256` and `stopStreamTracks()` track scans to `MAX_STREAM_TRACKS = 64`, and returned `Object.freeze(...)` `MicPreflightResult` snapshots from `mapGetUserMediaError()` and `probeMicrophone()`.
+  - `src/lib/mind/voice/voice-input.ts`:
+    - Froze `ALLOWED_AUDIO_MIME_BASES` at runtime with `Object.freeze(...)`, stripped control/BiDi chars in `audioMimeBase()`, and returned `Object.freeze(...)` `VoiceInputResult` snapshots from `validateSpeakTextInput()`, `validateTranscribeAudioInput()`, and `decodeAudioBase64()`.
+  - `src/lib/mind/voice/keys.ts`:
+    - Bounded `readVoiceSecretsFile()` line scanning to `MAX_SECRETS_LINES = 1024` and rejected ASCII control characters (`\u0000-\u001f\u007f`) in `secretsPath`.
+- **Tests & verification**:
+  - Added 3 Cycle 703 unit tests across `src/lib/mind/voice/mic-probe.test.ts`, `src/lib/mind/voice/voice-input.test.ts`, and `src/lib/mind/voice/keys.test.ts`.
+  - `node --test src/lib/mind/voice/mic-probe.test.ts src/lib/mind/voice/voice-input.test.ts src/lib/mind/voice/keys.test.ts`: **22 passed** (3 suites, 0 failures, 0.13 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 510.7 ms, `pipecat_ws`: 11.1 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 64.4 ms).
+- **Honest scope note**: Cycle 703 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 52.7% < 90%; not pushed).

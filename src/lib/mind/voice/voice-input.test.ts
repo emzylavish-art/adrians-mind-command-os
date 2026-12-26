@@ -8,6 +8,8 @@ import {
   sanitizeAudioFilename,
   validateSpeakTextInput,
   validateTranscribeAudioInput,
+  ALLOWED_AUDIO_MIME_BASES,
+  audioMimeBase,
 } from "./voice-input.ts";
 
 describe("voice-input H11", () => {
@@ -124,5 +126,26 @@ describe("voice-input H11", () => {
 
     assert.equal(sanitizeAudioFilename("\u202e\u061cdir/clip.wav", "audio/wav"), "clip.wav");
     assert.equal(validateSpeakTextInput("\u061C\u200E\u200F   ").ok, false);
+  });
+  it("freezes ALLOWED_AUDIO_MIME_BASES and all VoiceInputResult snapshots and strips control chars in mime base (cycle 703)", () => {
+    assert.equal(Object.isFrozen(ALLOWED_AUDIO_MIME_BASES), true);
+    const speakOk = validateSpeakTextInput("hello");
+    const speakErr = validateSpeakTextInput("");
+    assert.equal(Object.isFrozen(speakOk), true);
+    assert.equal(Object.isFrozen(speakErr), true);
+
+    assert.equal(audioMimeBase("audio/webm\u202e; codecs=opus"), "audio/webm");
+    const b64 = Buffer.alloc(64, 7).toString("base64");
+    const txOk = validateTranscribeAudioInput({ audioBase64: b64, mime: "audio/webm\u202e; codecs=opus" });
+    const txErr = validateTranscribeAudioInput(null);
+    assert.equal(txOk.ok, true);
+    assert.equal(Object.isFrozen(txOk), true);
+    assert.equal(Object.isFrozen(txErr), true);
+
+    const decOk = decodeAudioBase64(b64);
+    const decErr = decodeAudioBase64("not-valid!!!");
+    assert.equal(decOk.ok, true);
+    assert.equal(Object.isFrozen(decOk), true);
+    assert.equal(Object.isFrozen(decErr), true);
   });
 });
