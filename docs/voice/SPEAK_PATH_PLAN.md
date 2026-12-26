@@ -6749,3 +6749,12 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - **min 1200**: p50 447.1, max 479.3; STT p50 242.8 (end-of-speech spec hit lost: hits 0); WER warm all 0, cold [0, 0, 0, 0.29, 0.43]; cold p50 561.7 / max 904.5.
   - Barge-in 0.6–0.7 ms in all three, with 0 chunks after barge-in.
 - Reading: transcription errors still show up at every min-prefix value, including 1200, where the late split costs ~200 ms of latency. Prefix length is not the main cause of the JFK misses. More likely they are tiny.en run-to-run variation on this clip (unverified). The guard stays opt-in and the default is unchanged. min 600 was the best latency trade here, but it did not reduce errors.
+
+### Cycle 778 (20261226T220238Z) — Split vs model errors: tiny.en vs base.en on JFK
+- JFK, paced input, hangover 200, n=5 warm + 5 cold:
+  - **tiny.en, default profile (no prefix/spec)**: VAD stop to first audio p50 488.1, max 649.4; STT p50 263.3; WER warm [0, 0, 0, 0, 0.14] ("asked not"), cold all 0; cold p50 606.9 / max 924.1.
+  - **base.en, default profile**: p50 599.0, max 628.1; STT p50 384.9; WER 0 on all 10 runs; cold p50 743.5; first turn 1255.2.
+  - **base.en, fast + SPEC_MS=120 + PROMOTE**: p50 406.1, max 466.9; STT p50 212.6; WER 0 on all 10 runs; cold p50 510.5 / max 533.3; first turn 514.9.
+  - Barge-in 0.7 ms in all three, with 0 chunks after barge-in. The first base.en load (download plus load) took 3.9 s; models cache in `.models/`, which is git-ignored.
+- Reading: tiny.en makes JFK errors even with no prefix split, so the intermittent misses in cycles 775–777 are mainly a model-accuracy issue, not a split issue. base.en with fast + spec is clean (0/10) at ~406 ms p50 after the VAD stop. That is about 606 ms true end of speech to first audio at a 200 ms hangover, about 130 ms slower than tiny.en with the same levers (cycle 777, 273 ms p50) but still under the 1 s target.
+- Candidate default for accuracy: base.en + fast + spec 120 + hangover 200. Not promoted yet: this was one clip with n=5, and the synth clip and multi-turn probes still need re-checking on base.en.
