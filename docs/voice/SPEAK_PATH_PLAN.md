@@ -5859,3 +5859,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test scripts/voice/voice-scripts.test.mjs`: **34 passed** (0 failures, 304.38 ms).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 401.9 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 47.8 ms).
 - **Honest scope note**: Cycle 721 verification ran locally on Node's test runner and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 56.3% < 90%; not pushed).
+
+
+### Cycle 722 — Harden `scripts/voice/make_synth_pause_clip.py` & `scripts/voice/probes/make_gap_fixtures.py` Control-Char, Streaming & Output-Bound Guards (2026-12-26)
+- **Changes**:
+  - `scripts/voice/make_synth_pause_clip.py`:
+    - Exported `MAX_PATH_CHARS = 4096`, `MAX_TEXT_CHARS = 4096`, and `MAX_CHUNKS = 10_000`.
+    - Added `_validate_out_path()` rejecting NUL/ASCII control characters, oversized paths, non-regular existing targets (e.g. directories), and non-directory existing parents; added `_validate_text()` bounding length and rejecting control characters.
+    - Converted `speak()` from `list(synthesize(text))` materialization to bounded streaming iteration (`MAX_CHUNKS`, `MAX_PCM_BYTES`, resampled output cap), added combined PCM size cap in `build_synth_pause_clip()`, atomic temp-file + `os.replace()` writes via `_atomic_write_bytes()`, and CLI `main(argv)` argument/error handling.
+  - `scripts/voice/probes/make_gap_fixtures.py`:
+    - Exported `MAX_PATH_CHARS = 4096` and `MAX_TOTAL_OUT_BYTES = 128 * 1024 * 1024`.
+    - Hardened `_validate_path()` to reject NUL/ASCII control characters and oversized paths.
+    - Replaced eager `tuple(gaps_ms)` materialization with lazy bounded iteration (stopping infinite generators at `MAX_GAPS`), added `out_dir` / target regular-file checks, pre-checked aggregate fixture output size against `MAX_TOTAL_OUT_BYTES`, switched source read to bounded `fh.read(MAX_SRC_BYTES + 1)`, and wrote fixtures atomically via `_atomic_write_bytes()`.
+  - Unit tests: Added `test_cycle722_fixture_builders_control_char_streaming_and_output_guards` in `scripts/voice/probes/test_standalone_probes.py`.
+- **Tests & verification**:
+  - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_standalone_probes.py`: **11 passed** (0 failures, 0.54s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 431.0 ms, `pipecat_ws`: 11.0 ms, `whisper_loop`: 2.2 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 91.6 ms).
+- **Honest scope note**: Cycle 722 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 56.4% < 90%; not pushed).
+

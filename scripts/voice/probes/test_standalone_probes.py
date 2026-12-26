@@ -447,3 +447,103 @@ def test_cycle654_fixture_builders_bounds_and_path_guards(tmp_path: Path, capsys
         mc.speak(_Voice([types.SimpleNamespace(sample_rate=16000, audio_int16_bytes=big)]), "hi")
     with pytest.raises(ValueError, match="out_path"):
         mc.build_synth_pause_clip(None, voice=_Voice([types.SimpleNamespace(sample_rate=16000, audio_int16_bytes=np.array([1, 2], dtype=np.int16).tobytes())]))  # type: ignore[arg-type]
+
+
+def test_cycle722_fixture_builders_control_char_streaming_and_output_guards(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    """Cycle 722: make_synth_pause_clip & make_gap_fixtures enforce control-char/path/target, streaming, and output-size bounds."""
+    import importlib.util
+    import itertools
+    import types
+    import numpy as np
+
+    # 1. make_gap_fixtures hardening
+    mg = _load("make_gap_fixtures")
+    src = tmp_path / "clip.pcm"
+    src.write_bytes(b"\x00\x01" * (mg.MIN_FRAMES * (mg.FRAME_BYTES // 2)))
+
+    with pytest.raises(ValueError, match="control characters"):
+        mg.build_gap_fixtures(str(src) + "\x00", tmp_path / "out")
+    with pytest.raises(ValueError, match="control characters"):
+        mg.build_gap_fixtures(src, str(tmp_path / "out") + "\n")
+    with pytest.raises(ValueError, match="maximum length"):
+        mg.build_gap_fixtures(src, "a" * (mg.MAX_PATH_CHARS + 1))
+
+    # Infinite generator fails lazily at MAX_GAPS without hanging/OOM
+    with pytest.raises(ValueError, match="exceeds maximum"):
+        mg.build_gap_fixtures(src, tmp_path / "out", gaps_ms=itertools.count(20, 20))
+
+    # out_dir pointing to an existing regular file is rejected cleanly
+    file_as_dir = tmp_path / "not_a_dir"
+    file_as_dir.write_bytes(b"x")
+    with pytest.raises(ValueError, match="not a directory"):
+        mg.build_gap_fixtures(src, file_as_dir, gaps_ms=(120,))
+
+    # Existing directory at target fixture filename is rejected cleanly
+    out_dir = tmp_path / "gaps_out"
+    (out_dir / "gap120.pcm").mkdir(parents=True)
+    with pytest.raises(ValueError, match="not a regular file"):
+        mg.build_gap_fixtures(src, out_dir, gaps_ms=(120,))
+
+    # Aggregate output size cap rejects oversized batch before reading/writing
+    oversized_gaps = tuple(mg.MAX_GAP_MS - 20 * i for i in range(20))
+    with pytest.raises(ValueError, match="total fixture output"):
+        mg.build_gap_fixtures(src, tmp_path / "big_out", gaps_ms=oversized_gaps)
+
+    # 2. make_synth_pause_clip hardening
+    clip_script = ROOT / "scripts" / "voice" / "make_synth_pause_clip.py"
+    spec = importlib.util.spec_from_file_location("_test_make_synth_pause_clip_c722", clip_script)
+    assert spec is not None and spec.loader is not None
+    mc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mc)
+
+    class _Voice:
+        def __init__(self, fn):
+            self._fn = fn
+
+        def synthesize(self, text):
+            return self._fn(text)
+
+    ok_chunk = types.SimpleNamespace(sample_rate=16000, audio_int16_bytes=np.array([1, 2, 3, 4], dtype=np.int16).tobytes())
+
+    # Path control-char, length, and directory-target guards
+    with pytest.raises(ValueError, match="control characters"):
+        mc.build_synth_pause_clip(str(tmp_path / "bad\x00.pcm"), voice=_Voice(lambda _t: [ok_chunk]))
+    with pytest.raises(ValueError, match="maximum length"):
+        mc.build_synth_pause_clip("a" * (mc.MAX_PATH_CHARS + 1), voice=_Voice(lambda _t: [ok_chunk]))
+    existing_dir = tmp_path / "dir_target"
+    existing_dir.mkdir()
+    with pytest.raises(ValueError, match="not a regular file"):
+        mc.build_synth_pause_clip(existing_dir, voice=_Voice(lambda _t: [ok_chunk]))
+    file_parent = tmp_path / "file_parent"
+    file_parent.write_bytes(b"x")
+    with pytest.raises(ValueError, match="parent exists and is not a directory"):
+        mc.build_synth_pause_clip(file_parent / "clip.pcm", voice=_Voice(lambda _t: [ok_chunk]))
+
+    # Text length and control-char guards
+    with pytest.raises(ValueError, match="exceeds maximum"):
+        mc.speak(_Voice(lambda _t: [ok_chunk]), "x" * (mc.MAX_TEXT_CHARS + 1))
+    with pytest.raises(ValueError, match="control characters"):
+        mc.speak(_Voice(lambda _t: [ok_chunk]), "hello\x00world")
+
+    # Streaming chunk-count guard stops infinite generator without OOM
+    def _infinite_chunks(_text):
+        while True:
+            yield ok_chunk
+
+    with pytest.raises(ValueError, match="maximum chunk count"):
+        mc.speak(_Voice(_infinite_chunks), "hi")
+
+    # Combined PCM output size cap
+    half_plus = b"\x01\x00" * ((mc.MAX_PCM_BYTES // 4) + 100)
+    big_chunk = types.SimpleNamespace(sample_rate=24000, audio_int16_bytes=half_plus)
+    with pytest.raises(ValueError, match="combined PCM"):
+        mc.build_synth_pause_clip(tmp_path / "too_big.pcm", voice=_Voice(lambda _t: [big_chunk]), target_sr=24000)
+
+    # Atomic happy path + CLI extra args exit code 2
+    out_ok = tmp_path / "atomic_ok.pcm"
+    written, secs = mc.build_synth_pause_clip(out_ok, voice=_Voice(lambda _t: [ok_chunk]), target_sr=16000)
+    assert written == out_ok and out_ok.is_file() and secs > 0
+    assert mc.main(["a.pcm", "b.pcm"]) == 2
+    assert "usage:" in capsys.readouterr().err
