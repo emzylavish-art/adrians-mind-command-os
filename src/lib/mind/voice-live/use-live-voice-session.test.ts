@@ -18,6 +18,19 @@ import {
   sanitizePipecatWsUrl,
   writeStoredPipelineMode,
 } from "./transport-selector.ts";
+import {
+  INACTIVE_IMAGE_CONTEXT_RESULT,
+  OFF_STATE,
+  createCanceledHealthResult,
+  getSafeDocument,
+  getSafeLocalStorage,
+  readSafeOptionFn,
+  safeAbortController,
+  safeInvoke,
+  safeInvokeAsync,
+  safeReadAbortSignal,
+  safeReadLastTranscript,
+} from "./use-live-voice-session-guards.ts";
 
 function makeMemoryStorage(initial: Record<string, string> = {}) {
   const map = new Map<string, string>(Object.entries(initial));
@@ -162,11 +175,11 @@ describe("useLiveVoiceSession config & secret minter hardening (cycle 658)", () 
     assert.match(src, /resolveInitialLiveVoiceConfig\(options,\s*getSafeLocalStorage\(\)\)/);
     assert.match(src, /createSafeVoiceSecretMinter\(\(\) => createVoiceClientSecret\(\)\)/);
     assert.match(src, /const saved = writeStoredPipelineMode\([\s\S]*?return ensureSession\(\)\.setPipelineMode\(saved\);/);
-    assert.match(src, /if \(typeof document === "undefined"\) return;/);
+    assert.match(src, /const doc = getSafeDocument\(\);[\s\S]*?if \(!doc\) return;/);
     const mountedGuards = src.match(/if \(!mountedRef\.current\) return;/g) ?? [];
     assert.ok(
       mountedGuards.length >= 12,
-      `expected >= 12 mountedRef.current guards in use-live-voice-session.ts, got ${mountedGuards.length}`,
+      "expected >= 12 mountedRef.current guards in use-live-voice-session.ts, got " + mountedGuards.length,
     );
   });
 
@@ -175,13 +188,13 @@ describe("useLiveVoiceSession config & secret minter hardening (cycle 658)", () 
       path.join(path.dirname(new URL(import.meta.url).pathname), "use-live-voice-session.ts"),
       "utf8",
     );
-    assert.match(src, /typeof localStorage\.getItem === "function"/);
+    assert.match(src, /from "\.\/use-live-voice-session-guards\.ts"/);
     assert.match(src, /const safeOptions: UseLiveVoiceSessionOptions =[\s\S]*?options && typeof options === "object" \? options : \{\};/);
-    assert.match(src, /typeof optionsRef\.current\.mintSecret === "function"/);
-    assert.match(src, /typeof optionsRef\.current\.isOverlayMicOpen !== "function"/);
-    assert.match(src, /function safeAbortController\(/);
-    assert.match(src, /typeof document\.addEventListener !== "function"/);
-    assert.match(src, /typeof doc\.removeEventListener === "function"/);
+    assert.match(src, /readSafeOptionFn<LiveSessionDeps\["mintSecret"\]>\(/);
+    assert.match(src, /readSafeOptionFn<\(\) => boolean>\([\s\S]*?"isOverlayMicOpen"/);
+    assert.match(src, /safeAbortController\(healthProbeAbortRef\.current\)/);
+    assert.match(src, /const addListener = safeReadProp\(doc, "addEventListener"\);/);
+    assert.match(src, /const removeListener = safeReadProp\(doc, "removeEventListener"\);/);
   });
 
   it("use-live-voice-session.ts isolates consumer callbacks, syncs applied URL/rate, and guards DOM/AbortController/end/lastTranscript (cycle 694)", () => {
@@ -189,14 +202,128 @@ describe("useLiveVoiceSession config & secret minter hardening (cycle 658)", () 
       path.join(path.dirname(new URL(import.meta.url).pathname), "use-live-voice-session.ts"),
       "utf8",
     );
-    assert.match(src, /function safeInvoke</);
-    assert.match(src, /safeInvoke\(optionsRef\.current\.onTransportChange,\s*res\)/);
+    assert.match(src, /safeInvoke\(/);
+    assert.match(src, /readSafeOptionFn<\(resolution: VoiceTransportResolution\) => void>\([\s\S]*?"onTransportChange"/);
     assert.match(src, /readStoredVoiceChoice\(getSafeLocalStorage\(\)\)/);
-    assert.match(src, /const applied = await sessionRef\.current\.setPipecatWsUrl\(saved\);/);
-    assert.match(src, /const applied = await sessionRef\.current\.setWireSampleRate\(saved\);/);
-    assert.match(src, /sessionRef\.current\?\.speaker\?\.setMuted\?\.\(false\)/);
-    assert.match(src, /controller = new AbortController\(\);/);
-    assert.match(src, /doc\?\.visibilityState === "hidden"/);
-    assert.match(src, /return sessionRef\.current\?\.lastTranscript \?\? "";/);
+    assert.match(src, /const applied = await session\.setPipecatWsUrl\(saved\);/);
+    assert.match(src, /const applied = await session\.setWireSampleRate\(saved\);/);
+    assert.match(src, /safeReadProp\(speaker, "setMuted"\)/);
+    assert.match(src, /const AbortCtor = safeReadProp\(globalThis, "AbortController"\);/);
+    assert.match(src, /safeReadProp\(doc, "visibilityState"\) === "hidden"/);
+    assert.match(src, /lastTranscript: \(\) => safeReadLastTranscript\(sessionRef\.current\)/);
+  });
+
+  it("hardens single-read hostile/flipping getters, bounded health URL, async rejection isolation, and frozen snapshots (cycle 709)", async () => {
+    // 1. getSafeLocalStorage single-reads localStorage and getItem without throwing on hostile getters
+    let storageReads = 0;
+    const validStorage = makeMemoryStorage();
+    const flippingHost = {
+      get localStorage() {
+        storageReads += 1;
+        return storageReads === 1 ? validStorage : null;
+      },
+    };
+    assert.equal(getSafeLocalStorage(flippingHost), validStorage);
+    assert.equal(storageReads, 1);
+
+    const throwingHost = {
+      get localStorage() {
+        throw new Error("SecurityError: storage blocked");
+      },
+    };
+    assert.equal(getSafeLocalStorage(throwingHost), null);
+
+    // 2. getSafeDocument single-reads document and handles throwing/non-object hosts
+    let docReads = 0;
+    const fakeDoc = { addEventListener() {} };
+    const flippingDocHost = {
+      get document() {
+        docReads += 1;
+        return docReads === 1 ? fakeDoc : null;
+      },
+    };
+    assert.equal(getSafeDocument(flippingDocHost), fakeDoc);
+    assert.equal(docReads, 1);
+    assert.equal(
+      getSafeDocument({
+        get document() {
+          throw new Error("SSR trap");
+        },
+      }),
+      null,
+    );
+
+    // 3. readSafeOptionFn single-reads flipping/throwing option getters
+    let mintReads = 0;
+    const mintFn = async () => ({ ok: false as const, error: "nope" });
+    const flippingOptions = {
+      get mintSecret() {
+        mintReads += 1;
+        return mintReads === 1 ? mintFn : "not-a-fn";
+      },
+      get onError() {
+        throw new Error("hostile getter");
+      },
+    };
+    assert.equal(readSafeOptionFn(flippingOptions, "mintSecret"), mintFn);
+    assert.equal(mintReads, 1);
+    assert.equal(readSafeOptionFn(flippingOptions, "onError"), undefined);
+
+    // 4. safeAbortController single-reads abort with receiver binding and isolates throws
+    let abortCalls = 0;
+    let boundThis: unknown = null;
+    const fakeController = {
+      get abort() {
+        abortCalls += 1;
+        if (abortCalls > 1) throw new Error("double-read");
+        return function (this: unknown) {
+          boundThis = this;
+        };
+      },
+    } as unknown as AbortController;
+    safeAbortController(fakeController);
+    assert.equal(abortCalls, 1);
+    assert.equal(boundThis, fakeController);
+
+    // 5. safeReadAbortSignal isolates throwing signal getters
+    assert.equal(
+      safeReadAbortSignal({
+        get signal() {
+          throw new Error("signal getter exploded");
+        },
+      } as unknown as AbortController),
+      undefined,
+    );
+
+    // 6. safeReadLastTranscript handles non-string and throwing getters
+    assert.equal(safeReadLastTranscript(null), "");
+    assert.equal(safeReadLastTranscript({ lastTranscript: 12345 }), "");
+    assert.equal(
+      safeReadLastTranscript({
+        get lastTranscript() {
+          throw new Error("getter threw");
+        },
+      }),
+      "",
+    );
+    assert.equal(safeReadLastTranscript({ lastTranscript: "hello world" }), "hello world");
+
+    // 7. safeInvoke & safeInvokeAsync isolate sync throws and async rejections
+    safeInvoke(() => {
+      throw new Error("consumer boom");
+    });
+    safeInvokeAsync(() => Promise.reject(new Error("async start failed")));
+    await new Promise((r) => setTimeout(r, 10));
+
+    // 8. createCanceledHealthResult bounds huge URLs and returns frozen snapshots
+    const hugeUrl = "  ws://127.0.0.1:8765/" + "a".repeat(5000) + "  ";
+    const canceled = createCanceledHealthResult(hugeUrl);
+    assert.equal(canceled.ok, false);
+    assert.equal(canceled.url.length, 2048);
+    assert.equal(Object.isFrozen(canceled), true);
+
+    // 9. Static snapshots are frozen
+    assert.equal(Object.isFrozen(OFF_STATE), true);
+    assert.equal(Object.isFrozen(INACTIVE_IMAGE_CONTEXT_RESULT), true);
   });
 });

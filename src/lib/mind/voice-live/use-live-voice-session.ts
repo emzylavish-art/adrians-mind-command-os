@@ -27,46 +27,31 @@ import { phaseToLabel, phaseToUiAttr, type LiveVoicePublicState } from "./types.
 import { isLiveVoiceOccupied } from "./occupancy.ts";
 import { shouldEndLiveSessionOnEscape } from "./bar-state.ts";
 import { readStoredVolume } from "./speaker-gain.ts";
+import {
+  INACTIVE_IMAGE_CONTEXT_RESULT,
+  OFF_STATE,
+  createCanceledHealthResult,
+  getSafeDocument,
+  getSafeLocalStorage,
+  readSafeOptionFn,
+  safeAbortController,
+  safeInvoke,
+  safeInvokeAsync,
+  safeReadAbortSignal,
+  safeReadLastTranscript,
+  safeReadProp,
+} from "./use-live-voice-session-guards.ts";
 
-function getSafeLocalStorage(): Storage | null {
-  try {
-    if (typeof localStorage === "undefined" || localStorage === null) return null;
-    return typeof localStorage.getItem === "function" ? localStorage : null;
-  } catch {
-    return null;
-  }
-}
-
-function safeAbortController(controller: AbortController | null): void {
-  if (!controller) return;
-  try {
-    controller.abort();
-  } catch {
-    /* ignore */
-  }
-}
-
-function safeInvoke<T extends unknown[]>(
-  fn: ((...args: T) => void) | undefined,
-  ...args: T
-): void {
-  if (typeof fn !== "function") return;
-  try {
-    fn(...args);
-  } catch {
-    /* isolate consumer callback errors from voice session lifecycle */
-  }
-}
-
-const OFF_STATE: LiveVoicePublicState = {
-  phase: "off",
-  uiAttr: "off",
-  label: "Off",
-  level: 0,
-  muted: false,
-  error: null,
-  active: false,
-  modeBadge: "Direct",
+export {
+  INACTIVE_IMAGE_CONTEXT_RESULT,
+  OFF_STATE,
+  createCanceledHealthResult,
+  getSafeDocument,
+  getSafeLocalStorage,
+  readSafeOptionFn,
+  safeAbortController,
+  safeReadAbortSignal,
+  safeReadLastTranscript,
 };
 
 export type UseLiveVoiceSessionOptions = {
@@ -99,12 +84,14 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
   );
   const [negotiatedWireSampleRate, setNegotiatedWireSampleRate] = useState<number | null>(null);
   const [transportResolution, setTransportResolution] =
-    useState<VoiceTransportResolution>(() => ({
-      requestedMode: initialMode,
-      activeMode: initialMode,
-      transport: transportForPipelineMode(initialMode),
-      fallbackReason: null,
-    }));
+    useState<VoiceTransportResolution>(() =>
+      Object.freeze({
+        requestedMode: initialMode,
+        activeMode: initialMode,
+        transport: transportForPipelineMode(initialMode),
+        fallbackReason: null,
+      }),
+    );
 
   const sessionRef = useRef<VoiceTransportController | null>(null);
   const mountedRef = useRef(true);
@@ -123,10 +110,12 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
 
   const ensureSession = useCallback(() => {
     if (sessionRef.current) return sessionRef.current;
+    const customMint = readSafeOptionFn<LiveSessionDeps["mintSecret"]>(
+      optionsRef.current,
+      "mintSecret",
+    );
     const mint: LiveSessionDeps["mintSecret"] =
-      typeof optionsRef.current.mintSecret === "function"
-        ? optionsRef.current.mintSecret
-        : createSafeVoiceSecretMinter(() => createVoiceClientSecret());
+      customMint ?? createSafeVoiceSecretMinter(() => createVoiceClientSecret());
 
     const session = new VoiceTransportController(
       {
@@ -136,28 +125,34 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
         },
         onUserTranscript: (text) => {
           if (!mountedRef.current) return;
-          safeInvoke(optionsRef.current.onUserTranscript, text);
+          safeInvoke(readSafeOptionFn<(text: string) => void>(optionsRef.current, "onUserTranscript"), text);
         },
         onAssistantTranscript: (text) => {
           if (!mountedRef.current) return;
-          safeInvoke(optionsRef.current.onAssistantTranscript, text);
+          safeInvoke(readSafeOptionFn<(text: string) => void>(optionsRef.current, "onAssistantTranscript"), text);
         },
         onError: (message) => {
           if (!mountedRef.current) return;
-          safeInvoke(optionsRef.current.onError, message);
+          safeInvoke(readSafeOptionFn<(message: string) => void>(optionsRef.current, "onError"), message);
         },
         onNotice: (message) => {
           if (!mountedRef.current) return;
-          safeInvoke(optionsRef.current.onNotice, message);
+          safeInvoke(readSafeOptionFn<(message: string) => void>(optionsRef.current, "onNotice"), message);
         },
         onTransportChange: (res) => {
           if (!mountedRef.current) return;
           setTransportResolution(res);
-          safeInvoke(optionsRef.current.onTransportChange, res);
+          safeInvoke(
+            readSafeOptionFn<(resolution: VoiceTransportResolution) => void>(
+              optionsRef.current,
+              "onTransportChange",
+            ),
+            res,
+          );
         },
         onWireConfig: (sampleRate) => {
           if (!mountedRef.current) return;
-          safeInvoke(optionsRef.current.onWireConfig, sampleRate);
+          safeInvoke(readSafeOptionFn<(sampleRate: number) => void>(optionsRef.current, "onWireConfig"), sampleRate);
         },
         onNegotiatedWireSampleRateChange: (sampleRate) => {
           if (!mountedRef.current) return;
@@ -168,12 +163,16 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
         pipelineMode: transportResolutionRef.current.requestedMode,
         pipecatWsUrl: pipecatWsUrlRef.current,
         wireSampleRate: wireSampleRateRef.current,
-        allowFallback: Boolean(optionsRef.current.allowFallback),
+        allowFallback: Boolean(safeReadProp(optionsRef.current, "allowFallback")),
         mintSecret: mint,
         isOverlayMicOpen: () => {
-          if (typeof optionsRef.current.isOverlayMicOpen !== "function") return false;
+          const checkOpen = readSafeOptionFn<() => boolean>(
+            optionsRef.current,
+            "isOverlayMicOpen",
+          );
+          if (!checkOpen) return false;
           try {
-            return Boolean(optionsRef.current.isOverlayMicOpen());
+            return Boolean(checkOpen.call(optionsRef.current));
           } catch {
             return false;
           }
@@ -200,7 +199,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
 
   const pressMic = useCallback(() => {
     if (!mountedRef.current) return;
-    void ensureSession().pressMic();
+    safeInvokeAsync(() => ensureSession().pressMic());
   }, [ensureSession]);
 
   /** @deprecated alias — first tap starts, later taps mute */
@@ -208,24 +207,36 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
 
   const start = useCallback(() => {
     if (!mountedRef.current) return;
-    void ensureSession().start();
+    safeInvokeAsync(() => ensureSession().start());
   }, [ensureSession]);
 
   const end = useCallback(() => {
-    try {
-      sessionRef.current?.end("Live voice ended.");
-    } catch {
-      /* ignore */
-    }
-    try {
-      sessionRef.current?.speaker?.setMuted?.(false);
-    } catch {
-      /* ignore */
+    const session = sessionRef.current;
+    if (session) {
+      const endFn = safeReadProp(session, "end");
+      if (typeof endFn === "function") {
+        try {
+          (endFn as (reason?: string) => void).call(session, "Live voice ended.");
+        } catch {
+          /* ignore */
+        }
+      }
+      const speaker = safeReadProp(session, "speaker");
+      const setSpeakerMutedFn = safeReadProp(speaker, "setMuted");
+      if (typeof setSpeakerMutedFn === "function") {
+        try {
+          (setSpeakerMutedFn as (muted: boolean) => void).call(speaker, false);
+        } catch {
+          /* ignore */
+        }
+      }
     }
     if (!mountedRef.current) return;
     setSpeakerMuted(false);
     setNegotiatedWireSampleRate(null);
-    setState((prev) => ({ ...OFF_STATE, modeBadge: prev.modeBadge, error: null }));
+    setState((prev) =>
+      Object.freeze({ ...OFF_STATE, modeBadge: prev.modeBadge, error: null }),
+    );
   }, []);
 
   const toggleMute = useCallback(() => {
@@ -273,11 +284,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
     (jpegBase64: string, caption?: string) => {
       const session = sessionRef.current;
       if (!session || !session.isActive) {
-        return {
-          native: false,
-          captionSent: false,
-          note: "Live voice session is not active; using chat vision fallback.",
-        };
+        return INACTIVE_IMAGE_CONTEXT_RESULT;
       }
       return session.attachImageContext(jpegBase64, caption);
     },
@@ -313,8 +320,9 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
           );
           pipecatWsUrlRef.current = saved;
           if (mountedRef.current) setPipecatWsUrlState(saved);
-          if (sessionRef.current && mountedRef.current) {
-            const applied = await sessionRef.current.setPipecatWsUrl(saved);
+          const session = sessionRef.current;
+          if (session && mountedRef.current) {
+            const applied = await session.setPipecatWsUrl(saved);
             pipecatWsUrlRef.current = applied;
             if (mountedRef.current) setPipecatWsUrlState(applied);
             return applied;
@@ -338,8 +346,9 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
           );
           wireSampleRateRef.current = saved;
           if (mountedRef.current) setWireSampleRateState(saved);
-          if (sessionRef.current && mountedRef.current) {
-            const applied = await sessionRef.current.setWireSampleRate(saved);
+          const session = sessionRef.current;
+          if (session && mountedRef.current) {
+            const applied = await session.setWireSampleRate(saved);
             wireSampleRateRef.current = applied;
             if (mountedRef.current) setWireSampleRateState(applied);
             return applied;
@@ -355,25 +364,22 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
     async (urlOverride?: string): Promise<PipecatWsHealthResult> => {
       const targetUrl = urlOverride ?? pipecatWsUrlRef.current;
       if (!mountedRef.current) {
-        return {
-          ok: false,
-          url: typeof targetUrl === "string" ? targetUrl.trim() : "",
-          latencyMs: 0,
-          error: "Health check canceled.",
-        };
+        return createCanceledHealthResult(targetUrl);
       }
       safeAbortController(healthProbeAbortRef.current);
       let controller: AbortController | null = null;
-      if (typeof AbortController === "function") {
+      const AbortCtor = safeReadProp(globalThis, "AbortController");
+      if (typeof AbortCtor === "function") {
         try {
-          controller = new AbortController();
+          controller = new (AbortCtor as typeof AbortController)();
         } catch {
           controller = null;
         }
       }
       healthProbeAbortRef.current = controller;
+      const signal = safeReadAbortSignal(controller);
       try {
-        return await probePipecatWsHealth(targetUrl, controller ? { signal: controller.signal } : {});
+        return await probePipecatWsHealth(targetUrl, signal ? { signal } : {});
       } finally {
         if (healthProbeAbortRef.current === controller) {
           healthProbeAbortRef.current = null;
@@ -384,52 +390,75 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
   );
 
   useEffect(() => {
-    if (typeof document === "undefined") return;
-    if (typeof document.addEventListener !== "function") return;
+    const doc = getSafeDocument();
+    if (!doc) return;
+    const addListener = safeReadProp(doc, "addEventListener");
+    if (typeof addListener !== "function") return;
     const onKey = (event: KeyboardEvent) => {
-      const target = event?.target as HTMLElement | null;
+      const target = safeReadProp(event, "target");
       let hasOpenModalDialog = false;
-      try {
-        hasOpenModalDialog = Boolean(
-          document.querySelector?.('[role="dialog"], [aria-modal="true"], dialog[open]'),
-        );
-      } catch {
-        hasOpenModalDialog = false;
+      const querySelector = safeReadProp(doc, "querySelector");
+      if (typeof querySelector === "function") {
+        try {
+          hasOpenModalDialog = Boolean(
+            (querySelector as (sel: string) => unknown).call(
+              doc,
+              '[role="dialog"], [aria-modal="true"], dialog[open]',
+            ),
+          );
+        } catch {
+          hasOpenModalDialog = false;
+        }
       }
       let targetInsideDialog = false;
-      try {
-        targetInsideDialog = Boolean(
-          target?.closest?.('[role="dialog"], [aria-modal="true"], dialog'),
-        );
-      } catch {
-        targetInsideDialog = false;
+      const closest = safeReadProp(target, "closest");
+      if (typeof closest === "function") {
+        try {
+          targetInsideDialog = Boolean(
+            (closest as (sel: string) => unknown).call(
+              target,
+              '[role="dialog"], [aria-modal="true"], dialog',
+            ),
+          );
+        } catch {
+          targetInsideDialog = false;
+        }
       }
+      const rawKey = safeReadProp(event, "key");
+      const key = typeof rawKey === "string" ? rawKey : "";
+      const sessionActive = Boolean(
+        safeReadProp(sessionRef.current, "isActive") || isLiveVoiceOccupied(),
+      );
       if (
         !shouldEndLiveSessionOnEscape({
-          key: event?.key ?? "",
-          sessionActive: Boolean(sessionRef.current?.isActive || isLiveVoiceOccupied()),
+          key,
+          sessionActive,
           targetInsideDialog,
           hasOpenModalDialog,
         })
       ) {
         return;
       }
-      try {
-        event?.preventDefault?.();
-      } catch {
-        /* ignore */
+      const preventDefault = safeReadProp(event, "preventDefault");
+      if (typeof preventDefault === "function") {
+        try {
+          (preventDefault as () => void).call(event);
+        } catch {
+          /* ignore */
+        }
       }
       end();
     };
     try {
-      document.addEventListener("keydown", onKey, true);
+      (addListener as Document["addEventListener"]).call(doc, "keydown", onKey, true);
     } catch {
       return;
     }
     return () => {
-      if (typeof document.removeEventListener === "function") {
+      const removeListener = safeReadProp(doc, "removeEventListener");
+      if (typeof removeListener === "function") {
         try {
-          document.removeEventListener("keydown", onKey, true);
+          (removeListener as Document["removeEventListener"]).call(doc, "keydown", onKey, true);
         } catch {
           /* ignore */
         }
@@ -445,23 +474,21 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
       /* ignore */
     }
     configCoordinatorRef.current = createSessionConfigCoordinator();
-    const doc = typeof document === "undefined" ? null : document;
+    const doc = getSafeDocument();
     const onVis = () => {
-      let hidden = false;
-      try {
-        hidden = doc?.visibilityState === "hidden";
-      } catch {
-        hidden = false;
-      }
-      if (hidden && sessionRef.current?.isActive) {
+      const hidden = safeReadProp(doc, "visibilityState") === "hidden";
+      if (hidden && Boolean(safeReadProp(sessionRef.current, "isActive"))) {
         end();
       }
     };
-    if (doc && typeof doc.addEventListener === "function") {
-      try {
-        doc.addEventListener("visibilitychange", onVis);
-      } catch {
-        /* ignore */
+    if (doc) {
+      const addListener = safeReadProp(doc, "addEventListener");
+      if (typeof addListener === "function") {
+        try {
+          (addListener as Document["addEventListener"]).call(doc, "visibilitychange", onVis);
+        } catch {
+          /* ignore */
+        }
       }
     }
     return () => {
@@ -473,17 +500,26 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
       } catch {
         /* ignore */
       }
-      if (doc && typeof doc.removeEventListener === "function") {
-        try {
-          doc.removeEventListener("visibilitychange", onVis);
-        } catch {
-          /* ignore */
+      if (doc) {
+        const removeListener = safeReadProp(doc, "removeEventListener");
+        if (typeof removeListener === "function") {
+          try {
+            (removeListener as Document["removeEventListener"]).call(doc, "visibilitychange", onVis);
+          } catch {
+            /* ignore */
+          }
         }
       }
-      try {
-        sessionRef.current?.dispose();
-      } catch {
-        /* ignore */
+      const session = sessionRef.current;
+      if (session) {
+        const disposeFn = safeReadProp(session, "dispose");
+        if (typeof disposeFn === "function") {
+          try {
+            (disposeFn as () => void).call(session);
+          } catch {
+            /* ignore */
+          }
+        }
       }
       sessionRef.current = null;
     };
@@ -523,12 +559,6 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
     setWireSampleRate,
     checkPipecatHealth,
     sessionRef,
-    lastTranscript: () => {
-      try {
-        return sessionRef.current?.lastTranscript ?? "";
-      } catch {
-        return "";
-      }
-    },
+    lastTranscript: () => safeReadLastTranscript(sessionRef.current),
   };
 }

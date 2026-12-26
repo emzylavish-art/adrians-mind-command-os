@@ -5648,3 +5648,19 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test src/lib/mind/voice-live/barge-in.test.ts src/lib/mind/voice-live/mic-probe.test.ts src/lib/mind/voice-live/spam-guard.test.ts src/lib/mind/voice-live/types.test.ts`: **33 passed** (4 suites, 0 failures, 0.17 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 609.6 ms, `pipecat_ws`: 17.9 ms, `whisper_loop`: 3.5 ms, `xai_realtime`: 1.2 ms, `whisper_loop_fast`: 172.5 ms).
 - **Honest scope note**: Cycle 708 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 53.7% < 90%; not pushed).
+
+### Cycle 709 (20261226T042802Z) — Harden `use-live-voice-session` Single-Read, Bounded-URL, Async-Rejection & Freeze Guards
+- **Changes**:
+  - `src/lib/mind/voice-live/use-live-voice-session-guards.ts` (new React-free guard module for direct Node runtime testing):
+    - Added `safeReadProp()`, `getSafeLocalStorage()`, `getSafeDocument()`, `safeAbortController()`, `safeReadAbortSignal()`, `readSafeOptionFn()`, `safeInvoke()`, `safeInvokeAsync()`, `createCanceledHealthResult()`, `safeReadLastTranscript()`, `MAX_HEALTH_URL_LEN = 2048`, and frozen `OFF_STATE` / `INACTIVE_IMAGE_CONTEXT_RESULT` snapshots.
+    - Eliminated multi-reads on flipping/hostile `globalThis.localStorage`, `globalThis.document`, `options.mintSecret`, `options.isOverlayMicOpen`, consumer callback options, `AbortController.abort`/`signal`, and `session.lastTranscript`.
+    - Bounded canceled health-check URLs to `MAX_HEALTH_URL_LEN` and returned `Object.freeze(...)` snapshots.
+  - `src/lib/mind/voice-live/use-live-voice-session.ts`:
+    - Adopted React-free single-read guards across storage, document (`keydown` / `visibilitychange` listeners, `querySelector`, `closest`, `preventDefault`, `visibilityState`), `AbortController`, `optionsRef`, `end()`, `dispose()`, `setPipecatWsUrl()`, `setWireSampleRate()`, and `lastTranscript()`.
+    - Isolated async `pressMic()` / `start()` rejections via `safeInvokeAsync()` and froze initial/reset state snapshots.
+- **Tests & verification**:
+  - Updated `src/lib/mind/voice-live/use-live-voice-session.test.ts` and added Cycle 709 runtime unit test covering flipping/throwing `localStorage`, `document`, `options`, `AbortController`, `signal`, `lastTranscript`, async rejection isolation, bounded health URL, and frozen snapshots.
+  - `node --test src/lib/mind/voice-live/use-live-voice-session.test.ts`: **7 passed** (1 suite, 0 failures, 148.7 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 580.7 ms, `pipecat_ws`: 14.2 ms, `whisper_loop`: 2.2 ms, `xai_realtime`: 0.6 ms, `whisper_loop_fast`: 125.0 ms).
+- **Honest scope note**: Cycle 709 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 53.8% < 90%; not pushed).
+
