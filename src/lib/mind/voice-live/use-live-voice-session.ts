@@ -33,13 +33,16 @@ import {
   createCanceledHealthResult,
   getSafeDocument,
   getSafeLocalStorage,
+  readSafeOptionBoolean,
   readSafeOptionFn,
+  resolveHealthCheckUrl,
   safeAbortController,
   safeInvoke,
   safeInvokeAsync,
   safeReadAbortSignal,
   safeReadLastTranscript,
   safeReadProp,
+  safeReadSessionActive,
 } from "./use-live-voice-session-guards.ts";
 
 export {
@@ -48,10 +51,13 @@ export {
   createCanceledHealthResult,
   getSafeDocument,
   getSafeLocalStorage,
+  readSafeOptionBoolean,
   readSafeOptionFn,
+  resolveHealthCheckUrl,
   safeAbortController,
   safeReadAbortSignal,
   safeReadLastTranscript,
+  safeReadSessionActive,
 };
 
 export type UseLiveVoiceSessionOptions = {
@@ -104,7 +110,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
   const wireSampleRateRef = useRef(wireSampleRate);
   wireSampleRateRef.current = wireSampleRate;
   const safeOptions: UseLiveVoiceSessionOptions =
-    options && typeof options === "object" ? options : {};
+    options && typeof options === "object" && !Array.isArray(options) ? options : {};
   const optionsRef = useRef<UseLiveVoiceSessionOptions>(safeOptions);
   optionsRef.current = safeOptions;
 
@@ -163,7 +169,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
         pipelineMode: transportResolutionRef.current.requestedMode,
         pipecatWsUrl: pipecatWsUrlRef.current,
         wireSampleRate: wireSampleRateRef.current,
-        allowFallback: Boolean(safeReadProp(optionsRef.current, "allowFallback")),
+        allowFallback: readSafeOptionBoolean(optionsRef.current, "allowFallback"),
         mintSecret: mint,
         isOverlayMicOpen: () => {
           const checkOpen = readSafeOptionFn<() => boolean>(
@@ -172,7 +178,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
           );
           if (!checkOpen) return false;
           try {
-            return Boolean(checkOpen.call(optionsRef.current));
+            return checkOpen.call(optionsRef.current) === true;
           } catch {
             return false;
           }
@@ -245,7 +251,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
   }, []);
 
   const setMuted = useCallback((next: boolean) => {
-    if (!mountedRef.current) return;
+    if (!mountedRef.current || typeof next !== "boolean") return;
     sessionRef.current?.setMuted(next);
   }, []);
 
@@ -270,20 +276,20 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
 
   const sendText = useCallback((text: string) => {
     const session = sessionRef.current;
-    if (!session || !session.isActive) return false;
+    if (!session || !safeReadSessionActive(session)) return false;
     return session.sendText(text);
   }, []);
 
   const sendBargeIn = useCallback((id?: string) => {
     const session = sessionRef.current;
-    if (!session || !session.isActive) return null;
+    if (!session || !safeReadSessionActive(session)) return null;
     return session.sendBargeIn(id);
   }, []);
 
   const attachImageContext = useCallback(
     (jpegBase64: string, caption?: string) => {
       const session = sessionRef.current;
-      if (!session || !session.isActive) {
+      if (!session || !safeReadSessionActive(session)) {
         return INACTIVE_IMAGE_CONTEXT_RESULT;
       }
       return session.attachImageContext(jpegBase64, caption);
@@ -362,7 +368,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
 
   const checkPipecatHealth = useCallback(
     async (urlOverride?: string): Promise<PipecatWsHealthResult> => {
-      const targetUrl = urlOverride ?? pipecatWsUrlRef.current;
+      const targetUrl = resolveHealthCheckUrl(urlOverride, pipecatWsUrlRef.current);
       if (!mountedRef.current) {
         return createCanceledHealthResult(targetUrl);
       }
@@ -426,9 +432,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
       }
       const rawKey = safeReadProp(event, "key");
       const key = typeof rawKey === "string" ? rawKey : "";
-      const sessionActive = Boolean(
-        safeReadProp(sessionRef.current, "isActive") || isLiveVoiceOccupied(),
-      );
+      const sessionActive = safeReadSessionActive(sessionRef.current) || isLiveVoiceOccupied();
       if (
         !shouldEndLiveSessionOnEscape({
           key,
@@ -477,7 +481,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
     const doc = getSafeDocument();
     const onVis = () => {
       const hidden = safeReadProp(doc, "visibilityState") === "hidden";
-      if (hidden && Boolean(safeReadProp(sessionRef.current, "isActive"))) {
+      if (hidden && safeReadSessionActive(sessionRef.current)) {
         end();
       }
     };

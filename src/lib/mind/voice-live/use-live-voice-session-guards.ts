@@ -62,6 +62,23 @@ export function readSafeOptionFn<T extends (...args: never[]) => unknown>(
   return typeof value === "function" ? (value as T) : undefined;
 }
 
+export function readSafeOptionBoolean(options: unknown, key: string): boolean {
+  if (options === null || typeof options !== "object" || Array.isArray(options)) return false;
+  return safeReadProp(options, key) === true;
+}
+
+export function safeReadSessionActive(session: unknown): boolean {
+  if (session === null || typeof session !== "object" || Array.isArray(session)) return false;
+  return safeReadProp(session, "isActive") === true;
+}
+
+export function resolveHealthCheckUrl(urlOverride: unknown, fallbackUrl: string): string {
+  if (urlOverride === undefined) {
+    return typeof fallbackUrl === "string" ? fallbackUrl : "";
+  }
+  return typeof urlOverride === "string" ? urlOverride : "";
+}
+
 export function safeInvoke<T extends unknown[]>(
   fn: ((...args: T) => void) | undefined,
   ...args: T
@@ -103,6 +120,7 @@ export function createCanceledHealthResult(targetUrl: unknown): PipecatWsHealthR
 }
 
 export function safeReadLastTranscript(session: unknown): string {
+  if (session === null || typeof session !== "object" || Array.isArray(session)) return "";
   const raw = safeReadProp(session, "lastTranscript");
   if (typeof raw !== "string") return "";
   return raw.length > MAX_LAST_TRANSCRIPT_CHARS ? raw.slice(0, MAX_LAST_TRANSCRIPT_CHARS) : raw;

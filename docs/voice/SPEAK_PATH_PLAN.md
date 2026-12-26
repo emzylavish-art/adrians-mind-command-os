@@ -6599,3 +6599,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --experimental-strip-types --test src/lib/mind/voice-live/live-session.test.ts src/lib/mind/voice-live/playback.test.ts`: **36 passed** (0 failures, 494.5 ms).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 618.1 ms, `pipecat_ws`: 20.0 ms, `whisper_loop`: 3.5 ms, `xai_realtime`: 0.6 ms, `whisper_loop_fast`: 172.7 ms).
 - **Honest scope note**: Cycle 764 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 64.2% < 90%; not pushed).
+
+### Cycle 765 (20261226T184121Z) — Harden useLiveVoiceSession Option/Active/Health-URL/Strict-Boolean Guards
+- **Changes**:
+  - `src/lib/mind/voice-live/use-live-voice-session-guards.ts`:
+    - Added `readSafeOptionBoolean()` (rejects null/non-object/arrays and enforces strict `=== true`), `safeReadSessionActive()` (rejects null/non-object/arrays and enforces strict `isActive === true`), and `resolveHealthCheckUrl()` (falls back cleanly on `undefined`, rejects non-string overrides as `""`).
+    - Hardened `safeReadLastTranscript()` to reject `Array.isArray(session)` before reading `lastTranscript`.
+  - `src/lib/mind/voice-live/use-live-voice-session.ts`:
+    - Rejected `Array.isArray(options)` when normalizing hook options.
+    - Switched `allowFallback` to `readSafeOptionBoolean()`, `isOverlayMicOpen` to strict `=== true`, `setMuted` to strict `typeof next !== "boolean"`, `checkPipecatHealth` URL selection to `resolveHealthCheckUrl()`, and `sendText` / `sendBargeIn` / `attachImageContext` / Escape / visibilitychange active checks to `safeReadSessionActive()`.
+  - **Audit**: Verified `src/lib/mind/voice-live/barge-in.ts`, `bar-state.ts`, and `types.ts` already enforce array rejection, hostile-getter isolation, finite number bounds, and strict boolean guards with no remaining gaps.
+  - **Tests**: Added Cycle 765 regression tests in `src/lib/mind/voice-live/use-live-voice-session.test.ts`.
+- **Tests & verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/use-live-voice-session.test.ts src/lib/mind/voice-live/barge-in.test.ts src/lib/mind/voice-live/bar-state.test.ts src/lib/mind/voice-live/types.test.ts`: **30 passed** (0 failures, 256.8 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 542.7 ms, `pipecat_ws`: 12.2 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 67.0 ms).
+- **Honest scope note**: Cycle 765 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 64.3% < 90%; not pushed).

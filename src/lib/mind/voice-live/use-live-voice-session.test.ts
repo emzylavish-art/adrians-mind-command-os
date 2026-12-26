@@ -27,12 +27,15 @@ import {
   createCanceledHealthResult,
   getSafeDocument,
   getSafeLocalStorage,
+  readSafeOptionBoolean,
   readSafeOptionFn,
+  resolveHealthCheckUrl,
   safeAbortController,
   safeInvoke,
   safeInvokeAsync,
   safeReadAbortSignal,
   safeReadLastTranscript,
+  safeReadSessionActive,
 } from "./use-live-voice-session-guards.ts";
 
 function makeMemoryStorage(initial: Record<string, string> = {}) {
@@ -192,7 +195,7 @@ describe("useLiveVoiceSession config & secret minter hardening (cycle 658)", () 
       "utf8",
     );
     assert.match(src, /from "\.\/use-live-voice-session-guards\.ts"/);
-    assert.match(src, /const safeOptions: UseLiveVoiceSessionOptions =[\s\S]*?options && typeof options === "object" \? options : \{\};/);
+    assert.match(src, /const safeOptions: UseLiveVoiceSessionOptions =[\s\S]*?options && typeof options === "object" && !Array\.isArray\(options\) \? options : \{\};/);
     assert.match(src, /readSafeOptionFn<LiveSessionDeps\["mintSecret"\]>\(/);
     assert.match(src, /readSafeOptionFn<\(\) => boolean>\([\s\S]*?"isOverlayMicOpen"/);
     assert.match(src, /safeAbortController\(healthProbeAbortRef\.current\)/);
@@ -363,5 +366,43 @@ describe("useLiveVoiceSession config & secret minter hardening (cycle 658)", () 
     const hugeTranscript = "a".repeat(MAX_LAST_TRANSCRIPT_CHARS + 250);
     const bounded = safeReadLastTranscript({ lastTranscript: hugeTranscript });
     assert.equal(bounded.length, MAX_LAST_TRANSCRIPT_CHARS);
+  });
+
+  it("hardens hook option booleans, session active/transcript array rejection, health URL override, and strict setMuted (cycle 765)", () => {
+    // readSafeOptionBoolean rejects arrays, null, non-booleans, and throwing getters
+    assert.equal(readSafeOptionBoolean(null, "allowFallback"), false);
+    assert.equal(readSafeOptionBoolean(Object.assign([], { allowFallback: true }), "allowFallback"), false);
+    assert.equal(readSafeOptionBoolean({ allowFallback: "true" }, "allowFallback"), false);
+    assert.equal(readSafeOptionBoolean({ allowFallback: 1 }, "allowFallback"), false);
+    assert.equal(readSafeOptionBoolean({ get allowFallback() { throw new Error("boom"); } }, "allowFallback"), false);
+    assert.equal(readSafeOptionBoolean({ allowFallback: true }, "allowFallback"), true);
+
+    // safeReadSessionActive rejects arrays, null, non-booleans, and throwing getters
+    assert.equal(safeReadSessionActive(null), false);
+    assert.equal(safeReadSessionActive(Object.assign([], { isActive: true })), false);
+    assert.equal(safeReadSessionActive({ isActive: "yes" }), false);
+    assert.equal(safeReadSessionActive({ isActive: 1 }), false);
+    assert.equal(safeReadSessionActive({ get isActive() { throw new Error("boom"); } }), false);
+    assert.equal(safeReadSessionActive({ isActive: true }), true);
+
+    // safeReadLastTranscript rejects arrays masquerading as sessions
+    assert.equal(safeReadLastTranscript(Object.assign([], { lastTranscript: "leaked" })), "");
+
+    // resolveHealthCheckUrl falls back on undefined and rejects non-string overrides
+    assert.equal(resolveHealthCheckUrl(undefined, "ws://127.0.0.1:8765/ws"), "ws://127.0.0.1:8765/ws");
+    assert.equal(resolveHealthCheckUrl("wss://custom.example/ws", "ws://127.0.0.1:8765/ws"), "wss://custom.example/ws");
+    assert.equal(resolveHealthCheckUrl(12345, "ws://127.0.0.1:8765/ws"), "");
+    assert.equal(resolveHealthCheckUrl(null, "ws://127.0.0.1:8765/ws"), "");
+
+    // Hook source enforces strict boolean guards and array rejection
+    const src = fs.readFileSync(
+      path.join(path.dirname(new URL(import.meta.url).pathname), "use-live-voice-session.ts"),
+      "utf8",
+    );
+    assert.match(src, /allowFallback: readSafeOptionBoolean\(optionsRef\.current, "allowFallback"\)/);
+    assert.match(src, /return checkOpen\.call\(optionsRef\.current\) === true;/);
+    assert.match(src, /if \(!mountedRef\.current \|\| typeof next !== "boolean"\) return;/);
+    assert.match(src, /const targetUrl = resolveHealthCheckUrl\(urlOverride, pipecatWsUrlRef\.current\);/);
+    assert.match(src, /if \(hidden && safeReadSessionActive\(sessionRef\.current\)\)/);
   });
 });
