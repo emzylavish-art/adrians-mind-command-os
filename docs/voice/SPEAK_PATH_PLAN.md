@@ -6790,3 +6790,11 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Not reproduced in isolation. Difference from cycle 781: there the 3G case ran second, after the 16 kHz case in the same process. Hunch to test next: order/warm-state dependence (run full two-profile probe with seeds repeated) — unverified.
 - Raw: docs/voice/probe-runs/cycle782_hf3g_acc_s{194,195,196}_r{1,2}.out.
 
+
+### Cycle 783 (20261226T230958Z): full two-profile probe (16k then 3G) under `accurate`, repeated seeds
+- Real local runs (loopback WS, real CPU models, simulated 3G 90±30 ms / 5% drop + -12 dB RT60 400 ms reverb; not a live mic or radio link), VS_WHISPER_LOOP_PROFILE=accurate (base.en), both profiles in one process, seeds 194×2, 195, 196: **4/4 runs passed both profiles**, 1 acoustic barge-in per profile, 0 post-turn-2 interrupts, trace empty.
+- Turn-2 STT-final→first WS audio, 16k: 244.87 / 265.52 / 289.94 / 308.6 ms; 3G: 313.89 / 408.91 / 426.75 / 366.85 ms.
+- Turn 1: 16k "Americans" 4/4; 3G "America" (plural dropped) 4/4.
+- The order/warm-state hunch is not confirmed. Accurate 3G tally across cycles 781–783: 12/13 runs passed (the 1 failure was in cycle 781). The spurious barge-in is rare and intermittent. The new trace fields will capture it if it recurs.
+- Raw: docs/voice/probe-runs/cycle783_hf_full_acc_s{194_r1,194_r2,195_r1,196_r1}.out.
+
