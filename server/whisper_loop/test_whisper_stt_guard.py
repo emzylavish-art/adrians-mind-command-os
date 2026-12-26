@@ -1052,3 +1052,25 @@ def test_cycle727_whisper_stt_mapping_reset_bounded_cut_id_and_control_char_user
         assert intr in out
 
     asyncio.run(_run())
+
+
+def test_cycle742_model_name_validation_join_parts_and_filter_segments(monkeypatch):
+    from types import SimpleNamespace
+    import pytest
+    import whisper_stt as ws
+
+    for bad in (b"tiny.en", bytearray(b"tiny.en"), memoryview(b"tiny.en"), "", "   ", "tiny\x00.en", "tiny\n.en", "a" * 4097, None, 123):
+        with pytest.raises(ValueError):
+            ws.load_model(bad)  # type: ignore[arg-type]
+
+    monkeypatch.setenv("VS_WHISPER_MODEL", "bad\x07model")
+    stt_env = ws.FasterWhisperSTT(model="also\nbad")
+    assert stt_env.model_name == "tiny.en"
+
+    assert ws.join_parts("hello") == ""  # type: ignore[arg-type]
+    assert ws.join_parts(b"hello") == ""  # type: ignore[arg-type]
+    assert ws.join_parts(None) == ""  # type: ignore[arg-type]
+    assert ws.join_parts(["Hello.", None, 42, "World."]) == "Hello world."  # type: ignore[list-item]
+
+    segs = [SimpleNamespace(text=123), SimpleNamespace(text=b"bytes"), SimpleNamespace(text="  valid text  ")]
+    assert stt_env._filter_segments(segs) == "valid text"

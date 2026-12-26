@@ -366,3 +366,16 @@ def test_cycle716_echo_guard_oversized_playback_and_process_bounds():
         assert len(out_m) == 320 and np.all(np.isfinite(out_m))
     finally:
         eg._MAX_PROCESS_SAMPLES = orig_max
+
+
+def test_cycle742_echo_guard_residual_ratio_overflow_safe():
+    import numpy as np
+    from echo_guard import EchoGuard
+
+    g = EchoGuard(ref_ms=100, max_lag_ms=10, lag_step_ms=1.0)
+    # Large finite float32 values whose dot-product squares overflow float64 when multiplied
+    big = np.full(160, 1e38, dtype=np.float32)
+    g.ref[-160:] = big
+    r = g.residual_ratio(big)
+    assert np.isfinite(r)
+    assert 0.0 <= r <= 1.0

@@ -120,7 +120,11 @@ class EchoGuard:
             c = float(m @ r)
             if not math.isfinite(c):
                 continue
-            best = min(best, max(0.0, 1.0 - (c * c) / (me * re)))
+            denom = me * re
+            num = c * c
+            if not (math.isfinite(denom) and denom > 0.0 and math.isfinite(num)):
+                continue
+            best = min(best, max(0.0, 1.0 - num / denom))
         return max(0.0, min(1.0, best))
 
     def is_user(self, mic: np.ndarray) -> bool:

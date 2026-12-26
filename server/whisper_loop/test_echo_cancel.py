@@ -2537,3 +2537,41 @@ def test_cycle727_echo_cancel_mapping_metadata_and_playback_tap_reset():
         assert ec.stamped == 1
 
     asyncio.run(_run())
+
+
+def test_cycle742_vs_dt_rms_sanitizes_nonfinite_residual():
+    import asyncio
+    import numpy as np
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    from echo_cancel import EchoCancelIn, PlaybackRef
+
+    class _NaNGuard:
+        def process(self, mic, ref, **_kw):
+            out = np.full(len(mic), np.nan, dtype=np.float64)
+            out[0] = np.inf
+            return out
+        def reset(self):
+            pass
+
+    async def _run():
+        ref = PlaybackRef()
+        ec = EchoCancelIn(ref=ref, level_k=2.0, level_soft_knee=True)
+        ec.guard = _NaNGuard()
+        ec._level_erl = 0.1
+        ec._level_env = 1e8
+        ec._level_gate_env = 1e8
+        ec._level_lag_locked = True
+        pushed = []
+        async def _push(f, d=FrameDirection.DOWNSTREAM):
+            pushed.append(f)
+        ec.push_frame = _push  # type: ignore[method-assign]
+        mic = (np.full(320, 8000, dtype=np.int16)).tobytes()
+        frame = InputAudioRawFrame(audio=mic, sample_rate=16000, num_channels=1)
+        await ec.process_frame(frame, FrameDirection.DOWNSTREAM)
+        assert len(pushed) == 1
+        md = pushed[0].metadata
+        if "vs_dt_rms" in md:
+            assert np.isfinite(md["vs_dt_rms"])
+
+    asyncio.run(_run())

@@ -726,12 +726,18 @@ class EchoCancelIn(FrameProcessor):
                     # Also stamp during brief TTS inter-word pauses (_dt_gate_env <= 1e6) once lag and
                     # ERL are locked so strong unattenuated near-end onset frames aren't dropped by dt_fast.
                     if _m_e >= _dt_eff_ratio * max(_dt_gate_env, 1e6):
-                        md["vs_dt_rms"] = float(np.sqrt(float(e @ e) / max(len(e), 1)))
+                        _dt_e = e if np.all(np.isfinite(e)) else np.nan_to_num(e, nan=0.0, posinf=32767.0, neginf=-32768.0)
+                        _dt_rms = float(np.sqrt(float(_dt_e @ _dt_e) / max(len(_dt_e), 1)))
+                        if np.isfinite(_dt_rms):
+                            md["vs_dt_rms"] = _dt_rms
                 elif _dt_gate_env > 1e6 and self.level_soft_knee and _soft_knee_raw_gain >= 0.25:
                     # Upper half of soft-knee (instantaneous _alpha >= 0.5, not release decay):
                     # stamp the already soft-knee-attenuated residual RMS so strong barge-in
                     # onset frames right below level_k * erl * gate_env still count toward dt_fast.
-                    md["vs_dt_rms"] = float(np.sqrt(float(e @ e) / max(len(e), 1)))
+                    _dt_e = e if np.all(np.isfinite(e)) else np.nan_to_num(e, nan=0.0, posinf=32767.0, neginf=-32768.0)
+                    _dt_rms = float(np.sqrt(float(_dt_e @ _dt_e) / max(len(_dt_e), 1)))
+                    if np.isfinite(_dt_rms):
+                        md["vs_dt_rms"] = _dt_rms
             if not np.all(np.isfinite(e)):
                 e = np.nan_to_num(e, nan=0.0, posinf=32767.0, neginf=-32768.0)
             frame = InputAudioRawFrame(audio=np.clip(e, -32768, 32767).astype(np.int16).tobytes(),

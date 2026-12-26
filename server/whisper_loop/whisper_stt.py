@@ -45,6 +45,7 @@ _MIN_SAMPLE_RATE = 100
 _MAX_SAMPLE_RATE = 1_000_000
 _MAX_WHISPER_THREADS = 64
 _MAX_CHUNK_S = 30
+_MAX_MODEL_NAME_CHARS = 4096
 
 
 def _finite_float(val: object, default: float, lo: float | None = None, hi: float | None = None) -> float:
@@ -75,6 +76,24 @@ def _opt_finite_metric(val: object) -> float | None:
 
 def _has_control_chars(s: str) -> bool:
     return any(ord(ch) < 32 or ord(ch) == 127 for ch in s)
+
+
+def _validate_model_name(name: object) -> str:
+    if not isinstance(name, str):
+        raise ValueError(f"whisper model name must be a non-empty str, got {type(name).__name__}")
+    s = name.strip()
+    if not s or len(s) > _MAX_MODEL_NAME_CHARS or _has_control_chars(s):
+        raise ValueError(f"invalid whisper model name: {name!r}")
+    return s
+
+
+def _sanitize_model_name(val: object) -> str:
+    if not isinstance(val, str):
+        return ""
+    s = val.strip()
+    if not s or len(s) > _MAX_MODEL_NAME_CHARS or _has_control_chars(s):
+        return ""
+    return s
 
 
 def _valid_cut_id(val: object) -> int | None:
@@ -151,12 +170,13 @@ def stt_threads() -> int:
 
 
 def load_model(name: str = "tiny.en") -> WhisperModel:
+    clean = _validate_model_name(name)
     with _CACHE_LOCK:
-        if name not in _CACHE:
-            _CACHE[name] = WhisperModel(name, device="cpu", compute_type="int8",
-                                        cpu_threads=stt_threads(),
-                                        download_root=str(_MODELS))
-        return _CACHE[name]
+        if clean not in _CACHE:
+            _CACHE[clean] = WhisperModel(clean, device="cpu", compute_type="int8",
+                                         cpu_threads=stt_threads(),
+                                         download_root=str(_MODELS))
+        return _CACHE[clean]
 
 
 def warmup_model(name: str = "tiny.en") -> float:
@@ -198,8 +218,16 @@ def to_16k(pcm16: bytes, rate: int) -> np.ndarray:
 def join_parts(parts: list[str]) -> str:
     """Join prefix-commit pieces as one sentence: Whisper ends each piece with a sentence break
     and capitalises the next, which the full-buffer transcript does not have at a pause."""
+    if parts is None or isinstance(parts, (str, bytes, bytearray, memoryview)):
+        return ""
+    try:
+        it = iter(parts)
+    except TypeError:
+        return ""
     out = ""
-    for p in parts:
+    for p in it:
+        if not isinstance(p, str):
+            continue
         p = p.strip()
         if not p:
             continue
@@ -227,8 +255,9 @@ class FasterWhisperSTT(FrameProcessor):
                  trim_lead_silence: bool | None = None,
                  max_buffer_s: float = DEFAULT_MAX_BUFFER_S, **kwargs):
         super().__init__(**kwargs)
-        raw_model = model.strip() if isinstance(model, str) else ""
-        self.model_name = raw_model or os.environ.get("VS_WHISPER_MODEL", "").strip() or "tiny.en"
+        raw_model = _sanitize_model_name(model)
+        env_model = _sanitize_model_name(os.environ.get("VS_WHISPER_MODEL", ""))
+        self.model_name = raw_model or env_model or "tiny.en"
         clean_uid = user_id.strip() if isinstance(user_id, str) else ""
         self.user_id = clean_uid if (clean_uid and not _has_control_chars(clean_uid)) else "user"
         # Encoder window in seconds (opt-in, VS_WHISPER_CHUNK): a number (e.g. 10), or "auto" for the
@@ -341,7 +370,8 @@ class FasterWhisperSTT(FrameProcessor):
     def _filter_segments(self, segs) -> str:
         kept: list[str] = []
         for s in segs:
-            txt = (getattr(s, "text", "") or "").strip()
+            raw_txt = getattr(s, "text", None)
+            txt = raw_txt.strip() if isinstance(raw_txt, str) else ""
             if not txt:
                 continue
             nsp = _opt_finite_metric(getattr(s, "no_speech_prob", None))

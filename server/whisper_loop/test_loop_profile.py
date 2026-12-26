@@ -86,3 +86,9 @@ def test_cycle717_profiles_immutable_and_setting_bounds(monkeypatch):
     monkeypatch.setenv("VS_WHISPER_PREFIX", "x" * (_MAX_VALUE_CHARS + 500))
     got = setting("VS_WHISPER_PREFIX")
     assert len(got) == _MAX_VALUE_CHARS and got == "x" * _MAX_VALUE_CHARS
+
+
+def test_cycle742_setting_rejects_ascii_control_chars():
+    for bad in ("VS_WHISPER\n_PREFIX", "VS_WHISPER\r_PREFIX", "VS_WHISPER\x1b_PREFIX", "VS_WHISPER\x7f_PREFIX"):
+        with pytest.raises(ValueError):
+            setting(bad)

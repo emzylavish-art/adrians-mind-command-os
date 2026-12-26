@@ -563,3 +563,17 @@ def test_cycle726_turn_gate_bounds_mapping_and_control_char_user_id(monkeypatch)
         assert g._user_id == ""
 
     asyncio.run(run())
+
+
+def test_cycle742_valid_src_id_handles_huge_int_without_overflow():
+    import sys
+    from turn_gate import _valid_src_id
+
+    assert _valid_src_id(10**400) is None
+    assert _valid_src_id(-(10**400)) is None
+    assert _valid_src_id(sys.maxsize + 1) is None
+    assert _valid_src_id(sys.maxsize) == sys.maxsize
+    assert _valid_src_id(1) == 1
+    assert _valid_src_id(float("inf")) is None
+    assert _valid_src_id(float("nan")) is None
+    assert _valid_src_id(True) is None

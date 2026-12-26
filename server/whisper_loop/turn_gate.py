@@ -50,11 +50,13 @@ def _has_control_chars(s: str) -> bool:
 
 
 def _valid_src_id(value: object) -> int | float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool):
         return None
-    if not math.isfinite(value) or value <= 0 or value > sys.maxsize:
-        return None
-    return value
+    if isinstance(value, int):
+        return value if 0 < value <= sys.maxsize else None
+    if isinstance(value, float):
+        return value if math.isfinite(value) and 0 < value <= sys.maxsize else None
+    return None
 
 
 def _extract_src_id(frame: Frame) -> int | float | None:

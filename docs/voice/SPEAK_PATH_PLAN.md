@@ -6203,3 +6203,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/pytest -q server/pipecat/test_ws_server.py server/whisper_loop/test_whisper_loop.py server/whisper_loop/test_piper_tts.py server/whisper_loop/test_local_llm.py`: **123 passed** (0 failures, 63.49s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 443.5 ms, `pipecat_ws`: 10.8 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 50.2 ms).
 - **Honest scope note**: Cycle 741 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 60.2% < 90%; not pushed).
+### Cycle 742 — Harden `loop_profile.py`, `turn_gate.py`, `whisper_stt.py`, `echo_guard.py` & `echo_cancel.py` Control-Char, Overflow, Model-Name & NaN Guards (2026-12-26)
+- **Changes**:
+  - `server/whisper_loop/loop_profile.py`:
+    - Generalized `setting(name, fallback)` from NUL-only rejection to rejecting all ASCII control characters (`\x00`..`\x1f`, `\x7f`) via `_has_control_chars()`.
+  - `server/whisper_loop/turn_gate.py`:
+    - Fixed `_valid_src_id()` so huge Python `int` values (e.g. `10**400`) are range-checked directly against `0 < value <= sys.maxsize` without calling `math.isfinite()` and raising `OverflowError`.
+  - `server/whisper_loop/whisper_stt.py`:
+    - Added `_validate_model_name()` and `_sanitize_model_name()` (`<= 4096` chars, no ASCII control chars, rejecting `bytes`/`bytearray`/`memoryview` and non-`str`) to `load_model()` and `FasterWhisperSTT.__init__()` (covering explicit `model` and `VS_WHISPER_MODEL` env var).
+    - Hardened `join_parts()` against `None`, scalar `str`/`bytes`/`bytearray`/`memoryview`, and non-`str` elements, and hardened `_filter_segments()` against non-`str` `segment.text`.
+  - `server/whisper_loop/echo_guard.py`:
+    - Guarded `EchoGuard.residual_ratio()` against non-finite `me * re` / `c * c` products before computing `1.0 - num / denom`.
+  - `server/whisper_loop/echo_cancel.py`:
+    - Sanitized non-finite residual samples `e` and checked `np.isfinite(_dt_rms)` before stamping `md["vs_dt_rms"]` in `EchoCancelIn.process_frame()`.
+  - **Tests**: Added Cycle 742 unit tests across `server/whisper_loop/test_loop_profile.py`, `server/whisper_loop/test_turn_gate.py`, `server/whisper_loop/test_whisper_stt_guard.py`, `server/whisper_loop/test_echo_guard.py`, and `server/whisper_loop/test_echo_cancel.py`.
+- **Tests & verification**:
+  - `server/pipecat/.venv/bin/pytest -q server/whisper_loop/test_loop_profile.py server/whisper_loop/test_turn_gate.py server/whisper_loop/test_whisper_stt_guard.py server/whisper_loop/test_echo_guard.py server/whisper_loop/test_echo_cancel.py`: **139 passed** (0 failures, 9.13s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 401.7 ms, `pipecat_ws`: 15.0 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 47.9 ms).
+- **Honest scope note**: Cycle 742 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 60.5% < 90%; not pushed).

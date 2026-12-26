@@ -23,11 +23,15 @@ PROFILES: Mapping[str, Mapping[str, str]] = MappingProxyType(
 )
 
 
+def _has_control_chars(s: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in s)
+
+
 def setting(name: str, fallback: str = "") -> str:
     if not isinstance(name, str) or not name.strip():
         raise ValueError(f"setting name must be a non-empty string, got {name!r}")
-    if "\x00" in name:
-        raise ValueError("setting name must not contain NUL bytes")
+    if _has_control_chars(name):
+        raise ValueError("setting name must not contain ASCII control characters")
     key = name.strip()
     if len(key) > _MAX_NAME_CHARS:
         raise ValueError(f"setting name too long ({len(key)} > {_MAX_NAME_CHARS})")
