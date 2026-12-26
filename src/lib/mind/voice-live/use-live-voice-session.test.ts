@@ -20,6 +20,9 @@ import {
 } from "./transport-selector.ts";
 import {
   INACTIVE_IMAGE_CONTEXT_RESULT,
+  MAX_HEALTH_URL_LEN,
+  MAX_HEALTH_URL_SCAN_LEN,
+  MAX_LAST_TRANSCRIPT_CHARS,
   OFF_STATE,
   createCanceledHealthResult,
   getSafeDocument,
@@ -325,5 +328,40 @@ describe("useLiveVoiceSession config & secret minter hardening (cycle 658)", () 
     // 9. Static snapshots are frozen
     assert.equal(Object.isFrozen(OFF_STATE), true);
     assert.equal(Object.isFrozen(INACTIVE_IMAGE_CONTEXT_RESULT), true);
+  });
+
+  it("bounds canceled health URL pre-trim scan & lastTranscript length, and rejects arrays in guards (cycle 762)", () => {
+    // Array objects cannot masquerade as localStorage, document, AbortController, AbortSignal, or options bags
+    const arrStorage = Object.assign([], { getItem: () => "x" });
+    assert.equal(getSafeLocalStorage({ localStorage: arrStorage }), null);
+    assert.equal(getSafeDocument({ document: [] }), null);
+    let arrayAbortCalled = false;
+    const arrController = Object.assign([], {
+      abort: () => {
+        arrayAbortCalled = true;
+      },
+      signal: [],
+    }) as unknown as AbortController;
+    safeAbortController(arrController);
+    assert.equal(arrayAbortCalled, false);
+    assert.equal(safeReadAbortSignal(arrController), undefined);
+    assert.equal(safeReadAbortSignal({ signal: [] } as unknown as AbortController), undefined);
+    assert.equal(readSafeOptionFn(["a"], "map"), undefined);
+
+    // safeInvokeAsync ignores non-function inputs without throwing
+    safeInvokeAsync(null as unknown as () => Promise<unknown>);
+
+    // createCanceledHealthResult bounds huge URLs before .trim()
+    const giantWhitespace = " ".repeat(MAX_HEALTH_URL_SCAN_LEN + 500) + "ws://127.0.0.1:8765/ws";
+    const wsCanceled = createCanceledHealthResult(giantWhitespace);
+    assert.equal(wsCanceled.url, "");
+    const giantUrl = "  ws://127.0.0.1:8765/" + "x".repeat(MAX_HEALTH_URL_SCAN_LEN + 500);
+    const urlCanceled = createCanceledHealthResult(giantUrl);
+    assert.equal(urlCanceled.url.length, MAX_HEALTH_URL_LEN);
+
+    // safeReadLastTranscript caps oversized transcript strings
+    const hugeTranscript = "a".repeat(MAX_LAST_TRANSCRIPT_CHARS + 250);
+    const bounded = safeReadLastTranscript({ lastTranscript: hugeTranscript });
+    assert.equal(bounded.length, MAX_LAST_TRANSCRIPT_CHARS);
   });
 });

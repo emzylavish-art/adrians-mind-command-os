@@ -92,7 +92,7 @@ function safeAudioContextState(ctx: AudioContext | null | undefined): AudioConte
 }
 
 function extractMediaTracks(media: MediaStream | null | undefined): MediaStreamTrack[] {
-  if (!media || typeof media !== "object") return [];
+  if (!media || typeof media !== "object" || Array.isArray(media)) return [];
   try {
     const getTracks = safeReadProp<() => Iterable<MediaStreamTrack>>(media, "getTracks");
     if (typeof getTracks !== "function") return [];
@@ -165,8 +165,8 @@ export class LiveMicStream {
   static readonly MAX_APPENDED_BYTES_HINT = 24_000 * 2 * 60; // ~1 min of pcm16 — reset counter only
 
   constructor(handlers: MicStreamHandlers = {}, options: MicStreamOptions = {}) {
-    this.handlers = handlers && typeof handlers === "object" ? handlers : {};
-    const safeOptions = options && typeof options === "object" ? options : {};
+    this.handlers = handlers && typeof handlers === "object" && !Array.isArray(handlers) ? handlers : {};
+    const safeOptions = options && typeof options === "object" && !Array.isArray(options) ? options : {};
     const rawRate = safeReadProp<unknown>(safeOptions, "sampleRate");
     const rawGum = safeReadProp<typeof navigator.mediaDevices.getUserMedia>(safeOptions, "getUserMediaImpl");
     this.sampleRate = normalizeMicSampleRate(rawRate, 24_000);
@@ -256,7 +256,7 @@ export class LiveMicStream {
     const trackCleanups: Array<() => void> = [];
 
     try {
-      if (!media || typeof media !== "object") {
+      if (!media || typeof media !== "object" || Array.isArray(media)) {
         throw Object.assign(new Error("Microphone stream unavailable."), { name: "NotReadableError" });
       }
       const tracks = extractMediaTracks(media);
@@ -265,9 +265,9 @@ export class LiveMicStream {
       }
 
       const Ctx =
-        (globalThis as unknown as { AudioContext?: typeof AudioContext }).AudioContext ??
-        (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!Ctx) throw new Error("This browser has no AudioContext.");
+        safeReadProp<typeof AudioContext>(globalThis, "AudioContext") ??
+        safeReadProp<typeof AudioContext>(globalThis, "webkitAudioContext");
+      if (typeof Ctx !== "function") throw new Error("This browser has no AudioContext.");
       ctx = new Ctx();
       if (safeAudioContextState(ctx) === "suspended") {
         try {
@@ -510,5 +510,11 @@ export function bufferToBase64(buffer: ArrayBuffer): string {
   for (let i = 0; i < bytes.length; i += chunk) {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
-  return btoa(binary);
+  try {
+    const encodeBase64 = safeReadProp<(data: string) => string>(globalThis, "btoa");
+    if (typeof encodeBase64 !== "function") return "";
+    return encodeBase64(binary);
+  } catch {
+    return "";
+  }
 }

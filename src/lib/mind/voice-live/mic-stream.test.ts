@@ -986,4 +986,77 @@ describe("LiveMicStream lifecycle and teardown hardening", () => {
       (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
     }
   });
+
+  it("rejects array handlers/options/media, survives hostile/non-function AudioContext, and guards btoa (cycle 762)", async () => {
+    const arrayHandlers = [] as unknown as MicStreamHandlers & { onLevel?: (n: number) => void };
+    let arrayLevelCalled = false;
+    arrayHandlers.onLevel = () => {
+      arrayLevelCalled = true;
+    };
+    const arrayOptions = [] as unknown as { sampleRate?: number };
+    arrayOptions.sampleRate = 16_000;
+    const micFromArrays = new LiveMicStream(arrayHandlers, arrayOptions);
+    assert.equal(micFromArrays.targetSampleRate, 24_000);
+    micFromArrays.stop();
+    assert.equal(arrayLevelCalled, false);
+
+    // Array returned by getUserMedia is rejected cleanly as NotReadableError
+    const micArrayMedia = new LiveMicStream(
+      {},
+      { getUserMediaImpl: async () => ([] as unknown as MediaStream) },
+    );
+    await assert.rejects(
+      () => micArrayMedia.start(),
+      (err: unknown) => (err as { name?: string })?.name === "NotReadableError",
+    );
+
+    // Hostile AudioContext getter falls back to webkitAudioContext; non-function AudioContext throws cleanly
+    const origCtxDesc = Object.getOwnPropertyDescriptor(globalThis, "AudioContext");
+    const origWebkitDesc = Object.getOwnPropertyDescriptor(globalThis, "webkitAudioContext");
+    const origBtoaDesc = Object.getOwnPropertyDescriptor(globalThis, "btoa");
+    try {
+      Object.defineProperty(globalThis, "AudioContext", {
+        configurable: true,
+        get() {
+          throw new Error("hostile AudioContext getter");
+        },
+      });
+      Object.defineProperty(globalThis, "webkitAudioContext", {
+        configurable: true,
+        writable: true,
+        value: { notAConstructor: true },
+      });
+      const fakeStream = { getTracks: () => [] } as unknown as MediaStream;
+      const micBadCtx = new LiveMicStream(
+        {},
+        { getUserMediaImpl: async () => fakeStream },
+      );
+      await assert.rejects(() => micBadCtx.start(), /no AudioContext/i);
+
+      // Missing/throwing btoa returns "" cleanly instead of throwing
+      Object.defineProperty(globalThis, "btoa", {
+        configurable: true,
+        writable: true,
+        value: () => {
+          throw new Error("btoa exploded");
+        },
+      });
+      const pcm = new Uint8Array([1, 2, 3, 4]).buffer;
+      assert.equal(bufferToBase64(pcm), "");
+
+      Object.defineProperty(globalThis, "btoa", {
+        configurable: true,
+        writable: true,
+        value: undefined,
+      });
+      assert.equal(bufferToBase64(pcm), "");
+    } finally {
+      if (origCtxDesc) Object.defineProperty(globalThis, "AudioContext", origCtxDesc);
+      else delete (globalThis as Record<string, unknown>).AudioContext;
+      if (origWebkitDesc) Object.defineProperty(globalThis, "webkitAudioContext", origWebkitDesc);
+      else delete (globalThis as Record<string, unknown>).webkitAudioContext;
+      if (origBtoaDesc) Object.defineProperty(globalThis, "btoa", origBtoaDesc);
+      else delete (globalThis as Record<string, unknown>).btoa;
+    }
+  });
 });

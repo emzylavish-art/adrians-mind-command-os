@@ -7,6 +7,8 @@ import type { PipecatWsHealthResult } from "./transport-selector.ts";
 import type { LiveVoicePublicState } from "./types.ts";
 
 export const MAX_HEALTH_URL_LEN = 2048;
+export const MAX_HEALTH_URL_SCAN_LEN = MAX_HEALTH_URL_LEN * 4;
+export const MAX_LAST_TRANSCRIPT_CHARS = 8_192;
 
 export function safeReadProp(obj: unknown, key: string): unknown {
   if (obj === null || (typeof obj !== "object" && typeof obj !== "function")) {
@@ -21,19 +23,19 @@ export function safeReadProp(obj: unknown, key: string): unknown {
 
 export function getSafeLocalStorage(host: unknown = globalThis): Storage | null {
   const storage = safeReadProp(host, "localStorage");
-  if (storage === null || typeof storage !== "object") return null;
+  if (storage === null || typeof storage !== "object" || Array.isArray(storage)) return null;
   const getItem = safeReadProp(storage, "getItem");
   return typeof getItem === "function" ? (storage as Storage) : null;
 }
 
 export function getSafeDocument(host: unknown = globalThis): Document | null {
   const doc = safeReadProp(host, "document");
-  if (doc === null || typeof doc !== "object") return null;
+  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) return null;
   return doc as Document;
 }
 
 export function safeAbortController(controller: AbortController | null): void {
-  if (!controller || typeof controller !== "object") return;
+  if (!controller || typeof controller !== "object" || Array.isArray(controller)) return;
   const abortFn = safeReadProp(controller, "abort");
   if (typeof abortFn !== "function") return;
   try {
@@ -44,15 +46,18 @@ export function safeAbortController(controller: AbortController | null): void {
 }
 
 export function safeReadAbortSignal(controller: AbortController | null): AbortSignal | undefined {
-  if (!controller || typeof controller !== "object") return undefined;
+  if (!controller || typeof controller !== "object" || Array.isArray(controller)) return undefined;
   const signal = safeReadProp(controller, "signal");
-  return signal !== null && typeof signal === "object" ? (signal as AbortSignal) : undefined;
+  return signal !== null && typeof signal === "object" && !Array.isArray(signal)
+    ? (signal as AbortSignal)
+    : undefined;
 }
 
 export function readSafeOptionFn<T extends (...args: never[]) => unknown>(
   options: unknown,
   key: string,
 ): T | undefined {
+  if (options === null || typeof options !== "object" || Array.isArray(options)) return undefined;
   const value = safeReadProp(options, key);
   return typeof value === "function" ? (value as T) : undefined;
 }
@@ -70,6 +75,7 @@ export function safeInvoke<T extends unknown[]>(
 }
 
 export function safeInvokeAsync(fn: () => Promise<unknown>): void {
+  if (typeof fn !== "function") return;
   try {
     void Promise.resolve(fn()).catch(() => {
       /* isolate async start/pressMic rejections from unhandledRejection */
@@ -80,7 +86,13 @@ export function safeInvokeAsync(fn: () => Promise<unknown>): void {
 }
 
 export function createCanceledHealthResult(targetUrl: unknown): PipecatWsHealthResult {
-  const raw = typeof targetUrl === "string" ? targetUrl.trim() : "";
+  const boundedRaw =
+    typeof targetUrl === "string"
+      ? targetUrl.length > MAX_HEALTH_URL_SCAN_LEN
+        ? targetUrl.slice(0, MAX_HEALTH_URL_SCAN_LEN)
+        : targetUrl
+      : "";
+  const raw = boundedRaw.trim();
   const url = raw.length > MAX_HEALTH_URL_LEN ? raw.slice(0, MAX_HEALTH_URL_LEN) : raw;
   return Object.freeze({
     ok: false,
@@ -92,7 +104,8 @@ export function createCanceledHealthResult(targetUrl: unknown): PipecatWsHealthR
 
 export function safeReadLastTranscript(session: unknown): string {
   const raw = safeReadProp(session, "lastTranscript");
-  return typeof raw === "string" ? raw : "";
+  if (typeof raw !== "string") return "";
+  return raw.length > MAX_LAST_TRANSCRIPT_CHARS ? raw.slice(0, MAX_LAST_TRANSCRIPT_CHARS) : raw;
 }
 
 export const INACTIVE_IMAGE_CONTEXT_RESULT = Object.freeze({

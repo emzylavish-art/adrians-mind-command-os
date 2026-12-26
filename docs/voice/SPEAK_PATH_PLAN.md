@@ -6547,3 +6547,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --experimental-strip-types --test src/lib/mind/voice-live/spam-guard.test.ts src/lib/mind/voice-live/mic-probe.test.ts src/lib/mind/voice-live/barge-in.test.ts src/lib/mind/voice-live/types.test.ts src/lib/mind/voice-live/speaker-gain.test.ts src/lib/mind/voice-live/playback.test.ts`: **56 passed** (0 failures, 183.4 ms).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 411.5 ms, `pipecat_ws`: 10.2 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 47.3 ms).
 - **Honest scope note**: Cycle 761 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 63.7% < 90%; not pushed).
+
+### Cycle 762 (20261226T175614Z) — Harden Mic-Stream & Session-Guards Array/Hostile-Getter/Scan Bounds
+- **Changes**:
+  - `src/lib/mind/voice-live/mic-stream.ts`:
+    - Rejected `Array.isArray()` for `handlers`, `options`, and `media` (in constructor, `extractMediaTracks()`, and `startInternal()`).
+    - Replaced direct `globalThis.AudioContext` / `webkitAudioContext` property access with `safeReadProp()` + `typeof Ctx !== "function"` check so hostile `AudioContext` getters fall through to `webkitAudioContext` and non-function values throw cleanly.
+    - Guarded `btoa` lookup and invocation in `bufferToBase64()` via `safeReadProp(globalThis, "btoa")` + `try/catch` so missing or throwing `btoa` returns `""`.
+    - Preserved the intentional Cycle 662 `Boolean(next)` coercion contract on `LiveMicStream.setMuted()`.
+  - `src/lib/mind/voice-live/use-live-voice-session-guards.ts`:
+    - Exported `MAX_HEALTH_URL_SCAN_LEN = MAX_HEALTH_URL_LEN * 4` (8192) and bounded `targetUrl` length *before* `.trim()` in `createCanceledHealthResult()`.
+    - Exported `MAX_LAST_TRANSCRIPT_CHARS = 8_192` and capped `safeReadLastTranscript()` output length.
+    - Rejected `Array.isArray()` in `getSafeLocalStorage()`, `getSafeDocument()`, `safeAbortController()`, `safeReadAbortSignal()` (controller and signal), and `readSafeOptionFn()`.
+    - Added `typeof fn !== "function"` guard in `safeInvokeAsync()`.
+  - **Tests**: Added Cycle 762 regression tests in `src/lib/mind/voice-live/mic-stream.test.ts` and `src/lib/mind/voice-live/use-live-voice-session.test.ts`.
+- **Tests & verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/mic-stream.test.ts src/lib/mind/voice-live/use-live-voice-session.test.ts`: **21 passed** (0 failures, 154.2 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 528.6 ms, `pipecat_ws`: 11.9 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 91.1 ms).
+- **Honest scope note**: Cycle 762 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 63.8% < 90%; not pushed).
