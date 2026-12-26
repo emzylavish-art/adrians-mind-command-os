@@ -9,8 +9,10 @@ is pushed. last_latency_ms = end-of-speech frame seen -> TranscriptionFrame push
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 import math
 import os
+import sys
 import threading
 import time
 from datetime import datetime, timezone
@@ -71,12 +73,16 @@ def _opt_finite_metric(val: object) -> float | None:
     return x if math.isfinite(x) else None
 
 
+def _has_control_chars(s: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in s)
+
+
 def _valid_cut_id(val: object) -> int | None:
     if isinstance(val, (bool, np.bool_)):
         return None
     if isinstance(val, (int, np.integer)):
         iv = int(val)
-        return iv if iv >= 0 else None
+        return iv if 0 <= iv <= sys.maxsize else None
     if isinstance(val, (float, np.floating)):
         try:
             f = float(val)
@@ -85,7 +91,7 @@ def _valid_cut_id(val: object) -> int | None:
         if not math.isfinite(f):
             return None
         iv = int(f)
-        return iv if iv >= 0 else None
+        return iv if 0 <= iv <= sys.maxsize else None
     return None
 
 
@@ -223,7 +229,8 @@ class FasterWhisperSTT(FrameProcessor):
         super().__init__(**kwargs)
         raw_model = model.strip() if isinstance(model, str) else ""
         self.model_name = raw_model or os.environ.get("VS_WHISPER_MODEL", "").strip() or "tiny.en"
-        self.user_id = user_id
+        clean_uid = user_id.strip() if isinstance(user_id, str) else ""
+        self.user_id = clean_uid if (clean_uid and not _has_control_chars(clean_uid)) else "user"
         # Encoder window in seconds (opt-in, VS_WHISPER_CHUNK): a number (e.g. 10), or "auto" for the
         # smallest whole-second window that fits the audio plus 1 s (5 to 30 s). Unset keeps 30 s.
         c = setting("VS_WHISPER_CHUNK").strip().lower()
@@ -575,7 +582,7 @@ class FasterWhisperSTT(FrameProcessor):
         meta = getattr(frame, "metadata", None)
         if isinstance(frame, (CancelFrame, EndFrame)) or (
             isinstance(frame, InterruptionFrame)
-            and isinstance(meta, dict)
+            and isinstance(meta, Mapping)
             and meta.get("source") in ("disconnect", "mode_switch")
         ):
             self.reset()

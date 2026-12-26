@@ -1013,3 +1013,42 @@ def test_cycle715_whisper_stt_preslices_oversized_audio_frame_and_bounds_transcr
         await stt.cleanup()
 
     asyncio.run(_run())
+
+
+def test_cycle727_whisper_stt_mapping_reset_bounded_cut_id_and_control_char_user_id():
+    """Cycle 727: FasterWhisperSTT bounds _valid_cut_id, rejects control-char user_id, and accepts MappingProxyType reset."""
+    import asyncio
+    import sys
+    from types import MappingProxyType
+    from pipecat.frames.frames import InterruptionFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    from whisper_stt import FasterWhisperSTT, _valid_cut_id
+
+    assert _valid_cut_id(sys.maxsize) == sys.maxsize
+    assert _valid_cut_id(sys.maxsize + 1) is None
+    assert _valid_cut_id(float(sys.maxsize) * 2.0) is None
+
+    assert FasterWhisperSTT(user_id="bad\x00user").user_id == "user"
+    assert FasterWhisperSTT(user_id="bad\nuser").user_id == "user"
+    assert FasterWhisperSTT(user_id="   ").user_id == "user"
+    assert FasterWhisperSTT(user_id="  alice  ").user_id == "alice"
+
+    async def _run():
+        stt = FasterWhisperSTT(user_id="alice")
+        stt._buf.extend(b"\x01\x02" * 100)
+        stt._in_speech = True
+        out = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            out.append(frame)
+
+        stt.push_frame = _capture
+
+        intr = InterruptionFrame()
+        intr.metadata = MappingProxyType({"source": "mode_switch"})
+        await stt.process_frame(intr, FrameDirection.DOWNSTREAM)
+        assert len(stt._buf) == 0
+        assert stt._in_speech is False
+        assert intr in out
+
+    asyncio.run(_run())

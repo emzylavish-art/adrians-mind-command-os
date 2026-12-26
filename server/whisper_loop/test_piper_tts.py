@@ -289,7 +289,7 @@ def test_cycle556_piper_tts_overflow_rate_bounds_memoryview_and_non_dict_meta(mo
     from pipecat.frames.frames import InterruptionFrame, VADUserStartedSpeakingFrame
 
     huge = 10**400
-    assert piper_tts._valid_cut_id(huge) == huge
+    assert piper_tts._valid_cut_id(huge) is None
     assert piper_tts._valid_cut_id(True) is None
     assert piper_tts._valid_sample_rate(huge) is None
     assert piper_tts._valid_sample_rate(0) is None
@@ -347,7 +347,7 @@ def test_cycle556_piper_tts_overflow_rate_bounds_memoryview_and_non_dict_meta(mo
         assert audio_frames[0].audio == samples.tobytes()
 
         tts.reset(cut_below_id=huge)
-        assert tts.cut_below_id == huge
+        assert tts.cut_below_id == 0
 
     asyncio.run(_run())
 
@@ -587,5 +587,67 @@ def test_cycle715_piper_tts_bounds_text_and_chunks_guards_upstream_and_preserves
         assert tts2.speaking is False
         await tts.cleanup()
         await tts2.cleanup()
+
+    asyncio.run(_run())
+
+
+def test_cycle727_piper_tts_mapping_metadata_and_bounded_cut_id(monkeypatch):
+    """Cycle 727: PiperTTS accepts MappingProxyType metadata and bounds _valid_cut_id to sys.maxsize."""
+    import sys
+    from types import MappingProxyType
+    import piper_tts
+    from pipecat.frames.frames import InterruptionFrame, TextFrame, TTSAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    assert piper_tts._valid_cut_id(sys.maxsize) == sys.maxsize
+    assert piper_tts._valid_cut_id(sys.maxsize + 1) is None
+    assert piper_tts._valid_cut_id(float(sys.maxsize) * 2.0) is None
+
+    class _Chunk:
+        audio_int16_bytes = b"\x01\x02" * 320
+        sample_rate = 16000
+
+    class _FakeVoice:
+        def synthesize(self, text):
+            yield _Chunk()
+
+    monkeypatch.setattr(piper_tts, "load_voice", lambda _p: _FakeVoice())
+
+    async def _run():
+        tts = piper_tts.PiperTTS()
+        out = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            out.append(frame)
+
+        tts.push_frame = _capture
+
+        # Oversized InterruptionFrame.id must not poison cut_below_id
+        bad_intr = InterruptionFrame()
+        bad_intr.id = sys.maxsize + 99
+        await tts.process_frame(bad_intr, FrameDirection.DOWNSTREAM)
+        assert tts.cut_below_id == 0
+
+        # Set cut_below_id to 10
+        intr = InterruptionFrame()
+        intr.id = 10
+        await tts.process_frame(intr, FrameDirection.DOWNSTREAM)
+        assert tts.cut_below_id == 10
+
+        # Stale TextFrame with MappingProxyType metadata (src=5 < 10) must be dropped
+        stale = TextFrame(text="stale turn")
+        stale.id = 50
+        stale.metadata = MappingProxyType({piper_tts.TURN_SRC_KEY: 5})
+        await tts.process_frame(stale, FrameDirection.DOWNSTREAM)
+        assert not any(isinstance(f, TTSAudioRawFrame) for f in out)
+
+        # Fresh TextFrame with MappingProxyType metadata (src=12 >= 10) must speak and tag output
+        fresh = TextFrame(text="fresh turn")
+        fresh.id = 60
+        fresh.metadata = MappingProxyType({piper_tts.TURN_SRC_KEY: 12})
+        await tts.process_frame(fresh, FrameDirection.DOWNSTREAM)
+        audio = [f for f in out if isinstance(f, TTSAudioRawFrame)]
+        assert len(audio) == 1
+        assert audio[0].metadata.get(piper_tts.TURN_SRC_KEY) == 12
 
     asyncio.run(_run())

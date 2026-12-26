@@ -10,8 +10,10 @@ cancel-by-turn rule as StubTTS. first_audio_ms = reply text received -> first au
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 import math
 import os
+import sys
 import threading
 import time
 from pathlib import Path
@@ -51,10 +53,10 @@ def _valid_cut_id(val: object) -> int | None:
     if isinstance(val, bool):
         return None
     if isinstance(val, int):
-        return val if val >= 0 else None
+        return val if 0 <= val <= sys.maxsize else None
     if isinstance(val, float) and math.isfinite(val):
         iv = int(val)
-        return iv if iv >= 0 else None
+        return iv if 0 <= iv <= sys.maxsize else None
     return None
 
 
@@ -88,9 +90,9 @@ def _pcm16_bytes(data: object) -> bytes:
     return raw[:-1] if (len(raw) & 1) else raw
 
 
-def _meta_dict(frame: object) -> dict:
+def _meta_dict(frame: object) -> Mapping:
     meta = getattr(frame, "metadata", None)
-    return meta if isinstance(meta, dict) else {}
+    return meta if isinstance(meta, Mapping) else {}
 
 
 def _resolve_voice_path(voice_path: Path | str | None = None) -> Path:

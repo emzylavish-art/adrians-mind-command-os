@@ -10,6 +10,7 @@ No disk writes; reference kept for keep_s seconds only.
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Mapping
 import time
 
 import numpy as np
@@ -548,7 +549,7 @@ class EchoCancelIn(FrameProcessor):
         meta = getattr(frame, "metadata", None)
         if isinstance(frame, (CancelFrame, EndFrame)) or (
             isinstance(frame, InterruptionFrame)
-            and isinstance(meta, dict)
+            and isinstance(meta, Mapping)
             and meta.get("source") in ("disconnect", "mode_switch")
         ):
             self.reset(clear_ref=True)
@@ -565,7 +566,7 @@ class EchoCancelIn(FrameProcessor):
             # align the reference to when the mic captured this audio, not when it reached us
             # (queue delay jitters; cycle 071 saw the filter churn without this)
             raw_md = getattr(frame, "metadata", None)
-            frame_meta = raw_md if isinstance(raw_md, dict) else {}
+            frame_meta = raw_md if isinstance(raw_md, Mapping) else {}
             raw_t_cap = frame_meta.get("capture_end_t")
             t_cap = _opt_finite_float(raw_t_cap)
             if t_cap is not None:
@@ -748,7 +749,7 @@ def playback_tap(ref: PlaybackRef, inner=None):
             ref.reset()
         elif isinstance(frame, InterruptionFrame):
             meta = getattr(frame, "metadata", None)
-            if isinstance(meta, dict) and meta.get("source") in ("disconnect", "mode_switch"):
+            if isinstance(meta, Mapping) and meta.get("source") in ("disconnect", "mode_switch"):
                 ref.reset()
             else:
                 ref.cut()

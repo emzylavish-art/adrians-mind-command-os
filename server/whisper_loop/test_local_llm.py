@@ -357,7 +357,7 @@ def test_cycle556_local_llm_overflow_cut_id_non_dict_meta_and_malformed_choices(
 
     # Huge int cut_below_id must not raise OverflowError in _valid_cut_id / reset()
     huge = 10**400
-    assert local_llm._valid_cut_id(huge) == huge
+    assert local_llm._valid_cut_id(huge) is None
     assert local_llm._valid_cut_id(True) is None
     assert local_llm._valid_cut_id(float("inf")) is None
 
@@ -400,7 +400,7 @@ def test_cycle556_local_llm_overflow_cut_id_non_dict_meta_and_malformed_choices(
         assert llm.errors == 0
         assert llm.replies == ["clean reply."]
         llm.reset(cut_below_id=huge)
-        assert llm.cut_below_id == huge
+        assert llm.cut_below_id == 0
         await llm.cleanup()
 
     asyncio.run(_run())
@@ -683,5 +683,68 @@ def test_cycle715_local_llm_bounds_generated_text_and_isolates_stream_close_erro
         assert len(llm.replies) == 1 and len(llm.replies[0]) <= local_llm._MAX_TEXT_CHARS
         assert llm.errors == 1, "throwing stream.close() must increment errors without crashing worker"
         await llm.cleanup()
+
+    asyncio.run(_run())
+
+
+def test_cycle727_local_llm_mapping_metadata_and_bounded_cut_id(monkeypatch):
+    """Cycle 727: LocalLLM accepts MappingProxyType metadata/chunks and bounds _valid_cut_id to sys.maxsize."""
+    import sys
+    from types import MappingProxyType
+    import local_llm
+    from pipecat.frames.frames import InterruptionFrame, TextFrame, TranscriptionFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    assert local_llm._valid_cut_id(sys.maxsize) == sys.maxsize
+    assert local_llm._valid_cut_id(sys.maxsize + 1) is None
+    assert local_llm._valid_cut_id(float(sys.maxsize) * 2.0) is None
+
+    class _MappingChunkLLM:
+        def create_chat_completion(self, messages, max_tokens, stream, temperature):
+            yield MappingProxyType({
+                "choices": [MappingProxyType({"delta": MappingProxyType({"content": "Mapping reply."})})]
+            })
+
+    monkeypatch.setattr(local_llm, "load_llm", lambda _p=None: _MappingChunkLLM())
+
+    async def _run():
+        llm = LocalLLM()
+        out = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            out.append(frame)
+
+        llm.push_frame = _capture
+
+        # Oversized InterruptionFrame.id must not poison cut_below_id
+        bad_intr = InterruptionFrame()
+        bad_intr.id = sys.maxsize + 7
+        await llm.process_frame(bad_intr, FrameDirection.DOWNSTREAM)
+        assert llm.cut_below_id == 0
+
+        intr = InterruptionFrame()
+        intr.id = 10
+        await llm.process_frame(intr, FrameDirection.DOWNSTREAM)
+        assert llm.cut_below_id == 10
+
+        # Stale TranscriptionFrame with MappingProxyType metadata (src=4 < 10) must be dropped
+        stale = TranscriptionFrame(text="old question", user_id="u", timestamp="")
+        stale.id = 50
+        stale.metadata = MappingProxyType({local_llm.TURN_SRC_KEY: 4})
+        await llm.process_frame(stale, FrameDirection.DOWNSTREAM)
+        assert llm._task is None
+        assert not [f for f in out if isinstance(f, TextFrame) and not isinstance(f, TranscriptionFrame)]
+
+        # Fresh TranscriptionFrame with MappingProxyType metadata (src=15 >= 10) must stream reply
+        fresh = TranscriptionFrame(text="new question", user_id="u", timestamp="")
+        fresh.id = 60
+        fresh.metadata = MappingProxyType({local_llm.TURN_SRC_KEY: 15})
+        await llm.process_frame(fresh, FrameDirection.DOWNSTREAM)
+        if llm._task is not None:
+            await llm._task
+        replies = [f for f in out if isinstance(f, TextFrame) and not isinstance(f, TranscriptionFrame)]
+        assert len(replies) == 1
+        assert replies[0].text == "[whisper-llm] Mapping reply."
+        assert replies[0].metadata.get(local_llm.TURN_SRC_KEY) == 15
 
     asyncio.run(_run())

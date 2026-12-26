@@ -2487,3 +2487,53 @@ def test_cycle716_echo_cancel_pcm_cap_seg_cap_and_tap_isolation():
     tap(TTSAudioRawFrame(audio=b"\x10\x00" * 32, sample_rate=16000, num_channels=1))
     assert len(calls) == 1
     assert len(ref2.segs) == 1
+
+
+def test_cycle727_echo_cancel_mapping_metadata_and_playback_tap_reset():
+    """Cycle 727: EchoCancelIn and playback_tap accept MappingProxyType metadata for capture_end_t and resets."""
+    import asyncio
+    from types import MappingProxyType
+    import numpy as np
+    from pipecat.frames.frames import InputAudioRawFrame, InterruptionFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    from echo_cancel import EchoCancelIn, PlaybackRef, playback_tap
+
+    ref = PlaybackRef(clock=lambda: 1.0)
+    ref.write(np.full(320, 1000, dtype=np.int16).tobytes(), 16000, now=0.5)
+    assert len(ref.segs) == 1 and ref.play_end > 0.0
+
+    # playback_tap resets on MappingProxyType disconnect InterruptionFrame
+    tap = playback_tap(ref)
+    disc = InterruptionFrame()
+    disc.metadata = MappingProxyType({"source": "disconnect"})
+    tap(disc)
+    assert len(ref.segs) == 0 and ref.play_end == 0.0
+
+    async def _run():
+        ref2 = PlaybackRef(clock=lambda: 1.0)
+        ref2.write(np.full(320, 1000, dtype=np.int16).tobytes(), 16000, now=0.5)
+        ec = EchoCancelIn(ref2)
+        out = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            out.append(frame)
+
+        ec.push_frame = _capture
+
+        # MappingProxyType metadata with capture_end_t increments stamped and propagates metadata
+        f_in = InputAudioRawFrame(audio=b"\x00\x00" * 320, sample_rate=16000, num_channels=1)
+        f_in.metadata = MappingProxyType({"capture_end_t": 0.75, "custom": "ok"})
+        await ec.process_frame(f_in, FrameDirection.DOWNSTREAM)
+        assert ec.stamped == 1
+        assert len(out) == 1
+        assert out[0].metadata.get("capture_end_t") == 0.75
+        assert out[0].metadata.get("custom") == "ok"
+
+        # MappingProxyType mode_switch InterruptionFrame resets EchoCancelIn and ref2
+        sw = InterruptionFrame()
+        sw.metadata = MappingProxyType({"source": "mode_switch"})
+        await ec.process_frame(sw, FrameDirection.DOWNSTREAM)
+        assert len(ref2.segs) == 0 and ref2.play_end == 0.0
+        assert ec.stamped == 1
+
+    asyncio.run(_run())

@@ -11,8 +11,10 @@ ttft_ms = transcript received -> first token; first_clause_ms = transcript -> fi
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 import math
 import os
+import sys
 import threading
 import time
 from pathlib import Path
@@ -95,16 +97,16 @@ def _valid_cut_id(val: object) -> int | None:
     if isinstance(val, bool):
         return None
     if isinstance(val, int):
-        return val if val >= 0 else None
+        return val if 0 <= val <= sys.maxsize else None
     if isinstance(val, float) and math.isfinite(val):
         iv = int(val)
-        return iv if iv >= 0 else None
+        return iv if 0 <= iv <= sys.maxsize else None
     return None
 
 
-def _meta_dict(frame: object) -> dict:
+def _meta_dict(frame: object) -> Mapping:
     meta = getattr(frame, "metadata", None)
-    return meta if isinstance(meta, dict) else {}
+    return meta if isinstance(meta, Mapping) else {}
 
 
 class LocalLLM(FrameProcessor):
@@ -202,13 +204,13 @@ class LocalLLM(FrameProcessor):
                         for ch in stream:
                             if stop.is_set():
                                 break
-                            choices = ch.get("choices") if isinstance(ch, dict) else None
+                            choices = ch.get("choices") if isinstance(ch, Mapping) else None
                             delta = (
                                 choices[0].get("delta")
-                                if isinstance(choices, (list, tuple)) and choices and isinstance(choices[0], dict)
+                                if isinstance(choices, (list, tuple)) and choices and isinstance(choices[0], Mapping)
                                 else None
                             )
-                            d = delta.get("content") if isinstance(delta, dict) else None
+                            d = delta.get("content") if isinstance(delta, Mapping) else None
                             if isinstance(d, str) and d:
                                 _put(d)
                     finally:
