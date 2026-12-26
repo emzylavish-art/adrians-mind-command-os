@@ -26,39 +26,57 @@ CLIP = os.path.join(ROOT, "fixtures", "audio", "probe_clip_24k.pcm")
 DEFAULT_MODEL = "tiny.en"
 
 
+def _has_control_chars(s: str) -> bool:
+    return any(ord(c) < 0x20 or ord(c) == 0x7F for c in s)
+
+
+def _validate_path(raw: object, name: str = "path") -> str:
+    if not isinstance(raw, (str, os.PathLike)):
+        raise ValueError(f"{name} must be a path or str, got {type(raw).__name__}")
+    raw_s = os.fspath(raw)
+    if not isinstance(raw_s, str) or not raw_s.strip() or _has_control_chars(raw_s):
+        raise ValueError(f"{name} must be a non-empty str path without ASCII control characters")
+    return raw_s
+
+
 def _parse_model(raw: str | None, default: str = DEFAULT_MODEL) -> str:
+    if not isinstance(default, str) or not default.strip() or _has_control_chars(default):
+        raise ValueError(f"default VS_WHISPER_MODEL must be a non-empty string without control chars, got {default!r}")
     if raw is None:
-        return default
-    if not isinstance(raw, str) or not raw.strip():
-        raise ValueError(f"VS_WHISPER_MODEL must be a non-empty string, got {raw!r}")
+        return default.strip()
+    if not isinstance(raw, str) or _has_control_chars(raw) or not raw.strip():
+        raise ValueError(f"VS_WHISPER_MODEL must be a non-empty string without control chars, got {raw!r}")
     return raw.strip()
 
 
 def _parse_runs(raw: str | None, default: int = 5) -> int:
-    if isinstance(default, bool) or not isinstance(default, int) or default < 1:
-        raise ValueError(f"default runs must be a positive integer, got {default!r}")
+    if isinstance(default, bool) or not isinstance(default, int) or default < 1 or default > sys.maxsize:
+        raise ValueError(f"default runs must be a positive integer <= {sys.maxsize}, got {default!r}")
     if raw is None:
         return default
     if isinstance(raw, bool):
         raise ValueError(f"runs must be a positive integer, got {raw!r}")
     if isinstance(raw, str):
+        if _has_control_chars(raw):
+            raise ValueError(f"runs must not contain ASCII control characters, got {raw!r}")
         raw = raw.strip()
         if not raw:
             raise ValueError("runs must be a positive integer, got empty string")
     elif not isinstance(raw, int):
         raise ValueError(f"runs must be a positive integer, got {raw!r}")
     val = int(raw)
-    if val < 1:
-        raise ValueError(f"runs must be a positive integer, got {raw!r}")
+    if val < 1 or val > sys.maxsize:
+        raise ValueError(f"runs must be a positive integer <= {sys.maxsize}, got {raw!r}")
     return val
 
 
-def _load_pcm16_as_16k(path: str, src_sr: int = 24000):
+def _load_pcm16_as_16k(path: str | os.PathLike[str], src_sr: int = 24000):
     import numpy as np
 
+    p = _validate_path(path, "path")
     if isinstance(src_sr, bool) or not isinstance(src_sr, int) or src_sr <= 0:
         raise ValueError(f"src_sr must be a positive int, got {src_sr!r}")
-    with open(path, "rb") as f:
+    with open(p, "rb") as f:
         raw = f.read()
     if len(raw) % 2:
         raw = raw[:-1]

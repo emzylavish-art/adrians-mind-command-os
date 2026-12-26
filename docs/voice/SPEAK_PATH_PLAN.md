@@ -6129,3 +6129,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_standalone_probes.py scripts/voice/probes/test_core_probes.py`: **40 passed** (0 failures).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 417.9 ms, `pipecat_ws`: 10.8 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 90.5 ms).
 - **Honest scope note**: Cycle 737 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 59.3% < 90%; not pushed).
+
+### Cycle 738 — Harden Whisper-Loop & Local STT Probes Int Bounds, Path & Control-Char Guards (2026-12-26)
+- **Changes**:
+  - `scripts/voice/probes/local_whisper_stt_probe.py`:
+    - Added `_has_control_chars()` and `_validate_path()` to harden `_load_pcm16_as_16k()`, rejecting non-`str`/`os.PathLike` inputs, `bytes` paths, empty/whitespace paths, and ASCII control characters / NUL.
+    - Hardened `_parse_model()` to reject ASCII control characters / NUL in both explicit and default values before stripping, and hardened `_parse_runs()` to reject control characters and bound `default`/`val <= sys.maxsize`.
+  - `scripts/voice/probes/whisper_loop_local_v2v_probe.py`:
+    - Added `_has_control_chars()` and `_validate_path()` for `_load_pcm16()` and validated `VS_PROBE_PCM` before `os.path.isfile()` in `main()` so embedded NUL / control-char env paths fail cleanly instead of crashing.
+    - Bounded `_parse_runs()` `default`/`val <= sys.maxsize` and rejected ASCII control characters / NUL.
+  - `scripts/voice/probes/whisper_loop_pipeline_stt_probe.py`, `whisper_prefix_stt_probe.py`, `whisper_window_stt_probe.py`:
+    - Added `_has_control_chars()` and `_validate_path()` to `_load_pcm16()` and bounded `_parse_runs()` to `<= sys.maxsize` with control-char rejection.
+  - `scripts/voice/probes/whisper_spec_multipause_probe.py`:
+    - Added `_has_control_chars()`, bounded `_validate_rate()` to `<= sys.maxsize`, and rejected ASCII control characters / NUL in `_parse_rate()`, `_parse_cli_args()`, and `_load_pcm16()`.
+  - Unit tests: Added `test_cycle738_whisper_loop_and_local_stt_probes_maxsize_path_and_control_char_guards` in `scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py`.
+- **Tests & verification**:
+  - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py`: **17 passed** (0 failures, 0.71s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 407.9 ms, `pipecat_ws`: 10.5 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 49.1 ms).
+- **Honest scope note**: Cycle 738 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 59.6% < 90%; not pushed).

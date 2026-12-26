@@ -587,3 +587,61 @@ def test_cycle730_ws_hands_free_mapping_bounds_and_control_char_guards(tmp_path:
     assert mod.main() == 0
     out2 = json.loads(capsys.readouterr().out)
     assert out2["all_passed"] is True
+
+
+def test_cycle738_whisper_loop_and_local_stt_probes_maxsize_path_and_control_char_guards(tmp_path: Path):
+    """Cycle 738: whisper-loop & local STT probes bound int inputs to sys.maxsize and reject bad/control-char paths & env strings."""
+    import sys
+
+    clip = tmp_path / "ok.pcm"
+    clip.write_bytes(b"\x00\x01" * 100)
+
+    # 1. local_whisper_stt_probe
+    m_local = _load("local_whisper_stt_probe")
+    for bad in ("tiny.en\x00", "tiny.en\n", "tiny.en\x7f"):
+        with pytest.raises(ValueError):
+            m_local._parse_model(bad)
+        with pytest.raises(ValueError):
+            m_local._parse_model(None, default=bad)
+    for bad_runs in ("5\n", "5\x00", sys.maxsize + 1, str(sys.maxsize + 1)):
+        with pytest.raises(ValueError):
+            m_local._parse_runs(bad_runs)
+    with pytest.raises(ValueError):
+        m_local._parse_runs(None, default=sys.maxsize + 1)
+    for bad_path in (None, 123, b"clip.pcm", "", "   ", f"{clip}\x00", f"{clip}\n"):
+        with pytest.raises(ValueError):
+            m_local._load_pcm16_as_16k(bad_path)
+    assert len(m_local._load_pcm16_as_16k(clip, src_sr=24000)) > 0
+
+    # 2-5. whisper_loop_local_v2v, whisper_loop_pipeline_stt, whisper_prefix_stt, whisper_window_stt
+    for mod_name in (
+        "whisper_loop_local_v2v_probe",
+        "whisper_loop_pipeline_stt_probe",
+        "whisper_prefix_stt_probe",
+        "whisper_window_stt_probe",
+    ):
+        mod = _load(mod_name)
+        for bad_runs in ("3\n", "3\x00", "3\x7f", sys.maxsize + 1, str(sys.maxsize + 1)):
+            with pytest.raises(ValueError):
+                mod._parse_runs(bad_runs)
+        with pytest.raises(ValueError):
+            mod._parse_runs(None, default=sys.maxsize + 1)
+        for bad_path in (None, 42, b"clip.pcm", "", "  ", f"{clip}\x00", f"{clip}\r", f"{clip}\x7f"):
+            with pytest.raises(ValueError):
+                mod._load_pcm16(bad_path)
+        assert len(mod._load_pcm16(clip)) == 200
+
+    # 6. whisper_spec_multipause_probe
+    m_spec = _load("whisper_spec_multipause_probe")
+    with pytest.raises(ValueError):
+        m_spec._validate_rate(sys.maxsize + 1)
+    for bad_rate in ("24000\n", "24000\x00", sys.maxsize + 1, str(sys.maxsize + 1)):
+        with pytest.raises(ValueError):
+            m_spec._parse_rate(bad_rate)
+    for bad_cli in (["clip.pcm\x00"], ["clip.pcm\n"], ["clip.pcm", "24000\n"], ["clip.pcm", str(sys.maxsize + 1)]):
+        with pytest.raises(ValueError):
+            m_spec._parse_cli_args(bad_cli)
+    for bad_path in (f"{clip}\x00", f"{clip}\n", f"{clip}\x7f"):
+        with pytest.raises(ValueError):
+            m_spec._load_pcm16(bad_path)
+    assert len(m_spec._load_pcm16(clip)) == 200

@@ -24,32 +24,48 @@ sys.path.insert(0, os.path.join(ROOT, "server/whisper_loop"))
 CLIP = os.path.join(ROOT, "fixtures", "audio", "probe_clip_24k.pcm")
 
 
+def _has_control_chars(s: str) -> bool:
+    return any(ord(c) < 0x20 or ord(c) == 0x7F for c in s)
+
+
+def _validate_path(raw: object, name: str = "path") -> str:
+    if not isinstance(raw, (str, os.PathLike)):
+        raise ValueError(f"{name} must be a path or str, got {type(raw).__name__}")
+    raw_s = os.fspath(raw)
+    if not isinstance(raw_s, str) or not raw_s.strip() or _has_control_chars(raw_s):
+        raise ValueError(f"{name} must be a non-empty str path without ASCII control characters")
+    return raw_s
+
+
 def _parse_runs(raw: str | None, default: int = 5) -> int:
-    if isinstance(default, bool) or not isinstance(default, int) or default < 1:
-        raise ValueError(f"default runs must be a positive integer, got {default!r}")
+    if isinstance(default, bool) or not isinstance(default, int) or default < 1 or default > sys.maxsize:
+        raise ValueError(f"default runs must be a positive integer <= {sys.maxsize}, got {default!r}")
     if raw is None:
         return default
     if isinstance(raw, bool):
         raise ValueError(f"runs must be a positive integer, got {raw!r}")
     if isinstance(raw, str):
+        if _has_control_chars(raw):
+            raise ValueError(f"runs must not contain ASCII control characters, got {raw!r}")
         raw = raw.strip()
         if not raw:
             raise ValueError("runs must be a positive integer, got empty string")
     elif not isinstance(raw, int):
         raise ValueError(f"runs must be a positive integer, got {raw!r}")
     val = int(raw)
-    if val < 1:
-        raise ValueError(f"runs must be a positive integer, got {raw!r}")
+    if val < 1 or val > sys.maxsize:
+        raise ValueError(f"runs must be a positive integer <= {sys.maxsize}, got {raw!r}")
     return val
 
 
-def _load_pcm16(path: str) -> bytes:
-    with open(path, "rb") as f:
+def _load_pcm16(path: str | os.PathLike[str]) -> bytes:
+    p = _validate_path(path, "path")
+    with open(p, "rb") as f:
         raw = f.read()
     if len(raw) % 2:
         raw = raw[:-1]
     if len(raw) < 2:
-        raise ValueError(f"PCM clip is empty: {path}")
+        raise ValueError(f"PCM clip is empty: {p}")
     return raw
 
 

@@ -16,9 +16,13 @@ os.environ.setdefault("VS_WHISPER_SPEC_MS", "120")
 from whisper_stt import FasterWhisperSTT, join_parts, load_model, to_16k  # noqa: E402
 
 
+def _has_control_chars(s: str) -> bool:
+    return any(ord(c) < 0x20 or ord(c) == 0x7F for c in s)
+
+
 def _validate_rate(rate: int) -> int:
-    if isinstance(rate, bool) or not isinstance(rate, int) or rate < 50:
-        raise ValueError(f"rate must be an integer >= 50 Hz, got {rate!r}")
+    if isinstance(rate, bool) or not isinstance(rate, int) or rate < 50 or rate > sys.maxsize:
+        raise ValueError(f"rate must be an integer in [50, {sys.maxsize}] Hz, got {rate!r}")
     return rate
 
 
@@ -31,6 +35,8 @@ def _parse_rate(raw: object, default: int = 24000) -> int:
     if isinstance(raw, int):
         return _validate_rate(raw)
     if isinstance(raw, str):
+        if _has_control_chars(raw):
+            raise ValueError(f"rate must not contain ASCII control characters, got {raw!r}")
         s = raw.strip()
         if not s:
             raise ValueError(f"rate must be an integer >= 50 Hz, got {raw!r}")
@@ -48,8 +54,8 @@ def _parse_cli_args(argv: list[str]) -> tuple[str, int]:
     clip_path = "fixtures/audio/probe_clip_24k.pcm"
     if len(argv) >= 1:
         raw_path = argv[0]
-        if not isinstance(raw_path, str) or not raw_path.strip():
-            raise ValueError(f"clip path must be a non-empty string, got {raw_path!r}")
+        if not isinstance(raw_path, str) or _has_control_chars(raw_path) or not raw_path.strip():
+            raise ValueError(f"clip path must be a non-empty string without control chars, got {raw_path!r}")
         clip_path = raw_path.strip()
     clip_rate = _parse_rate(argv[1]) if len(argv) >= 2 else 24000
     return clip_path, clip_rate
@@ -71,8 +77,8 @@ def _load_pcm16(path: str | os.PathLike[str]) -> bytes:
     if not isinstance(path, (str, os.PathLike)):
         raise ValueError(f"PCM clip path must be a path string, got {path!r}")
     p = os.fspath(path)
-    if not isinstance(p, str) or not p.strip():
-        raise ValueError(f"PCM clip path must be non-empty, got {path!r}")
+    if not isinstance(p, str) or _has_control_chars(p) or not p.strip():
+        raise ValueError(f"PCM clip path must be non-empty without control chars, got {path!r}")
     if not os.path.isfile(p):
         raise FileNotFoundError(f"PCM clip not found: {p}")
     with open(p, "rb") as f:
