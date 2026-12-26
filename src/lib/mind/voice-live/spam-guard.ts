@@ -16,26 +16,49 @@ export function createFlightGate(): FlightGate {
 /** Begin a single-flight operation. Returns null if already inflight. */
 export function beginFlight(gate: FlightGate): { generation: number } | null {
   if (!isPlainRecord(gate)) return null;
-  if (gate.inflight === true) return null;
-  const prevGen =
-    Number.isSafeInteger(gate.generation) &&
-    gate.generation >= 0 &&
-    gate.generation < Number.MAX_SAFE_INTEGER
-      ? gate.generation
-      : 0;
-  gate.inflight = true;
-  gate.generation = prevGen + 1;
-  return { generation: gate.generation };
+  let markedInflight = false;
+  try {
+    if (gate.inflight === true) return null;
+    const rawGen = gate.generation;
+    const prevGen =
+      Number.isSafeInteger(rawGen) &&
+      rawGen >= 0 &&
+      rawGen < Number.MAX_SAFE_INTEGER
+        ? rawGen
+        : 0;
+    const nextGen = prevGen + 1;
+    gate.inflight = true;
+    markedInflight = true;
+    gate.generation = nextGen;
+    return { generation: nextGen };
+  } catch {
+    if (markedInflight) {
+      try {
+        gate.inflight = false;
+      } catch {
+        /* ignore rollback failure on non-writable gate */
+      }
+    }
+    return null;
+  }
 }
 
 export function endFlight(gate: FlightGate, generation: number): void {
-  if (!isPlainRecord(gate) || !Number.isSafeInteger(generation)) return;
-  if (gate.generation === generation) gate.inflight = false;
+  if (!isPlainRecord(gate) || !Number.isSafeInteger(generation) || generation <= 0) return;
+  try {
+    if (gate.generation === generation) gate.inflight = false;
+  } catch {
+    /* fail closed on hostile/frozen gate */
+  }
 }
 
 export function isCurrentFlight(gate: FlightGate, generation: number): boolean {
-  if (!isPlainRecord(gate) || !Number.isSafeInteger(generation)) return false;
-  return gate.generation === generation;
+  if (!isPlainRecord(gate) || !Number.isSafeInteger(generation) || generation <= 0) return false;
+  try {
+    return gate.generation === generation;
+  } catch {
+    return false;
+  }
 }
 
 export type CancelBudget = { windowStartMs: number; count: number };
@@ -51,20 +74,26 @@ export function createCancelBudget(now = Date.now()): CancelBudget {
 export function allowCancel(budget: CancelBudget, now = Date.now()): boolean {
   if (!isPlainRecord(budget)) return false;
   if (typeof now !== "number" || !Number.isFinite(now)) return false;
-  if (
-    typeof budget.windowStartMs !== "number" ||
-    !Number.isFinite(budget.windowStartMs) ||
-    !Number.isSafeInteger(budget.count) ||
-    budget.count < 0 ||
-    now < budget.windowStartMs ||
-    now - budget.windowStartMs > CANCEL_BUDGET_WINDOW_MS
-  ) {
-    budget.windowStartMs = now;
-    budget.count = 0;
+  try {
+    const windowStartMs = budget.windowStartMs;
+    const count = budget.count;
+    if (
+      typeof windowStartMs !== "number" ||
+      !Number.isFinite(windowStartMs) ||
+      !Number.isSafeInteger(count) ||
+      count < 0 ||
+      now < windowStartMs ||
+      now - windowStartMs > CANCEL_BUDGET_WINDOW_MS
+    ) {
+      budget.windowStartMs = now;
+      budget.count = 0;
+    }
+    if (budget.count >= CANCEL_BUDGET_MAX) return false;
+    budget.count += 1;
+    return true;
+  } catch {
+    return false;
   }
-  if (budget.count >= CANCEL_BUDGET_MAX) return false;
-  budget.count += 1;
-  return true;
 }
 
 export type TranscriptDedupe = { last: string; atMs: number };
@@ -83,26 +112,31 @@ export function shouldAcceptTranscript(
   if (!isPlainRecord(dedupe) || typeof text !== "string") return false;
   const trimmed = text.trim();
   if (!trimmed) return false;
-  const prevLast = typeof dedupe.last === "string" ? dedupe.last : "";
   const safeTtl =
     typeof ttlMs === "number" && Number.isFinite(ttlMs) ? Math.max(0, ttlMs) : TRANSCRIPT_DEDUPE_TTL_MS;
-  if (typeof now !== "number" || !Number.isFinite(now)) {
-    if (trimmed === prevLast && safeTtl > 0) return false;
+  try {
+    const prevLast = typeof dedupe.last === "string" ? dedupe.last : "";
+    if (typeof now !== "number" || !Number.isFinite(now)) {
+      if (trimmed === prevLast && safeTtl > 0) return false;
+      dedupe.last = trimmed;
+      return true;
+    }
+    const prevAtMs = dedupe.atMs;
+    if (
+      trimmed === prevLast &&
+      typeof prevAtMs === "number" &&
+      Number.isFinite(prevAtMs) &&
+      now >= prevAtMs &&
+      now - prevAtMs < safeTtl
+    ) {
+      return false;
+    }
     dedupe.last = trimmed;
+    dedupe.atMs = now;
     return true;
-  }
-  if (
-    trimmed === prevLast &&
-    typeof dedupe.atMs === "number" &&
-    Number.isFinite(dedupe.atMs) &&
-    now >= dedupe.atMs &&
-    now - dedupe.atMs < safeTtl
-  ) {
+  } catch {
     return false;
   }
-  dedupe.last = trimmed;
-  dedupe.atMs = now;
-  return true;
 }
 
 export const SECRET_EXPIRY_SKEW_MS = 15_000;

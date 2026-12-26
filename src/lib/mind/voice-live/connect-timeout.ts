@@ -6,10 +6,20 @@ export const WS_OPEN_TIMEOUT_MS = 10_000;
 export const MIC_START_TIMEOUT_MS = 8_000;
 export const MAX_TIMEOUT_MS = 2_147_483_647;
 
+function safeErrorMessage(message: unknown): string {
+  if (typeof message === "string") return message;
+  if (message == null) return "Connect timed out.";
+  try {
+    return String(message);
+  } catch {
+    return "Connect timed out.";
+  }
+}
+
 export class ConnectTimeoutError extends Error {
   readonly phase: "mic" | "mint" | "ws" | "mic-start";
   constructor(phase: ConnectTimeoutError["phase"], message: string) {
-    super(message);
+    super(safeErrorMessage(message));
     this.name = "ConnectTimeoutError";
     this.phase = phase;
   }
@@ -83,6 +93,11 @@ export function withTimeout<T>(
         }
       } catch {
         /* ignore malformed AbortSignal addEventListener errors */
+      }
+      if (!settled && safeIsSignalAborted(signal)) {
+        void safePromise.catch(() => undefined);
+        onAbort();
+        return;
       }
     }
     safePromise.then(settleResolve, settleReject);

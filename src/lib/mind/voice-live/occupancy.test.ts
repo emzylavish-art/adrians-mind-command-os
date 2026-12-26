@@ -100,4 +100,33 @@ it("enforces strict boolean occupancy and rejects non-string owners (Cycle 673)"
     assert.equal(releaseLiveVoiceOccupancy("owner-a"), true);
     assert.equal(isLiveVoiceOccupied(), false);
   });
+
+  it("keeps duplicate callback subscriptions independent and bounds oscillating re-entrant emits (Cycle 692)", () => {
+    let calls = 0;
+    const shared = () => {
+      calls += 1;
+    };
+    const unsubA = subscribeLiveVoiceOccupied(shared);
+    const unsubB = subscribeLiveVoiceOccupied(shared);
+
+    setLiveVoiceOccupied(true);
+    assert.equal(calls, 2);
+
+    // Unsubscribing the first registration must not clobber the second
+    unsubA();
+    setLiveVoiceOccupied(false);
+    assert.equal(calls, 3);
+    unsubB();
+
+    // Oscillating subscriber must not trigger RangeError stack overflow
+    let toggles = 0;
+    const unsubOsc = subscribeLiveVoiceOccupied(() => {
+      toggles += 1;
+      setLiveVoiceOccupied(!isLiveVoiceOccupied());
+    });
+    assert.doesNotThrow(() => setLiveVoiceOccupied(true));
+    assert.ok(toggles >= 1 && toggles <= 16);
+    unsubOsc();
+    setLiveVoiceOccupied(false);
+  });
 });

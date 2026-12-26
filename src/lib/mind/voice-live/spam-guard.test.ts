@@ -114,4 +114,44 @@ it("guards nullish/array state, corrupted counts/generations, non-string text, a
     assert.equal(nextReconnectDelayMs(2.7), 800);
     assert.equal(nextReconnectDelayMs("2" as unknown as number), 400);
   });
+
+  it("fails closed on frozen/hostile state objects, rolls back partial beginFlight, and rejects non-positive generations (Cycle 692)", () => {
+    const frozenGate = Object.freeze({ inflight: false, generation: 0 });
+    assert.equal(beginFlight(frozenGate), null);
+    assert.doesNotThrow(() => endFlight(frozenGate, 1));
+    assert.equal(isCurrentFlight(frozenGate, 0), false);
+    assert.equal(isCurrentFlight(frozenGate, -1), false);
+
+    // Non-positive generation cannot clear a corrupted zero-generation gate
+    const zeroGate = { inflight: true, generation: 0 };
+    endFlight(zeroGate, 0);
+    assert.equal(zeroGate.inflight, true);
+
+    // Partial write failure rolls back inflight so gate does not wedge
+    const partialGate = { inflight: false };
+    Object.defineProperty(partialGate, "generation", {
+      get() {
+        return 1;
+      },
+      set() {
+        throw new Error("readonly generation");
+      },
+      enumerable: true,
+    });
+    assert.equal(beginFlight(partialGate as unknown as ReturnType<typeof createFlightGate>), null);
+    assert.equal(partialGate.inflight, false);
+
+    const hostileGate = Object.defineProperty({}, "generation", {
+      get() {
+        throw new Error("generation getter threw");
+      },
+    }) as unknown as ReturnType<typeof createFlightGate>;
+    assert.equal(isCurrentFlight(hostileGate, 1), false);
+
+    const frozenBudget = Object.freeze({ windowStartMs: 1000, count: 0 });
+    assert.equal(allowCancel(frozenBudget, 1100), false);
+
+    const frozenDedupe = Object.freeze({ last: "", atMs: 0 });
+    assert.equal(shouldAcceptTranscript(frozenDedupe, "hello", 1000), false);
+  });
 });

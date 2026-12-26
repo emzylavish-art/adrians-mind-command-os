@@ -5351,3 +5351,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test src/lib/mind/voice-live/mic-stream.test.ts src/lib/mind/voice-live/barge-in.test.ts src/lib/mind/voice-live/mic-probe.test.ts`: **25 passed** (3 suites, 0 failures, 0.14 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 552.1 ms, `pipecat_ws`: 13.6 ms, `whisper_loop`: 3.6 ms, `xai_realtime`: 0.9 ms, `whisper_loop_fast`: 88.1 ms).
 - **Honest scope note**: Cycle 691 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 50.9% < 90%; not pushed).
+
+### Cycle 692 — Harden Connect Timeout TOCTOU/Message, Spam Guard Frozen/Hostile State & Occupancy Re-Entrant Emit Guards (2026-12-26)
+- **Changes**:
+  - **Connect timeout (`src/lib/mind/voice-live/connect-timeout.ts`)**:
+    - Added `safeErrorMessage()` in `ConnectTimeoutError` so non-string or hostile objects with throwing `toString()` fail safely to `"Connect timed out."` instead of throwing an uncaught exception inside the `setTimeout` callback.
+    - Closed the TOCTOU abort race in `withTimeout()`: re-checks `safeIsSignalAborted(signal)` immediately after `signal.addEventListener("abort", onAbort, { once: true })`, settling with `AbortError` and clearing the timer if the signal aborted concurrently with listener registration.
+  - **Spam guard (`src/lib/mind/voice-live/spam-guard.ts`)**:
+    - Wrapped property reads/writes in `beginFlight()`, `endFlight()`, `isCurrentFlight()`, `allowCancel()`, and `shouldAcceptTranscript()` in `try/catch` so frozen or hostile getter/setter state objects fail closed (`null` / `void` / `false`) instead of throwing synchronously.
+    - Added partial-write rollback in `beginFlight()` so a throwing `generation` setter rolls back `gate.inflight = false` rather than wedging the flight gate.
+    - Rejected non-positive generations (`generation <= 0`) in `endFlight()` and `isCurrentFlight()` so corrupted zero-generation state cannot match or clear active flights.
+  - **Mic occupancy (`src/lib/mind/voice-live/occupancy.ts`)**:
+    - Stored per-subscription token entries (`{ listener }`) in `listeners` so duplicate callback registrations keep independent unsubscribe lifecycles (unsubscribing one does not silently clobber the other), preserving existing snapshot emit semantics.
+    - Added a bounded `emitDepth` guard (`MAX_EMIT_DEPTH = 16`) in `emit()` so oscillating re-entrant subscribers cannot trigger a `RangeError` stack overflow.
+- **Tests & verification**:
+  - Added Cycle 692 unit tests in `src/lib/mind/voice-live/connect-timeout.test.ts`, `src/lib/mind/voice-live/spam-guard.test.ts`, and `src/lib/mind/voice-live/occupancy.test.ts`.
+  - `node --test src/lib/mind/voice-live/connect-timeout.test.ts src/lib/mind/voice-live/spam-guard.test.ts src/lib/mind/voice-live/occupancy.test.ts`: **19 passed** (3 suites, 0 failures, 0.25 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 520.1 ms, `pipecat_ws`: 13.5 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 82.5 ms).
+- **Honest scope note**: Cycle 692 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 51% < 90%; not pushed).

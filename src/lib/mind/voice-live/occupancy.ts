@@ -2,17 +2,28 @@
  * Cross-control mic occupancy so live voice and overlay/PTT never open two mics.
  */
 
+type OccupancyEntry = { listener: () => void };
+
+const MAX_EMIT_DEPTH = 16;
+
 let liveActive = false;
 let activeOwner: string | null = null;
-const listeners = new Set<() => void>();
+let emitDepth = 0;
+const listeners = new Set<OccupancyEntry>();
 
 function emit(): void {
-  for (const listener of Array.from(listeners)) {
-    try {
-      listener();
-    } catch {
-      /* isolate subscriber errors so teardown and sibling listeners still run */
+  if (emitDepth >= MAX_EMIT_DEPTH) return;
+  emitDepth += 1;
+  try {
+    for (const entry of Array.from(listeners)) {
+      try {
+        entry.listener();
+      } catch {
+        /* isolate subscriber errors so teardown and sibling listeners still run */
+      }
     }
+  } finally {
+    emitDepth -= 1;
   }
 }
 
@@ -65,12 +76,13 @@ export function subscribeLiveVoiceOccupied(listener: () => void): () => void {
   if (typeof listener !== "function") {
     return () => {};
   }
-  listeners.add(listener);
+  const entry: OccupancyEntry = { listener };
+  listeners.add(entry);
   let active = true;
   return () => {
     if (!active) return;
     active = false;
-    listeners.delete(listener);
+    listeners.delete(entry);
   };
 }
 

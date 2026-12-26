@@ -109,4 +109,48 @@ describe("connect-timeout", () => {
     });
     assert.equal(isAbortError(hostileErr), false);
   });
+
+  it("closes TOCTOU abort race during addEventListener and guards hostile timeout messages (Cycle 692)", async () => {
+    let aborted = false;
+    const racingSignal = {
+      get aborted() {
+        return aborted;
+      },
+      addEventListener() {
+        // Simulates signal aborting right as listener registration runs without firing callback
+        aborted = true;
+      },
+      removeEventListener() {},
+    } as unknown as AbortSignal;
+
+    await assert.rejects(
+      () => withTimeout(new Promise<void>(() => {}), 5_000, "ws", "ws hung", racingSignal),
+      (err: unknown) => isAbortError(err),
+    );
+
+    const hostileMsg = {
+      toString() {
+        throw new Error("toString threw");
+      },
+    } as unknown as string;
+
+    await assert.rejects(
+      () => withTimeout(new Promise<void>(() => {}), 10, "mint", hostileMsg),
+      (err: unknown) =>
+        err instanceof ConnectTimeoutError &&
+        err.phase === "mint" &&
+        err.message === "Connect timed out.",
+    );
+
+    const hostileThenable = {
+      get then() {
+        throw new Error("then getter threw");
+      },
+    } as unknown as Promise<void>;
+
+    await assert.rejects(
+      () => withTimeout(hostileThenable, 5_000, "mic", "mic hung"),
+      (err: unknown) => err instanceof Error && err.message === "then getter threw",
+    );
+  });
 });
