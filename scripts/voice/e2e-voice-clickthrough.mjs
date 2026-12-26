@@ -2,7 +2,7 @@
  * Playwright Chromium e2e for voice-integration (two sessions to cut peak RAM).
  */
 import { chromium } from "playwright-core";
-import { writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { writeFileSync, mkdirSync, existsSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { isMainModule, normalizeHttpBaseUrl, redactSecret } from "./_harness_utils.mjs";
 
@@ -13,10 +13,34 @@ const CHROME =
   process.env.CHROME_PATH ||
   "/home/box/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome";
 const WAV = process.env.VOICE_FAKE_AUDIO || resolve("public/voice-test/hello.wav");
-const MAX_ERRORS = 80;
-const MAX_STAGES = 80;
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+export const MAX_ERRORS = 80;
+export const MAX_STAGES = 80;
+export const MAX_TEXT_CHARS = 4096;
+export const MAX_PATH_CHARS = 4096;
+
+export function assertSafePath(pathValue, label = "path") {
+  if (typeof pathValue !== "string" || !pathValue.trim()) {
+    throw new TypeError(`${label} must be a non-empty string`);
+  }
+  if (pathValue.length > MAX_PATH_CHARS) {
+    throw new RangeError(`${label} length ${pathValue.length} exceeds cap ${MAX_PATH_CHARS}`);
+  }
+  if (CONTROL_CHAR_RE.test(pathValue)) {
+    throw new TypeError(`${label} must not contain ASCII control characters`);
+  }
+  return pathValue;
+}
+
+export function boundText(s, max = MAX_TEXT_CHARS) {
+  return redactSecret(s).slice(0, max);
+}
 
 export async function main() {
+  assertSafePath(OUT, "VOICE_E2E_OUT");
+  assertSafePath(ROUNDTRIP_OUT, "VOICE_ROUNDTRIP_OUT");
+  assertSafePath(CHROME, "CHROME_PATH");
+  assertSafePath(WAV, "VOICE_FAKE_AUDIO");
   const report = { at: new Date().toISOString(), base: BASE, ok: false, checks: {}, errors: [], roundtrip: null };
   let totalPageErrors = 0;
 
@@ -27,7 +51,7 @@ export async function main() {
   function pushError(err, countAsPageError = false) {
     if (countAsPageError) totalPageErrors += 1;
     if (report.errors.length < MAX_ERRORS) {
-      report.errors.push(redactSecret(String(err)));
+      report.errors.push(boundText(err));
     }
   }
 
@@ -38,7 +62,7 @@ export async function main() {
       args: [
         "--use-fake-ui-for-media-stream",
         "--use-fake-device-for-media-stream",
-        ...(existsSync(WAV) ? [`--use-file-for-fake-audio-capture=${WAV}`] : []),
+        ...(existsSync(WAV) && statSync(WAV).isFile() ? [`--use-file-for-fake-audio-capture=${WAV}`] : []),
         "--autoplay-policy=no-user-gesture-required",
         "--disable-dev-shm-usage",
         "--disable-gpu",
@@ -50,13 +74,15 @@ export async function main() {
   async function withPage(fn) {
     const browser = await launch();
     let context = null;
+    let page = null;
     try {
       context = await browser.newContext({ permissions: ["microphone"] });
       await context.grantPermissions(["microphone"], { origin: ORIGIN });
-      const page = await context.newPage();
+      page = await context.newPage();
       page.on("pageerror", (e) => pushError(e, true));
       await fn(page);
     } finally {
+      await page?.close().catch(() => {});
       await context?.close().catch(() => {});
       await browser.close().catch(() => {});
     }
@@ -134,7 +160,7 @@ export async function main() {
         }
         if (phase === "error") break;
         const t = await page.locator('[data-testid="voice-overlay-transcript"]').innerText().catch(() => "");
-        if (t.trim()) transcript = redactSecret(t.trim());
+        if (t.trim()) transcript = redactSecret(t.trim()).slice(0, MAX_TEXT_CHARS);
         if (/Speaking/i.test(status) || phase === "speaking") { speaking = true; break; }
         await page.waitForTimeout(300);
       }

@@ -22,7 +22,25 @@ import {
   MAX_WAV_CHUNKS,
   MAX_WS_PAYLOAD_BYTES,
 } from "./_harness_utils.mjs";
-import { mintClientSecret } from "./live-roundtrip.mjs";
+import {
+  MAX_EVENT_TYPE_CHARS,
+  MAX_PATH_CHARS,
+  MAX_WS_MESSAGE_BYTES,
+  assertValidApiKey,
+  assertValidPath,
+  mintClientSecret,
+  parseRealtimeFrame,
+} from "./live-roundtrip.mjs";
+import {
+  MAX_TEXT_CHARS as BR_MAX_TEXT_CHARS,
+  assertSafePath as brAssertSafePath,
+  boundText as brBoundText,
+} from "./browser-roundtrip.mjs";
+import {
+  MAX_TEXT_CHARS as E2E_MAX_TEXT_CHARS,
+  assertSafePath as e2eAssertSafePath,
+  boundText as e2eBoundText,
+} from "./e2e-voice-clickthrough.mjs";
 import { synthesizePromptPcm } from "./roundtrip.mjs";
 import { captureOnlyRoundtrip, mint, stt, tts } from "./verify-integration.mjs";
 
@@ -433,5 +451,70 @@ describe("scripts/voice roundtrip & verify-integration control-char, file & mess
     assert.match(viSrc, /MAX_WAV_BYTES/);
     assert.match(viSrc, /MAX_TRANSCRIPT_CHARS/);
     assert.match(viSrc, /\.catch\(\(err\) =>/);
+  });
+});
+
+describe("scripts/voice live-roundtrip, browser-roundtrip & e2e-voice-clickthrough guards (Cycle 721)", () => {
+  it("live-roundtrip rejects control chars in apiKey and paths and enforces path cap", async () => {
+    await assert.rejects(() => mintClientSecret("key\r\nInjected: 1"), TypeError);
+    await assert.rejects(() => mintClientSecret("key\x00bad"), TypeError);
+    assert.throws(() => assertValidApiKey("bad\nkey"), TypeError);
+    assert.throws(() => assertValidPath("/tmp/bad\x00dir"), TypeError);
+    assert.throws(() => assertValidPath("/tmp/bad\ndir"), TypeError);
+    assert.throws(() => assertValidPath("/" + "a".repeat(MAX_PATH_CHARS + 1)), RangeError);
+    assert.equal(assertValidPath("/workspace/voice-test"), "/workspace/voice-test");
+  });
+
+  it("live-roundtrip parseRealtimeFrame rejects oversized, non-object, array, and malformed frames and bounds type", () => {
+    assert.equal(parseRealtimeFrame("not json"), null);
+    assert.equal(parseRealtimeFrame("null"), null);
+    assert.equal(parseRealtimeFrame("123"), null);
+    assert.equal(parseRealtimeFrame('["array"]'), null);
+    assert.equal(parseRealtimeFrame(Buffer.alloc(MAX_WS_MESSAGE_BYTES + 1, 0x20)), null);
+    const longType = "x".repeat(MAX_EVENT_TYPE_CHARS + 50);
+    const parsed = parseRealtimeFrame(JSON.stringify({ type: longType, transcript: "hi" }));
+    assert.ok(parsed);
+    assert.equal(parsed.type.length, MAX_EVENT_TYPE_CHARS);
+    assert.equal(parsed.msg.transcript, "hi");
+    const nonStringType = parseRealtimeFrame(JSON.stringify({ type: 42 }));
+    assert.ok(nonStringType);
+    assert.equal(nonStringType.type, "");
+  });
+
+  it("browser-roundtrip assertSafePath and boundText reject control chars/oversized paths and bound redacted text", () => {
+    assert.throws(() => brAssertSafePath(""), TypeError);
+    assert.throws(() => brAssertSafePath("/tmp/out\x00.json"), TypeError);
+    assert.throws(() => brAssertSafePath("/tmp/out\n.json"), TypeError);
+    assert.throws(() => brAssertSafePath("/" + "b".repeat(MAX_PATH_CHARS + 1)), RangeError);
+    const longRedacted = brBoundText("Bearer secret_token_abc123 " + "z".repeat(BR_MAX_TEXT_CHARS + 100));
+    assert.equal(longRedacted.length, BR_MAX_TEXT_CHARS);
+    assert.ok(longRedacted.startsWith("Bearer [REDACTED] "));
+  });
+
+  it("e2e-voice-clickthrough assertSafePath and boundText reject control chars/oversized paths and bound redacted text", () => {
+    assert.throws(() => e2eAssertSafePath(""), TypeError);
+    assert.throws(() => e2eAssertSafePath("/tmp/e2e\x00.json"), TypeError);
+    assert.throws(() => e2eAssertSafePath("/tmp/e2e\r.json"), TypeError);
+    assert.throws(() => e2eAssertSafePath("/" + "c".repeat(MAX_PATH_CHARS + 1)), RangeError);
+    const longRedacted = e2eBoundText("xai-1234567890abcdef " + "q".repeat(E2E_MAX_TEXT_CHARS + 100));
+    assert.equal(longRedacted.length, E2E_MAX_TEXT_CHARS);
+    assert.ok(longRedacted.startsWith("[REDACTED] "));
+  });
+
+  it("live-roundtrip, browser-roundtrip, and e2e-voice-clickthrough enforce transcript/path/file/cleanup guards", () => {
+    const liveSrc = readFileSync(join(VOICE_DIR, "live-roundtrip.mjs"), "utf8");
+    assert.ok(liveSrc.includes("parseRealtimeFrame(data)"));
+    assert.ok(liveSrc.includes("MAX_TRANSCRIPT_CHARS"));
+    assert.ok(liveSrc.includes("MAX_ERROR_TEXT_CHARS"));
+
+    const brSrc = readFileSync(join(VOICE_DIR, "browser-roundtrip.mjs"), "utf8");
+    assert.ok(brSrc.includes("assertSafePath(OUT"));
+    assert.ok(brSrc.includes("assertSafePath(CHROME"));
+    assert.ok(brSrc.includes("await page?.close().catch(() => {})"));
+
+    const e2eSrc = readFileSync(join(VOICE_DIR, "e2e-voice-clickthrough.mjs"), "utf8");
+    assert.ok(e2eSrc.includes("assertSafePath(WAV"));
+    assert.ok(e2eSrc.includes("statSync(WAV).isFile()"));
+    assert.ok(e2eSrc.includes("await page?.close().catch(() => {})"));
   });
 });

@@ -13,11 +13,33 @@ const OUT = process.env.VOICE_ROUNDTRIP_OUT || "/workspace/voice-test/browser-ro
 const CHROME =
   process.env.CHROME_PATH ||
   "/home/box/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome";
-const MAX_STAGES = 80;
-const MAX_ERRORS = 80;
-const MAX_CONSOLE = 200;
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+export const MAX_STAGES = 80;
+export const MAX_ERRORS = 80;
+export const MAX_CONSOLE = 200;
+export const MAX_TEXT_CHARS = 4096;
+export const MAX_PATH_CHARS = 4096;
+
+export function assertSafePath(pathValue, label = "path") {
+  if (typeof pathValue !== "string" || !pathValue.trim()) {
+    throw new TypeError(`${label} must be a non-empty string`);
+  }
+  if (pathValue.length > MAX_PATH_CHARS) {
+    throw new RangeError(`${label} length ${pathValue.length} exceeds cap ${MAX_PATH_CHARS}`);
+  }
+  if (CONTROL_CHAR_RE.test(pathValue)) {
+    throw new TypeError(`${label} must not contain ASCII control characters`);
+  }
+  return pathValue;
+}
+
+export function boundText(s, max = MAX_TEXT_CHARS) {
+  return redactSecret(s).slice(0, max);
+}
 
 export async function main() {
+  assertSafePath(OUT, "VOICE_ROUNDTRIP_OUT");
+  assertSafePath(CHROME, "CHROME_PATH");
   const report = {
     at: new Date().toISOString(),
     url: TARGET_URL,
@@ -39,7 +61,7 @@ export async function main() {
   }
 
   function pushError(msg) {
-    const clean = redactSecret(String(msg));
+    const clean = boundText(msg);
     if (clean && !report.errors.includes(clean) && report.errors.length < MAX_ERRORS) {
       report.errors.push(clean);
     }
@@ -47,12 +69,13 @@ export async function main() {
 
   function pushConsole(type, text) {
     if (report.console.length < MAX_CONSOLE) {
-      report.console.push({ type, text: redactSecret(text) });
+      report.console.push({ type: boundText(type, 64), text: boundText(text) });
     }
   }
 
   let browser = null;
   let context = null;
+  let page = null;
   try {
     browser = await chromium.launch({
       executablePath: CHROME,
@@ -69,7 +92,7 @@ export async function main() {
       permissions: ["microphone"],
     });
     await context.grantPermissions(["microphone"], { origin: ORIGIN });
-    const page = await context.newPage();
+    page = await context.newPage();
     page.on("console", (msg) => {
       pushConsole(msg.type(), msg.text());
     });
@@ -119,7 +142,7 @@ export async function main() {
       while (Date.now() < transcriptDeadline) {
         const t = await page.locator('[data-testid="voice-overlay-transcript"]').innerText().catch(() => "");
         if (t && t.trim()) {
-          report.transcript = redactSecret(t.trim());
+          report.transcript = redactSecret(t.trim()).slice(0, MAX_TEXT_CHARS);
           pushStage("transcript", { text: report.transcript });
           break;
         }
@@ -174,6 +197,7 @@ export async function main() {
   } catch (err) {
     pushError(err);
   } finally {
+    await page?.close().catch(() => {});
     await context?.close().catch(() => {});
     await browser?.close().catch(() => {});
     try {

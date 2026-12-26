@@ -32,11 +32,55 @@ const REPLY_WAV = join(OUT_DIR, "reply.wav");
 const HELLO_WAV = join(OUT_DIR, "hello.wav");
 const METRICS = join(OUT_DIR, "live-roundtrip-metrics.json");
 const CLIENT_SECRETS_URL = "https://api.x.ai/v1/realtime/client_secrets";
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+
+export const MAX_TRANSCRIPT_CHARS = 16_384;
+export const MAX_EVENT_TYPE_CHARS = 128;
+export const MAX_ERROR_TEXT_CHARS = 512;
+export const MAX_WS_MESSAGE_BYTES = 4 * 1024 * 1024;
+export const MAX_PATH_CHARS = 4096;
+
+export function assertValidApiKey(apiKey, label = "apiKey") {
+  if (typeof apiKey !== "string" || !apiKey.trim()) {
+    throw new TypeError(`${label} requires a non-empty string`);
+  }
+  if (CONTROL_CHAR_RE.test(apiKey)) {
+    throw new TypeError(`${label} must not contain ASCII control characters`);
+  }
+  return apiKey;
+}
+
+export function assertValidPath(pathValue, label = "path") {
+  if (typeof pathValue !== "string" || !pathValue.trim()) {
+    throw new TypeError(`${label} must be a non-empty string`);
+  }
+  if (pathValue.length > MAX_PATH_CHARS) {
+    throw new RangeError(`${label} length ${pathValue.length} exceeds cap ${MAX_PATH_CHARS}`);
+  }
+  if (CONTROL_CHAR_RE.test(pathValue)) {
+    throw new TypeError(`${label} must not contain ASCII control characters`);
+  }
+  return pathValue;
+}
+
+export function parseRealtimeFrame(data) {
+  const byteLen = Buffer.isBuffer(data)
+    ? data.length
+    : Buffer.byteLength(typeof data === "string" ? data : String(data ?? ""));
+  if (byteLen > MAX_WS_MESSAGE_BYTES) return null;
+  let msg;
+  try {
+    msg = JSON.parse(typeof data === "string" ? data : data.toString());
+  } catch {
+    return null;
+  }
+  if (!msg || typeof msg !== "object" || Array.isArray(msg)) return null;
+  const type = typeof msg.type === "string" ? msg.type.slice(0, MAX_EVENT_TYPE_CHARS) : "";
+  return { msg, type };
+}
 
 export async function mintClientSecret(apiKey) {
-  if (typeof apiKey !== "string" || !apiKey.trim()) {
-    throw new TypeError("mintClientSecret requires a non-empty apiKey");
-  }
+  assertValidApiKey(apiKey, "mintClientSecret apiKey");
   const res = await fetch(CLIENT_SECRETS_URL, {
     method: "POST",
     headers: {
@@ -59,15 +103,25 @@ export async function mintClientSecret(apiKey) {
   } catch {
     throw new Error(`client_secrets HTTP ${res.status}: invalid JSON response`);
   }
-  if (typeof json?.value !== "string" || !json.value) throw new Error("client_secrets missing value");
-  return { value: json.value, expiresAt: json.expires_at ?? 0 };
+  if (!json || typeof json !== "object" || Array.isArray(json)) {
+    throw new Error("client_secrets invalid JSON object");
+  }
+  if (typeof json.value !== "string" || !json.value || CONTROL_CHAR_RE.test(json.value)) {
+    throw new Error("client_secrets missing or invalid value");
+  }
+  const expiresAt = Number.isFinite(json.expires_at) && json.expires_at >= 0 ? json.expires_at : 0;
+  return { value: json.value, expiresAt };
 }
 
 export async function main() {
   const t0 = performance.now();
-  const apiKey = loadVoiceKey({
-    paths: ["/home/box/.secrets/xai_voice.env", join(process.cwd(), ".env.local")],
-  });
+  assertValidPath(OUT_DIR, "VOICE_TEST_DIR");
+  const apiKey = assertValidApiKey(
+    loadVoiceKey({
+      paths: ["/home/box/.secrets/xai_voice.env", join(process.cwd(), ".env.local")],
+    }),
+    "XAI_VOICE_API_KEY",
+  );
   const wavPath = existsSync(REPLY_WAV) ? REPLY_WAV : HELLO_WAV;
   if (!existsSync(wavPath)) throw new Error(`No test wav at ${REPLY_WAV} or ${HELLO_WAV}`);
   const { pcm } = wavToPcm16(wavPath, SAMPLE_RATE);
@@ -182,18 +236,14 @@ export async function main() {
 
     ws.on("message", (data, isBinary) => {
       if (isBinary) return;
-      let msg;
-      try {
-        msg = JSON.parse(data.toString());
-      } catch {
-        return;
-      }
-      const type = msg.type || "";
+      const frame = parseRealtimeFrame(data);
+      if (!frame) return;
+      const { msg, type } = frame;
       if (metrics.events.length < 80) metrics.events.push(type);
 
       if (type === "error") {
         try { ws.close(); } catch {}
-        finishReject(new Error(redactSecret(msg.error?.message || "realtime error")));
+        finishReject(new Error(redactSecret(msg.error?.message || "realtime error").slice(0, MAX_ERROR_TEXT_CHARS)));
         return;
       }
       if (type === "input_audio_buffer.speech_started") {
@@ -208,7 +258,8 @@ export async function main() {
         }
       }
       if (type === "conversation.item.input_audio_transcription.completed") {
-        metrics.userTranscript = (msg.transcript || "").trim();
+        const rawTranscript = typeof msg.transcript === "string" ? msg.transcript.trim() : "";
+        metrics.userTranscript = rawTranscript.slice(0, MAX_TRANSCRIPT_CHARS);
       }
       if (type === "response.output_audio.delta" || type === "response.audio.delta") {
         responseActive = true;
@@ -345,9 +396,9 @@ export async function main() {
       });
       ws.on("message", (data, isBinary) => {
         if (isBinary) return;
-        let event;
-        try { event = JSON.parse(String(data)); } catch { return; }
-        const type = typeof event?.type === "string" ? event.type : "";
+        const frame = parseRealtimeFrame(data);
+        if (!frame) return;
+        const { msg: event, type } = frame;
         if (
           metrics.imageInput.events.length < 80 &&
           (type.includes("error") || type === "error" || type === "response.done" || type === "response.output_audio.delta" || type.includes("transcript"))
@@ -355,7 +406,7 @@ export async function main() {
           metrics.imageInput.events.push(type);
         }
         if (type === "error" || type === "response.error") {
-          metrics.imageInput.note = redactSecret(event.error?.message || event.message || "error");
+          metrics.imageInput.note = redactSecret(event.error?.message || event.message || "error").slice(0, MAX_ERROR_TEXT_CHARS);
           metrics.imageInput.nativeSupported = false;
         }
         if (type === "response.output_audio.delta") {

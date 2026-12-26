@@ -5842,3 +5842,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 408.8 ms, `pipecat_ws`: 10.5 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 53.8 ms).
 - **Honest scope note**: Cycle 720 verification ran locally on Node's test runner and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 56.1% < 90%; not pushed).
 
+### Cycle 721 — Harden scripts/voice/live-roundtrip.mjs, browser-roundtrip.mjs & e2e-voice-clickthrough.mjs Control-Char, Frame, Path & Cleanup Guards
+- **Changes**:
+  - `scripts/voice/live-roundtrip.mjs`:
+    - Exported `MAX_TRANSCRIPT_CHARS = 16_384`, `MAX_EVENT_TYPE_CHARS = 128`, `MAX_ERROR_TEXT_CHARS = 512`, `MAX_WS_MESSAGE_BYTES = 4 * 1024 * 1024`, and `MAX_PATH_CHARS = 4096`.
+    - Added `assertValidApiKey()` and `assertValidPath()` rejecting non-string, blank, oversized, or ASCII control-character inputs; validated `apiKey`, `OUT_DIR`, and `mintClientSecret()` response objects (including control-char rejection on `json.value` before WS subprotocol interpolation and finite non-negative `expires_at`).
+    - Added `parseRealtimeFrame()` enforcing `MAX_WS_MESSAGE_BYTES`, rejecting non-object/array JSON frames, and bounding `type` to `MAX_EVENT_TYPE_CHARS` across both the main and image-input WS handlers; bounded `msg.transcript` to `MAX_TRANSCRIPT_CHARS` and error messages to `MAX_ERROR_TEXT_CHARS`.
+  - `scripts/voice/browser-roundtrip.mjs`:
+    - Exported `MAX_STAGES`, `MAX_ERRORS`, `MAX_CONSOLE`, `MAX_TEXT_CHARS = 4096`, `MAX_PATH_CHARS = 4096`, `assertSafePath()`, and `boundText()`.
+    - Validated `OUT` and `CHROME` paths in `main()`, bounded error/console/transcript strings after redaction to `MAX_TEXT_CHARS`, and closed `page` before `context` and `browser` in `finally`.
+  - `scripts/voice/e2e-voice-clickthrough.mjs`:
+    - Exported `MAX_ERRORS`, `MAX_STAGES`, `MAX_TEXT_CHARS = 4096`, `MAX_PATH_CHARS = 4096`, `assertSafePath()`, and `boundText()`.
+    - Validated `OUT`, `ROUNDTRIP_OUT`, `CHROME`, and `WAV` paths in `main()`, verified `statSync(WAV).isFile()` before passing `--use-file-for-fake-audio-capture`, bounded error/transcript strings to `MAX_TEXT_CHARS`, and closed `page` before `context` and `browser` in `withPage()`.
+  - Unit tests: Added 5 Cycle 721 tests in `scripts/voice/voice-scripts.test.mjs`.
+- **Tests & verification**:
+  - `node --test scripts/voice/voice-scripts.test.mjs`: **34 passed** (0 failures, 304.38 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 401.9 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 47.8 ms).
+- **Honest scope note**: Cycle 721 verification ran locally on Node's test runner and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 56.3% < 90%; not pushed).
