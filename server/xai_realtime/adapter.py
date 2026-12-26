@@ -25,6 +25,8 @@ MODE = "xai_realtime"
 BARGE_IN_ECHO_GUARD_MS = 400  # barge-in.ts @ a53ed1b
 DEFAULT_MAX_V2V_SAMPLES = 4096
 MAX_RECENT_CANCELLED_IDS = 16
+_MAX_UTTERANCE_ID_CHARS = 256
+_MAX_TEXT_CHARS = 32_768
 
 AUDIO_DELTA = ("response.output_audio.delta", "response.audio.delta")
 STT_PARTIAL = (
@@ -52,13 +54,17 @@ def _is_finite_number(value: Any) -> bool:
 
 def _extract_response_id(msg: dict[str, Any]) -> Optional[str]:
     raw_rid = msg.get("response_id")
-    if isinstance(raw_rid, str) and raw_rid.strip():
-        return raw_rid.strip()
+    if isinstance(raw_rid, str):
+        stripped = raw_rid.strip()
+        if stripped and len(stripped) <= _MAX_UTTERANCE_ID_CHARS:
+            return stripped
     resp = msg.get("response")
     if isinstance(resp, dict):
         nested = resp.get("id")
-        if isinstance(nested, str) and nested.strip():
-            return nested.strip()
+        if isinstance(nested, str):
+            stripped = nested.strip()
+            if stripped and len(stripped) <= _MAX_UTTERANCE_ID_CHARS:
+                return stripped
     return None
 
 
@@ -128,7 +134,8 @@ class XaiRealtimeAdapter:
         self._await_first_audio = now is not None
 
     def announce_mode(self) -> None:
-        self.emit(mode_event(MODE))
+        emit = self.emit
+        emit(mode_event(MODE))
         self.announced = True
 
     def _remember_cancelled(self, rid: Optional[str]) -> None:
@@ -186,7 +193,8 @@ class XaiRealtimeAdapter:
         self._utterance_is_synthetic = False
         self.speaking_started_at_ms = None
         if uid:
-            self.emit({"type": "tts.end", "utterance_id": uid})
+            emit = self.emit
+            emit({"type": "tts.end", "utterance_id": uid})
 
     def on_server_message(self, msg: dict[str, Any], cancel_allowed: bool = True) -> list[dict[str, Any]]:
         if not isinstance(msg, dict):
@@ -225,14 +233,16 @@ class XaiRealtimeAdapter:
                 raw_transcript if isinstance(raw_transcript, str) else ""
             )
             if text:
-                self.emit({"type": "stt.partial", "text": text, "latency_ms": self._stt_latency()})
+                emit = self.emit
+                emit({"type": "stt.partial", "text": text[:_MAX_TEXT_CHARS], "latency_ms": self._stt_latency()})
         elif t == STT_FINAL:
             raw_transcript = msg.get("transcript")
-            text = raw_transcript.strip() if isinstance(raw_transcript, str) else ""
-            self.emit({"type": "stt.final", "text": text, "latency_ms": self._stt_latency()})
+            text = raw_transcript.strip()[:_MAX_TEXT_CHARS] if isinstance(raw_transcript, str) else ""
+            emit = self.emit
+            emit({"type": "stt.final", "text": text, "latency_ms": self._stt_latency()})
         elif t in AUDIO_DELTA:
             delta = msg.get("delta")
-            if isinstance(delta, str) and delta.strip():
+            if isinstance(delta, str) and bool(delta) and not delta.isspace():
                 rid = _extract_response_id(msg)
                 if rid is not None and rid in self._recent_cancelled_ids:
                     self.cancelled_audio_drops += 1
@@ -251,8 +261,9 @@ class XaiRealtimeAdapter:
                     self.utterance_id = uid
                     self._utterance_is_synthetic = rid is None
                     self.speaking_started_at_ms = now
+                    emit = self.emit
                     try:
-                        self.emit({"type": "tts.start", "utterance_id": uid})
+                        emit({"type": "tts.start", "utterance_id": uid})
                     except Exception:
                         self.utterance_id = None
                         self._utterance_is_synthetic = False
@@ -266,7 +277,8 @@ class XaiRealtimeAdapter:
                             if len(self.v2v_ms) > self.max_v2v_samples:
                                 del self.v2v_ms[:-self.max_v2v_samples]
                     self._await_first_audio = False
-                self.emit({"type": "tts.chunk_played", "utterance_id": self.utterance_id})
+                emit_chunk = self.emit
+                emit_chunk({"type": "tts.chunk_played", "utterance_id": self.utterance_id})
         elif t in ("response.done", "response.cancelled"):
             rid = _extract_response_id(msg)
             if rid is not None:
@@ -316,7 +328,11 @@ class XaiRealtimeAdapter:
             return []
         target = event.get("tts_utterance_id")
         if target is not None:
-            if not isinstance(target, str) or target.strip() != self.utterance_id:
+            if (
+                not isinstance(target, str)
+                or len(target.strip()) > _MAX_UTTERANCE_ID_CHARS
+                or target.strip() != self.utterance_id
+            ):
                 self.stale_bargeins += 1
                 return []
         self._remember_cancelled(self.utterance_id)

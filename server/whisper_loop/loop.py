@@ -217,13 +217,14 @@ def make_llm() -> FrameProcessor:
 
 TURN_SRC_KEY = "vs_turn_src_id"
 EARLY_START_WORDS = 3  # start replying on a stable-enough partial, before stt.final
+_MAX_TEXT_CHARS = 32_768
 
 
 
 def _reply(src: Frame) -> TextFrame:
     """Reply tagged with the id of the transcript frame it answers (cancel-by-turn)."""
     raw_text = getattr(src, "text", "")
-    txt = raw_text if isinstance(raw_text, str) else ""
+    txt = raw_text[:_MAX_TEXT_CHARS] if isinstance(raw_text, str) else ""
     reply = TextFrame(text=f"[whisper-llm] {txt}")
     src_id = _valid_cut_id(getattr(src, "id", None))
     if src_id is not None:
@@ -289,7 +290,7 @@ class StubLLM(FrameProcessor):
             if (not self._early_reply_live()
                     and (fid is None or fid >= self.cut_below_id)
                     and isinstance(raw_text, str)
-                    and len(raw_text.split()) >= EARLY_START_WORDS):
+                    and len(raw_text[:_MAX_TEXT_CHARS].split(None, EARLY_START_WORDS)) >= EARLY_START_WORDS):
                 if fid is not None:
                     self.early_src_id = fid
                 await self.push_frame(_reply(frame), direction)
@@ -399,11 +400,16 @@ class AudioFrameOut(FrameProcessor):
         if on_frame is not None and not callable(on_frame):
             raise TypeError("on_frame must be callable or None")
         self._on_frame = on_frame
+        self.on_frame_errors = 0
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
-        if callable(self._on_frame) and direction == FrameDirection.DOWNSTREAM:
-            self._on_frame(frame)
+        cb = self._on_frame
+        if callable(cb) and direction == FrameDirection.DOWNSTREAM:
+            try:
+                cb(frame)
+            except Exception:
+                self.on_frame_errors += 1
         await self.push_frame(frame, direction)
 
 

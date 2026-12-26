@@ -595,3 +595,32 @@ def test_cycle682_decide_parity_synthetic_done_and_tts_start_emit_rollback():
     b.on_server_message({"type": "response.output_audio.delta", "delta": "DDD=", "response_id": "resp-3"})
     assert b.utterance_id == "resp-3"
     assert [e["type"] for e in ev3] == ["pipeline.mode", "tts.start", "tts.chunk_played"]
+def test_cycle714_adapter_bounds_and_whitespace_audio_delta_guards():
+    from adapter import _MAX_TEXT_CHARS, _MAX_UTTERANCE_ID_CHARS
+
+    a, ev, c = _mk()
+    # 1. Oversized response_id / response.id falls back to synthetic utt-<seq>
+    oversized_id = "r" * (_MAX_UTTERANCE_ID_CHARS + 50)
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "AAA=", "response_id": oversized_id})
+    assert a.utterance_id == "utt-1"
+    assert {"type": "tts.start", "utterance_id": "utt-1"} in ev
+
+    # 2. Oversized bargein tts_utterance_id is treated as stale without cutting active utterance
+    assert a.on_speak_event({"type": "bargein", "tts_utterance_id": oversized_id}) == []
+    assert a.stale_bargeins == 1
+    assert a.utterance_id == "utt-1"
+
+    # 3. Whitespace-only audio delta is ignored without emitting chunks
+    ev.clear()
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "   \t\n  ", "response_id": "r-ws"})
+    assert ev == []
+
+    # 4. Oversized STT partial and final texts are clamped to _MAX_TEXT_CHARS
+    huge = "x" * (_MAX_TEXT_CHARS + 1000)
+    a.on_server_message({"type": "conversation.item.input_audio_transcription.delta", "delta": huge})
+    assert ev[-1]["type"] == "stt.partial"
+    assert len(ev[-1]["text"]) == _MAX_TEXT_CHARS
+
+    a.on_server_message({"type": STT_FINAL_T, "transcript": f"  {huge}  "})
+    assert ev[-1]["type"] == "stt.final"
+    assert len(ev[-1]["text"]) == _MAX_TEXT_CHARS

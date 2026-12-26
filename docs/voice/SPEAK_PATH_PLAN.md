@@ -5725,3 +5725,17 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python -m pytest server/speak_state server/pipecat/test_pipecat_streaming.py -q`: **72 passed** (0 failures, 1.24 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 411.5 ms, `pipecat_ws`: 10.3 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 47.6 ms).
 - **Honest scope note**: Cycle 713 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 54.8% < 90%; not pushed).
+
+### Cycle 714 — Harden `server/xai_realtime/adapter.py` & `server/whisper_loop/loop.py` Bounds and Callback Isolation (2026-12-26)
+- **Changes**:
+  - `server/xai_realtime/adapter.py`:
+    - Added `_MAX_UTTERANCE_ID_CHARS = 256` and `_MAX_TEXT_CHARS = 32_768` aligned with `ws_server.py` and `speak_state_bridge.py`.
+    - Bounded `_extract_response_id()` to `_MAX_UTTERANCE_ID_CHARS` (oversized IDs fall back to synthetic `utt-<seq>`), rejected oversized `tts_utterance_id` in `on_speak_event()` as stale, clamped `STT_PARTIAL` / `STT_FINAL` text payloads to `_MAX_TEXT_CHARS`, switched `AUDIO_DELTA` non-empty check to zero-copy `bool(delta) and not delta.isspace()`, and single-read `self.emit` across emit sites while preserving rollback/raise semantics.
+  - `server/whisper_loop/loop.py`:
+    - Added `_MAX_TEXT_CHARS = 32_768` and clamped `_reply()` text payloads plus bounded `StubLLM` early-start partial word checks via `raw_text[:_MAX_TEXT_CHARS].split(None, EARLY_START_WORDS)`.
+    - Isolated `AudioFrameOut._on_frame` callbacks with single-read capture and `try/except Exception` (tracking `on_frame_errors`) so throwing sinks never crash the live pipeline or drop downstream frames.
+  - Unit tests: Added Cycle 714 tests in `server/xai_realtime/test_adapter.py` and `server/whisper_loop/test_whisper_loop.py`.
+- **Tests & verification**:
+  - `server/pipecat/.venv/bin/python -m pytest server/xai_realtime server/whisper_loop/test_whisper_loop.py server/speak_state -q`: **89 passed** (0 failures, 1.02 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 514.7 ms, `pipecat_ws`: 20.2 ms, `whisper_loop`: 3.1 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 64.0 ms).
+- **Honest scope note**: Cycle 714 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 54.9% < 90%; not pushed).

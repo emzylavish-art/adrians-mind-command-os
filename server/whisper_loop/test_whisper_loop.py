@@ -608,3 +608,59 @@ def test_cycle687_whisper_loop_direction_fallbacks_and_preload_guards(monkeypatc
     monkeypatch.setattr(whisper_stt, "warmup_model", lambda *a, **k: 12.5)
     res2 = wl.preload_models(parallel=True, warmup=True)
     assert res2["warmup_ms"]["stt"] == 12.5
+def test_cycle714_whisper_loop_text_bounds_and_audio_out_isolation():
+    import asyncio
+    import loop as wl
+    from pipecat.frames.frames import InterimTranscriptionFrame, TextFrame, TranscriptionFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def check():
+        # 1. StubLLM clamps oversized partial, final, and plain TextFrame payloads to _MAX_TEXT_CHARS
+        llm = wl.StubLLM()
+        out = []
+
+        async def _push_llm(f, d=FrameDirection.DOWNSTREAM):
+            out.append(f)
+
+        llm.push_frame = _push_llm
+
+        huge_partial = "one two three " + ("a" * (wl._MAX_TEXT_CHARS + 500))
+        it = InterimTranscriptionFrame(text=huge_partial, user_id="u", timestamp="")
+        it.id = 10
+        await llm.process_frame(it, FrameDirection.DOWNSTREAM)
+        replies = [f for f in out if type(f) is TextFrame]
+        assert len(replies) == 1
+        assert replies[0].text.startswith("[whisper-llm] ")
+        assert len(replies[0].text) == len("[whisper-llm] ") + wl._MAX_TEXT_CHARS
+
+        out.clear()
+        huge_final = "b" * (wl._MAX_TEXT_CHARS + 500)
+        tf = TranscriptionFrame(text=huge_final, user_id="u", timestamp="")
+        tf.id = 11
+        await llm.process_frame(tf, FrameDirection.DOWNSTREAM)
+        # Early reply already fired for turn, so now test fresh turn with final only
+        out.clear()
+        tf2 = TranscriptionFrame(text=huge_final, user_id="u", timestamp="")
+        tf2.id = 12
+        await llm.process_frame(tf2, FrameDirection.DOWNSTREAM)
+        replies2 = [f for f in out if type(f) is TextFrame]
+        assert len(replies2) == 1
+        assert len(replies2[0].text) == len("[whisper-llm] ") + wl._MAX_TEXT_CHARS
+
+        # 2. AudioFrameOut isolates throwing on_frame callbacks and still forwards frames downstream
+        def boom(_frame):
+            raise RuntimeError("sink failed")
+
+        ao = wl.AudioFrameOut(on_frame=boom)
+        pushed = []
+
+        async def _push_ao(f, d=FrameDirection.DOWNSTREAM):
+            pushed.append((f, d))
+
+        ao.push_frame = _push_ao
+        f1 = TextFrame(text="hello")
+        await ao.process_frame(f1, FrameDirection.DOWNSTREAM)
+        assert ao.on_frame_errors == 1
+        assert pushed == [(f1, FrameDirection.DOWNSTREAM)]
+
+    asyncio.run(check())
