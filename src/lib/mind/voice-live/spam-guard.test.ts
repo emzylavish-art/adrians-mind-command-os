@@ -154,4 +154,34 @@ it("guards nullish/array state, corrupted counts/generations, non-string text, a
     const frozenDedupe = Object.freeze({ last: "", atMs: 0 });
     assert.equal(shouldAcceptTranscript(frozenDedupe, "hello", 1000), false);
   });
+
+  it("single-reads flipping budget.count, freezes beginFlight tokens, and normalizes -0 timestamps (Cycle 708)", () => {
+    const gate = createFlightGate();
+    const token = beginFlight(gate);
+    assert.ok(token);
+    assert.equal(Object.isFrozen(token), true);
+
+    let countReads = 0;
+    let storedCount = 0;
+    const flippingBudget = {
+      windowStartMs: 1000,
+      get count(): number {
+        countReads += 1;
+        if (countReads > 1) throw new Error("budget.count read more than once");
+        return storedCount;
+      },
+      set count(v: number) {
+        storedCount = v;
+      },
+    };
+    assert.equal(allowCancel(flippingBudget, 1200), true);
+    assert.equal(countReads, 1);
+    assert.equal(storedCount, 1);
+
+    const b0 = createCancelBudget(-0);
+    assert.equal(Object.is(b0.windowStartMs, 0), true);
+    const d0 = createTranscriptDedupe();
+    assert.equal(shouldAcceptTranscript(d0, "hello", -0), true);
+    assert.equal(Object.is(d0.atMs, 0), true);
+  });
 });

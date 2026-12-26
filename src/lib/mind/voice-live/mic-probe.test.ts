@@ -274,4 +274,55 @@ it("isolates hostile device getters, Error subclasses, AbortSignal getters, and 
       assert.ok(["unavailable", "no_device"].includes(fallbackRes.code));
     }
   });
+
+  it("single-reads flipping options/stream getters, bounds device/track scans, and freezes results (Cycle 708)", async () => {
+    let gumReads = 0;
+    let getTracksReads = 0;
+    let stopped = 0;
+    const manyTracks = Array.from({ length: 100 }, () => {
+      let stopReads = 0;
+      return {
+        get stop() {
+          stopReads += 1;
+          if (stopReads > 1) throw new Error("stop read twice");
+          return () => {
+            stopped += 1;
+          };
+        },
+      } as unknown as MediaStreamTrack;
+    });
+    const stream = {
+      get getTracks() {
+        getTracksReads += 1;
+        if (getTracksReads > 1) throw new Error("getTracks read twice");
+        return () => manyTracks;
+      },
+    } as unknown as MediaStream;
+
+    const options = {
+      enumerateDevices: async () => [
+        ...Array.from({ length: 127 }, () => ({ kind: "videoinput" }) as MediaDeviceInfo),
+        { kind: "audioinput" } as MediaDeviceInfo,
+      ],
+      get getUserMedia() {
+        gumReads += 1;
+        if (gumReads > 1) throw new Error("getUserMedia read twice");
+        return async () => stream;
+      },
+    };
+
+    const res = await probeMicrophone(options);
+    assert.deepEqual(res, { ok: true });
+    assert.equal(gumReads, 1);
+    assert.equal(getTracksReads, 1);
+    assert.equal(stopped, 64);
+    assert.equal(Object.isFrozen(res), true);
+
+    const hugeErr = mapGetUserMediaError({ name: "OtherError", message: "x".repeat(2000) });
+    assert.equal(hugeErr.ok, false);
+    if (!hugeErr.ok) {
+      assert.equal(hugeErr.error.length, 512);
+    }
+    assert.equal(Object.isFrozen(hugeErr), true);
+  });
 });

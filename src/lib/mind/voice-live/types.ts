@@ -102,13 +102,13 @@ export function throttleLiveLevel(prevMs: number, nowMs: number, level: number):
   const rawPrev = typeof prevMs === "number" && Number.isFinite(prevMs) ? prevMs : 0;
   const safePrev = rawPrev === 0 ? 0 : rawPrev;
   if (typeof nowMs !== "number" || !Number.isFinite(nowMs)) {
-    return { emit: false, value, at: safePrev };
+    return Object.freeze({ emit: false, value, at: safePrev });
   }
   const safeNow = nowMs === 0 ? 0 : nowMs;
   // safePrev <= 0 means "never emitted yet" — always publish the first sample.
   // Backwards clock jumps (safeNow < safePrev) also publish and resync the cursor.
   if (safePrev > 0 && safeNow >= safePrev && safeNow - safePrev < LIVE_LEVEL_THROTTLE_MS) {
-    return { emit: false, value, at: safePrev };
+    return Object.freeze({ emit: false, value, at: safePrev });
   }
-  return { emit: true, value, at: safeNow };
+  return Object.freeze({ emit: true, value, at: safeNow });
 }

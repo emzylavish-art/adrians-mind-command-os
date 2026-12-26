@@ -7,6 +7,10 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+function freezeResult<T extends object>(value: T): T {
+  return Object.freeze(value);
+}
+
 export type FlightGate = { inflight: boolean; generation: number };
 
 export function createFlightGate(): FlightGate {
@@ -30,7 +34,7 @@ export function beginFlight(gate: FlightGate): { generation: number } | null {
     gate.inflight = true;
     markedInflight = true;
     gate.generation = nextGen;
-    return { generation: nextGen };
+    return freezeResult({ generation: nextGen });
   } catch {
     if (markedInflight) {
       try {
@@ -66,7 +70,8 @@ export const CANCEL_BUDGET_WINDOW_MS = 3_000;
 export const CANCEL_BUDGET_MAX = 8;
 
 export function createCancelBudget(now = Date.now()): CancelBudget {
-  const safeNow = typeof now === "number" && Number.isFinite(now) ? now : 0;
+  const rawNow = typeof now === "number" && Number.isFinite(now) ? now : 0;
+  const safeNow = rawNow === 0 ? 0 : rawNow;
   return { windowStartMs: safeNow, count: 0 };
 }
 
@@ -74,22 +79,27 @@ export function createCancelBudget(now = Date.now()): CancelBudget {
 export function allowCancel(budget: CancelBudget, now = Date.now()): boolean {
   if (!isPlainRecord(budget)) return false;
   if (typeof now !== "number" || !Number.isFinite(now)) return false;
+  const safeNow = now === 0 ? 0 : now;
   try {
     const windowStartMs = budget.windowStartMs;
-    const count = budget.count;
+    const rawCount = budget.count;
+    let currentCount: number;
     if (
       typeof windowStartMs !== "number" ||
       !Number.isFinite(windowStartMs) ||
-      !Number.isSafeInteger(count) ||
-      count < 0 ||
-      now < windowStartMs ||
-      now - windowStartMs > CANCEL_BUDGET_WINDOW_MS
+      !Number.isSafeInteger(rawCount) ||
+      rawCount < 0 ||
+      safeNow < windowStartMs ||
+      safeNow - windowStartMs > CANCEL_BUDGET_WINDOW_MS
     ) {
-      budget.windowStartMs = now;
+      budget.windowStartMs = safeNow;
       budget.count = 0;
+      currentCount = 0;
+    } else {
+      currentCount = rawCount;
     }
-    if (budget.count >= CANCEL_BUDGET_MAX) return false;
-    budget.count += 1;
+    if (currentCount >= CANCEL_BUDGET_MAX) return false;
+    budget.count = currentCount + 1;
     return true;
   } catch {
     return false;
@@ -121,18 +131,19 @@ export function shouldAcceptTranscript(
       dedupe.last = trimmed;
       return true;
     }
+    const safeNow = now === 0 ? 0 : now;
     const prevAtMs = dedupe.atMs;
     if (
       trimmed === prevLast &&
       typeof prevAtMs === "number" &&
       Number.isFinite(prevAtMs) &&
-      now >= prevAtMs &&
-      now - prevAtMs < safeTtl
+      safeNow >= prevAtMs &&
+      safeNow - prevAtMs < safeTtl
     ) {
       return false;
     }
     dedupe.last = trimmed;
-    dedupe.atMs = now;
+    dedupe.atMs = safeNow;
     return true;
   } catch {
     return false;

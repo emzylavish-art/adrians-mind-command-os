@@ -5629,3 +5629,22 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test src/lib/mind/voice-live/mic-stream.test.ts src/lib/mind/voice-live/playback.test.ts src/lib/mind/voice-live/speaker-gain.test.ts src/lib/mind/voice-live/transport-selector.test.ts`: **91 passed** (10 suites, 0 failures, 49.4 s; includes live loopback against `server/pipecat/ws_server.py`).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 398.3 ms, `pipecat_ws`: 13.8 ms, `whisper_loop`: 4.5 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 50.2 ms).
 - **Honest scope note**: Cycle 707 verification ran locally on Node unit tests (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 53.4% < 90%; not pushed).
+
+### Cycle 708 (20261226T041145Z) — Harden `barge-in`, `mic-probe`, `spam-guard` & `types` Single-Read, Bounded-Scan & Freeze Guards
+- **Changes**:
+  - `src/lib/mind/voice-live/barge-in.ts`:
+    - Added `safeReadProp()` and `freezeResult()`.
+    - Eliminated double-read of `input.cancelAllowed` on flipping getters, single-read all input fields, and returned `Object.freeze(...)` `BargeInCutoffResult` snapshots across all branches.
+  - `src/lib/mind/voice-live/mic-probe.ts`:
+    - Added `safeReadProp()`, `freezeResult()`, `MAX_MEDIA_DEVICES = 128`, `MAX_MEDIA_TRACKS = 64`, and `MAX_ERROR_TEXT_LEN = 512`.
+    - Single-read `globalThis.navigator`, `nav.mediaDevices`, `mediaDevices.enumerateDevices`, `mediaDevices.getUserMedia`, `options.getUserMedia`, `stream.getTracks`, and `track.stop` with receiver binding (`.call()`).
+    - Bounded device enumeration to `MAX_MEDIA_DEVICES`, bounded track iteration to `MAX_MEDIA_TRACKS` without unbounded `Array.from()`, bounded error strings to `MAX_ERROR_TEXT_LEN` before regex matching, and froze all `MicPreflightResult` return snapshots.
+  - `src/lib/mind/voice-live/spam-guard.ts`:
+    - Eliminated triple-read of `budget.count` in `allowCancel()` (single read, single write), normalized `-0` timestamps in `createCancelBudget()` / `allowCancel()` / `shouldAcceptTranscript()`, and returned `Object.freeze(...)` flight tokens from `beginFlight()`.
+  - `src/lib/mind/voice-live/types.ts`:
+    - Returned `Object.freeze(...)` snapshots from `throttleLiveLevel()` across all branches.
+- **Tests & verification**:
+  - Added 4 Cycle 708 unit tests across `src/lib/mind/voice-live/barge-in.test.ts`, `src/lib/mind/voice-live/mic-probe.test.ts`, `src/lib/mind/voice-live/spam-guard.test.ts`, and `src/lib/mind/voice-live/types.test.ts`.
+  - `node --test src/lib/mind/voice-live/barge-in.test.ts src/lib/mind/voice-live/mic-probe.test.ts src/lib/mind/voice-live/spam-guard.test.ts src/lib/mind/voice-live/types.test.ts`: **33 passed** (4 suites, 0 failures, 0.17 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 609.6 ms, `pipecat_ws`: 17.9 ms, `whisper_loop`: 3.5 ms, `xai_realtime`: 1.2 ms, `whisper_loop_fast`: 172.5 ms).
+- **Honest scope note**: Cycle 708 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 53.7% < 90%; not pushed).

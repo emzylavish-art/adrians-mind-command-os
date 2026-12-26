@@ -230,4 +230,30 @@ describe("voice-live barge-in", () => {
       reason: "speech_started",
     });
   });
+
+  it("single-reads flipping cancelAllowed getter and freezes returned cutoff snapshots (Cycle 708)", () => {
+    let reads = 0;
+    const flipping = {
+      assistantPlaying: true,
+      speakingStartedAtMs: 1000,
+      nowMs: 2000,
+      get cancelAllowed(): () => boolean {
+        reads += 1;
+        if (reads > 1) throw new Error("second read boom");
+        return () => true;
+      },
+    };
+    const res = decideBargeInCutoff(flipping);
+    assert.deepEqual(res, { cut: true, sendCancel: true, reason: "speech_started" });
+    assert.equal(reads, 1);
+    assert.equal(Object.isFrozen(res), true);
+
+    const idleRes = decideBargeInCutoff({
+      assistantPlaying: false,
+      speakingStartedAtMs: null,
+      nowMs: 2000,
+      cancelAllowed: true,
+    });
+    assert.equal(Object.isFrozen(idleRes), true);
+  });
 });

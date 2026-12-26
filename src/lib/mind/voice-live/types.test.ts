@@ -66,4 +66,13 @@ it("enforces strict boolean muted and normalizes -0 in throttleLiveLevel (Cycle 
     assert.equal(phaseToLabel("connecting", true), "Connecting");
     assert.equal(phaseToLabel("reconnecting", true), "Connecting");
   });
+
+  it("returns frozen throttleLiveLevel snapshots across all branches (Cycle 708)", () => {
+    const first = throttleLiveLevel(0, 1000, 0.5);
+    const suppressed = throttleLiveLevel(1000, 1020, 0.6);
+    const invalidNow = throttleLiveLevel(1000, Number.NaN, 0.7);
+    assert.equal(Object.isFrozen(first), true);
+    assert.equal(Object.isFrozen(suppressed), true);
+    assert.equal(Object.isFrozen(invalidNow), true);
+  });
 });
