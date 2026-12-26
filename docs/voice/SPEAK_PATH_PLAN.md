@@ -6059,3 +6059,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/pytest -q` on `scripts/voice/probes/test_standalone_probes.py`, `test_whisper_loop_and_local_stt_probes.py`, `test_dry_construct_and_ws_probes.py`, `test_ws_remaining_bargein_and_resumption_probes.py`, and `test_ws_wire_switch_and_rapid_bargein_probes.py`: **72 passed** (0 failures).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 408.0 ms, `pipecat_ws`: 10.0 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 48.1 ms).
 - **Honest scope note**: Cycle 733 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 58.6% < 90%; not pushed).
+
+### Cycle 734 — Harden WS 4G Louder Reverb, Handoff Ambient & Mid-Utterance Stress Probes Mapping, Bounds and Exit Guards (2026-12-26)
+- **Changes**:
+  - `scripts/voice/probes/pipecat_ws_4g_louder_reverb_acoustic_bargein_probe.py`:
+    - Added `_has_control_chars()` rejecting ASCII control characters / NUL in `profile` and `name`, bounded `_validate_pos_int()` and `_validate_nonneg_int()` to `<= sys.maxsize`, and routed `seed` validation through `_validate_nonneg_int()`.
+    - Updated the WS JSON receiver to accept any `collections.abc.Mapping`, guarded `memoryview(msg).cast("B").tobytes()` against `(BufferError, TypeError, ValueError)`, and hardened `main()` to normalize `Mapping` results, write UTF-8 explicitly, and require strict `c.get("ok") is True` across non-empty results.
+  - `scripts/voice/probes/pipecat_ws_handoff_ambient_acoustic_bargein_probe.py`:
+    - Added `_has_control_chars()` rejecting ASCII control characters / NUL in `profile`, bounded `_validate_pos_int()` and `_validate_nonneg_int()` to `<= sys.maxsize`, and routed `seed` validation through `_validate_nonneg_int()`.
+    - Updated the WS JSON receiver to accept any `collections.abc.Mapping`, guarded `memoryview(msg).cast("B").tobytes()` against `(BufferError, TypeError, ValueError)`, and hardened `main()` to normalize `Mapping` results, write UTF-8 explicitly, guard summary field reads, and require strict `r.get("ok") is True` across non-empty results.
+  - `scripts/voice/probes/pipecat_ws_mid_utterance_stress_probe.py`:
+    - Added `_has_control_chars()` rejecting ASCII control characters / NUL in `name`, bounded `_validate_pos_int()` and `_validate_nonneg_int()` to `<= sys.maxsize`, and routed `seed` validation through `_validate_nonneg_int()`.
+    - Updated the WS JSON receiver to accept any `collections.abc.Mapping`, guarded `memoryview(msg).cast("B").tobytes()` against `(BufferError, TypeError, ValueError)`, and hardened `main()` to normalize `Mapping` results, write UTF-8 explicitly, and require strict `r.get("ok") is True` across non-empty results.
+  - Unit tests: Added `test_cycle734_ws_4g_handoff_and_mid_utterance_stress_guards` in `scripts/voice/probes/test_dry_construct_and_ws_probes.py`.
+- **Tests & verification**:
+  - `server/pipecat/.venv/bin/pytest -q` on `scripts/voice/probes/test_standalone_probes.py`, `test_whisper_loop_and_local_stt_probes.py`, `test_dry_construct_and_ws_probes.py`, `test_ws_acoustic_bargein_and_stress_probes.py`, `test_ws_remaining_bargein_and_resumption_probes.py`, and `test_ws_wire_switch_and_rapid_bargein_probes.py`: **80 passed** (0 failures).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 387.9 ms, `pipecat_ws`: 10.0 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 46.1 ms).
+- **Honest scope note**: Cycle 734 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 58.7% < 90%; not pushed).

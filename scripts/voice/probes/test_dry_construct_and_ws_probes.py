@@ -2564,3 +2564,107 @@ def test_cycle733_ws_resumption_and_rapid_multi_bargein_guards(tmp_path, monkeyp
     assert rm.main() == 0
     rm_out = json.loads(capsys.readouterr().out)
     assert rm_out["all_passed"] is True
+
+
+def test_cycle734_ws_4g_handoff_and_mid_utterance_stress_guards(tmp_path, monkeypatch, capsys):
+    """Cycle 734: ws_4g_louder_reverb, ws_handoff_ambient & ws_mid_utterance_stress guards."""
+    import json
+    import types
+    import numpy as np
+
+    fg = _load_mod("pipecat_ws_4g_louder_c734", "scripts/voice/probes/pipecat_ws_4g_louder_reverb_acoustic_bargein_probe.py")
+    ha = _load_mod("pipecat_ws_handoff_ambient_c734", "scripts/voice/probes/pipecat_ws_handoff_ambient_acoustic_bargein_probe.py")
+    ms = _load_mod("pipecat_ws_mid_utterance_stress_c734", "scripts/voice/probes/pipecat_ws_mid_utterance_stress_probe.py")
+
+    clip = np.zeros(1600, dtype=np.int16)
+
+    # 1. Control-char name/profile rejection & sys.maxsize upper bounds
+    for bad in ("bad\x00name", "bad\nname", "bad\x7fname"):
+        with pytest.raises(ValueError, match="control"):
+            asyncio.run(fg.run_case(bad, "ok", 8000, clip, None))
+        with pytest.raises(ValueError, match="control"):
+            asyncio.run(fg.run_case("ok", bad, 8000, clip, None))
+        with pytest.raises(ValueError, match="control"):
+            asyncio.run(ha.run_multiturn_net_case(bad, 8000, clip, clip, clip))
+        with pytest.raises(ValueError, match="control"):
+            asyncio.run(ms.run_stress_case(bad, 16000, [(0.2, 8000)], clip, clip))
+
+    for mod in (fg, ha, ms):
+        with pytest.raises(ValueError, match="positive int"):
+            mod._validate_pos_int("wire_sr", sys.maxsize + 1)
+        with pytest.raises(ValueError, match="non-negative int"):
+            mod._validate_nonneg_int("seed", sys.maxsize + 1)
+
+    with pytest.raises(ValueError, match="non-negative int"):
+        asyncio.run(fg.run_case("p", "n", 8000, clip, None, seed=sys.maxsize + 1))
+    with pytest.raises(ValueError, match="non-negative int"):
+        asyncio.run(ha.run_multiturn_net_case("p", 8000, clip, clip, clip, seed=sys.maxsize + 1))
+    with pytest.raises(ValueError, match="non-negative int"):
+        asyncio.run(ms.run_stress_case("n", 16000, [(0.2, 8000)], clip, clip, seed=sys.maxsize + 1))
+
+    # 2. Source-level Mapping + memoryview cast + UTF-8 write guards
+    for rel, mapping_expr in (
+        ("scripts/voice/probes/pipecat_ws_4g_louder_reverb_acoustic_bargein_probe.py", "if not isinstance(data, Mapping):"),
+        ("scripts/voice/probes/pipecat_ws_handoff_ambient_acoustic_bargein_probe.py", "if not isinstance(data, Mapping):"),
+        ("scripts/voice/probes/pipecat_ws_mid_utterance_stress_probe.py", "if not isinstance(ev, Mapping):"),
+    ):
+        src = (ROOT / rel).read_text(encoding="utf-8")
+        assert mapping_expr in src
+        assert "except (BufferError, TypeError, ValueError):" in src
+        assert 'encoding="utf-8"' in src
+
+    # 3. main() strict boolean exit checks & MappingProxyType normalization
+    fix_dir = tmp_path / "fixtures" / "audio"
+    fix_dir.mkdir(parents=True)
+    pcm = np.zeros(24000, dtype=np.int16).tobytes()
+    (fix_dir / "probe_clip_24k.pcm").write_bytes(pcm)
+    (fix_dir / "synth_pause_clip_24k.pcm").write_bytes(pcm)
+
+    monkeypatch.setattr(fg, "ROOT", tmp_path)
+    monkeypatch.setattr(fg.wl, "preload_models", lambda **kw: {"ok": True})
+    async def _fg_truthy(*a, **kw):
+        return {"ok": "true"}
+    monkeypatch.setattr(fg, "run_case", _fg_truthy)
+    with pytest.raises(SystemExit) as exc_fg:
+        asyncio.run(fg.main())
+    assert exc_fg.value.code == 1
+    capsys.readouterr()
+
+    async def _fg_ok(*a, **kw):
+        return types.MappingProxyType({"ok": True})
+    monkeypatch.setattr(fg, "run_case", _fg_ok)
+    asyncio.run(fg.main())
+    fg_lines = capsys.readouterr().out.strip().splitlines()
+    assert "ALL_OK=True" in fg_lines[-1]
+
+    monkeypatch.setattr(ha, "ROOT", tmp_path)
+    monkeypatch.setenv("VS_PROBE_OUT", str(tmp_path / "probe-results" / "ha.json"))
+    monkeypatch.setattr(ha.wl, "preload_models", lambda **kw: {"ok": True})
+    async def _ha_truthy(*a, **kw):
+        return {"name": "x", "ok": 1}
+    monkeypatch.setattr(ha, "run_multiturn_net_case", _ha_truthy)
+    assert asyncio.run(ha.main()) == 1
+    capsys.readouterr()
+
+    async def _ha_ok(*a, **kw):
+        return types.MappingProxyType({"name": "x", "ok": True})
+    monkeypatch.setattr(ha, "run_multiturn_net_case", _ha_ok)
+    assert asyncio.run(ha.main()) == 0
+    capsys.readouterr()
+
+    monkeypatch.setattr(ms, "_ROOT", tmp_path)
+    monkeypatch.setattr(ms, "preload_ws_local_models", lambda **kw: {"ok": True})
+    async def _ms_truthy(*a, **kw):
+        return {"ok": "yes"}
+    monkeypatch.setattr(ms, "run_stress_case", _ms_truthy)
+    with pytest.raises(SystemExit) as exc_ms:
+        asyncio.run(ms.main())
+    assert exc_ms.value.code == 1
+    capsys.readouterr()
+
+    async def _ms_ok(*a, **kw):
+        return types.MappingProxyType({"ok": True})
+    monkeypatch.setattr(ms, "run_stress_case", _ms_ok)
+    asyncio.run(ms.main())
+    ms_out = json.loads(capsys.readouterr().out)
+    assert ms_out["all_ok"] is True

@@ -31,6 +31,7 @@ import random
 import socket
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -62,15 +63,19 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _has_control_chars(value: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+
+
 def _validate_pos_int(name: str, value: int) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise ValueError(f"{name} must be a positive int, got {value!r}")
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0 or value > sys.maxsize:
+        raise ValueError(f"{name} must be a positive int <= sys.maxsize, got {value!r}")
     return value
 
 
 def _validate_nonneg_int(name: str, value: int) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise ValueError(f"{name} must be a non-negative int, got {value!r}")
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0 or value > sys.maxsize:
+        raise ValueError(f"{name} must be a non-negative int <= sys.maxsize, got {value!r}")
     return value
 
 
@@ -308,8 +313,9 @@ async def run_stress_case(
 ) -> dict[str, Any]:
     if not isinstance(name, str) or not name.strip():
         raise ValueError(f"name must be a non-empty string, got {name!r}")
-    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
-        raise ValueError(f"seed must be a non-negative int, got {seed!r}")
+    if _has_control_chars(name):
+        raise ValueError(f"name must not contain control characters, got {name!r}")
+    _validate_nonneg_int("seed", seed)
     _validate_pos_int("start_sr", start_sr)
     for idx, (delay_s, target_sr) in enumerate(switch_schedule):
         _validate_finite(f"switch_schedule[{idx}].delay_s", delay_s, min_val=0.0)
@@ -440,7 +446,10 @@ async def run_stress_case(
                     async for msg in ws:
                         now = time.perf_counter()
                         if isinstance(msg, (bytes, bytearray, memoryview)):
-                            raw_bytes = memoryview(msg).cast("B").tobytes()
+                            try:
+                                raw_bytes = memoryview(msg).cast("B").tobytes()
+                            except (BufferError, TypeError, ValueError):
+                                continue
                             even_bytes = raw_bytes[: len(raw_bytes) & ~1]
                             if st["wire_config_pending"]:
                                 st["dropped_pending_bytes"] += len(raw_bytes)
@@ -471,7 +480,7 @@ async def run_stress_case(
                                 ev = json.loads(msg)
                             except (json.JSONDecodeError, TypeError):
                                 continue
-                            if not isinstance(ev, dict):
+                            if not isinstance(ev, Mapping):
                                 continue
                             etype = ev.get("type")
                             if etype == "wire.config":
@@ -781,16 +790,18 @@ async def main() -> None:
         seed=476,
     ))
 
+    results = [dict(r) if isinstance(r, Mapping) else r for r in results]
+    all_ok = bool(results) and all(isinstance(r, Mapping) and r.get("ok") is True for r in results)
     out = {
         "probe": "pipecat_ws_mid_utterance_stress_probe",
         "cycle": 474,
         "preload_ms": preload_ms,
-        "all_ok": all(r["ok"] for r in results),
+        "all_ok": all_ok,
         "cases": results,
     }
     out_path = _ROOT / "probe-results" / "pipecat_ws_mid_utterance_stress_cycle474.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(out, indent=2, allow_nan=False) + "\n")
+    out_path.write_text(json.dumps(out, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     print(json.dumps(out, indent=2, allow_nan=False))
     if not out["all_ok"]:
         sys.exit(1)

@@ -35,6 +35,7 @@ import random
 import socket
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 import numpy as np
@@ -59,15 +60,19 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _has_control_chars(value: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+
+
 def _validate_pos_int(name: str, value: int) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise ValueError(f"{name} must be a positive int, got {value!r}")
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0 or value > sys.maxsize:
+        raise ValueError(f"{name} must be a positive int <= sys.maxsize, got {value!r}")
     return value
 
 
 def _validate_nonneg_int(name: str, value: int) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise ValueError(f"{name} must be a non-negative int, got {value!r}")
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0 or value > sys.maxsize:
+        raise ValueError(f"{name} must be a non-negative int <= sys.maxsize, got {value!r}")
     return value
 
 
@@ -339,8 +344,9 @@ async def run_multiturn_net_case(
     that may hand off when the Turn-2 reply starts."""
     if not isinstance(profile, str) or not profile.strip():
         raise ValueError(f"profile must be a non-empty string, got {profile!r}")
-    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
-        raise ValueError(f"seed must be a non-negative int, got {seed!r}")
+    if _has_control_chars(profile):
+        raise ValueError(f"profile must not contain control characters, got {profile!r}")
+    _validate_nonneg_int("seed", seed)
     _validate_pos_int("wire_sr", wire_sr)
     clip1 = _validate_clip("clip1", clip1)
     clip2 = _validate_clip("clip2", clip2)
@@ -467,7 +473,10 @@ async def run_multiturn_net_case(
                     async for msg in ws:
                         now = time.perf_counter()
                         if isinstance(msg, (bytes, bytearray, memoryview)):
-                            raw_bytes = memoryview(msg).cast("B").tobytes()
+                            try:
+                                raw_bytes = memoryview(msg).cast("B").tobytes()
+                            except (BufferError, TypeError, ValueError):
+                                continue
                             even_bytes = raw_bytes[: len(raw_bytes) & ~1]
                             if not speaker_muted:
                                 if _loss():
@@ -506,7 +515,7 @@ async def run_multiturn_net_case(
                                 data = json.loads(msg)
                             except (json.JSONDecodeError, TypeError):
                                 continue
-                            if not isinstance(data, dict):
+                            if not isinstance(data, Mapping):
                                 continue
                             mtype = data.get("type")
                             if mtype == "interrupted" and data.get("source") == "acoustic":
@@ -820,27 +829,30 @@ async def main() -> int:
     c1_8k = _load_clip_f32(clip1_path, 8000, max_secs=3.2, pad_silence_s=1.0)
     c2_8k = _load_clip_f32(clip2_path, 8000, max_secs=2.4, pad_silence_s=1.0)
 
+    def _norm(res):
+        return dict(res) if isinstance(res, Mapping) else res
+
     results = []
-    results.append(await run_multiturn_net_case(
-        "handoff_wifi_to_3g_8k", 8000, c1_8k, c2_8k, c1_8k, start_net="wifi", handoff_net="3g", seed=156))
+    results.append(_norm(await run_multiturn_net_case(
+        "handoff_wifi_to_3g_8k", 8000, c1_8k, c2_8k, c1_8k, start_net="wifi", handoff_net="3g", seed=156)))
     print(json.dumps(results[-1]), flush=True)
-    results.append(await run_multiturn_net_case(
-        "handoff_3g_to_wifi_8k", 8000, c1_8k, c2_8k, c1_8k, start_net="3g", handoff_net="wifi", seed=157))
+    results.append(_norm(await run_multiturn_net_case(
+        "handoff_3g_to_wifi_8k", 8000, c1_8k, c2_8k, c1_8k, start_net="3g", handoff_net="wifi", seed=157)))
     print(json.dumps(results[-1]), flush=True)
-    results.append(await run_multiturn_net_case(
-        "ambient_bursts_reverb_16k", 16000, c1_16k, c2_16k, c1_16k, ambient=True, bargein=False, seed=158))
+    results.append(_norm(await run_multiturn_net_case(
+        "ambient_bursts_reverb_16k", 16000, c1_16k, c2_16k, c1_16k, ambient=True, bargein=False, seed=158)))
     print(json.dumps(results[-1]), flush=True)
-    results.append(await run_multiturn_net_case(
-        "ambient_bursts_reverb_16k", 16000, c1_16k, c2_16k, c1_16k, ambient=True, bargein=True, seed=158))
+    results.append(_norm(await run_multiturn_net_case(
+        "ambient_bursts_reverb_16k", 16000, c1_16k, c2_16k, c1_16k, ambient=True, bargein=True, seed=158)))
     print(json.dumps(results[-1]), flush=True)
 
-    all_ok = all(r["ok"] for r in results)
+    all_ok = bool(results) and all(isinstance(r, Mapping) and r.get("ok") is True for r in results)
     report = {
         "probe": "pipecat_ws_handoff_ambient_acoustic_bargein",
         "resampler_backend": RESAMPLER_BACKEND,
         "preload_ms": preload_ms,
         "all_ok": all_ok,
-        "passed": sum(1 for r in results if r["ok"]),
+        "passed": sum(1 for r in results if isinstance(r, Mapping) and r.get("ok") is True),
         "total": len(results),
         "cases": results,
         "scope_note": (
@@ -852,23 +864,25 @@ async def main() -> int:
     }
     out_path = Path(os.environ.get("VS_PROBE_OUT", str(ROOT / "probe-results" / "pipecat_ws_handoff_ambient_acoustic_bargein_cycle156.json")))
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+    out_path.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     print(f"WROTE {out_path}")
     print(f"ALL_OK={all_ok} ({report['passed']}/{report['total']}) preload_ms={preload_ms}")
     for r in results:
+        if not isinstance(r, Mapping):
+            continue
         if "bargein1_from_speech_onset_ms" in r:
             print(
-                f"  {r['name']}: ok={r['ok']} b1={r['bargein1_from_speech_onset_ms']}ms "
-                f"t2_v2v={r['turn2_v2v_ms']}ms t2_stt={r['turn2_stt_text']!r} "
-                f"b2={r['bargein2_from_speech_onset_ms']}ms t3_v2v={r['turn3_v2v_ms']}ms t3_stt={r['turn3_stt_text']!r} "
-                f"bleed={r['turn1_bleed_after_ack_bytes']}/{r['turn2_bleed_after_ack_bytes']}B "
-                f"post_t3_false={r['post_turn3_false_bargeins']} inter={r['acoustic_interrupted_count']} "
-                f"drops=dl:{r['dl_drops']}/ul:{r['ul_drops']} lag_by_net={r['lag_trace_by_net_ms']} ec={r['echo_cancel_stats']}"
+                f"  {r.get('name')}: ok={r.get('ok')} b1={r.get('bargein1_from_speech_onset_ms')}ms "
+                f"t2_v2v={r.get('turn2_v2v_ms')}ms t2_stt={r.get('turn2_stt_text')!r} "
+                f"b2={r.get('bargein2_from_speech_onset_ms')}ms t3_v2v={r.get('turn3_v2v_ms')}ms t3_stt={r.get('turn3_stt_text')!r} "
+                f"bleed={r.get('turn1_bleed_after_ack_bytes')}/{r.get('turn2_bleed_after_ack_bytes')}B "
+                f"post_t3_false={r.get('post_turn3_false_bargeins')} inter={r.get('acoustic_interrupted_count')} "
+                f"drops=dl:{r.get('dl_drops')}/ul:{r.get('ul_drops')} lag_by_net={r.get('lag_trace_by_net_ms')} ec={r.get('echo_cancel_stats')}"
             )
         else:
             print(
-                f"  {r['name']}: ok={r['ok']} inter={r['acoustic_interrupted_count']} "
-                f"extra_stt={r['echo_only_extra_stt_texts']} ambient_bursts={r['ambient_bursts']} ec={r['echo_cancel_stats']}"
+                f"  {r.get('name')}: ok={r.get('ok')} inter={r.get('acoustic_interrupted_count')} "
+                f"extra_stt={r.get('echo_only_extra_stt_texts')} ambient_bursts={r.get('ambient_bursts')} ec={r.get('echo_cancel_stats')}"
             )
     return 0 if all_ok else 1
 

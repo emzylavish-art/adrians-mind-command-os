@@ -33,6 +33,7 @@ import random
 import socket
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 import numpy as np
@@ -57,15 +58,19 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _has_control_chars(value: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+
+
 def _validate_pos_int(name: str, value: int) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise ValueError(f"{name} must be a positive int, got {value!r}")
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0 or value > sys.maxsize:
+        raise ValueError(f"{name} must be a positive int <= sys.maxsize, got {value!r}")
     return value
 
 
 def _validate_nonneg_int(name: str, value: int) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise ValueError(f"{name} must be a non-negative int, got {value!r}")
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0 or value > sys.maxsize:
+        raise ValueError(f"{name} must be a non-negative int <= sys.maxsize, got {value!r}")
     return value
 
 
@@ -221,10 +226,13 @@ async def run_case(
 ) -> dict:
     if not isinstance(profile, str) or not profile.strip():
         raise ValueError(f"profile must be a non-empty string, got {profile!r}")
+    if _has_control_chars(profile):
+        raise ValueError(f"profile must not contain control characters, got {profile!r}")
     if not isinstance(name, str) or not name.strip():
         raise ValueError(f"name must be a non-empty string, got {name!r}")
-    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
-        raise ValueError(f"seed must be a non-negative int, got {seed!r}")
+    if _has_control_chars(name):
+        raise ValueError(f"name must not contain control characters, got {name!r}")
+    _validate_nonneg_int("seed", seed)
     _validate_pos_int("wire_sr", wire_sr)
     clip1 = _validate_clip("clip1", clip1)
     if clip2 is not None:
@@ -330,7 +338,10 @@ async def run_case(
                     async for msg in ws:
                         now = time.perf_counter()
                         if isinstance(msg, (bytes, bytearray, memoryview)):
-                            raw_bytes = memoryview(msg).cast("B").tobytes()
+                            try:
+                                raw_bytes = memoryview(msg).cast("B").tobytes()
+                            except (BufferError, TypeError, ValueError):
+                                continue
                             even_bytes = raw_bytes[: len(raw_bytes) & ~1]
                             if not in_turn2_phase:
                                 if not speaker_muted:
@@ -366,7 +377,7 @@ async def run_case(
                                 data = json.loads(msg)
                             except (json.JSONDecodeError, TypeError):
                                 continue
-                            if not isinstance(data, dict):
+                            if not isinstance(data, Mapping):
                                 continue
                             mtype = data.get("type")
                             if mtype == "interrupted" and data.get("source") == "acoustic":
@@ -646,16 +657,18 @@ async def main() -> None:
             prof, f"{prof}__echo_only", wsr, c1, None,
             echo_db=edb, rt60_ms=rt60, one_way_ms=ow, jitter_ms=jit, loss_pct=loss,
         )
+        r_eo = dict(r_eo) if isinstance(r_eo, Mapping) else r_eo
         print(json.dumps(r_eo), flush=True)
         cases.append(r_eo)
         r_bi = await run_case(
             prof, f"{prof}__acoustic_bargein", wsr, c1, c2,
             echo_db=edb, rt60_ms=rt60, one_way_ms=ow, jitter_ms=jit, loss_pct=loss,
         )
+        r_bi = dict(r_bi) if isinstance(r_bi, Mapping) else r_bi
         print(json.dumps(r_bi), flush=True)
         cases.append(r_bi)
 
-    all_ok = all(c["ok"] for c in cases)
+    all_ok = bool(cases) and all(isinstance(c, Mapping) and c.get("ok") is True for c in cases)
     result = {
         "label": (
             "MEASURED LOCAL: real local CPU models + EchoCancelIn(mdf) + Silero VAD + AcousticBargeIn "
@@ -665,13 +678,13 @@ async def main() -> None:
         "resampler_backend": RESAMPLER_BACKEND,
         "preload": preload,
         "all_ok": all_ok,
-        "passed": sum(1 for c in cases if c["ok"]),
+        "passed": sum(1 for c in cases if isinstance(c, Mapping) and c.get("ok") is True),
         "total": len(cases),
         "cases": cases,
     }
     out_path = ROOT / "probe-results/pipecat_ws_4g_louder_reverb_acoustic_bargein_cycle147.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
+    out_path.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     print(f"ALL_OK={all_ok} ({result['passed']}/{result['total']}) -> {out_path}")
     if not all_ok:
         sys.exit(1)
