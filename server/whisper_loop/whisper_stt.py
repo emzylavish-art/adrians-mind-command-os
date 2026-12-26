@@ -256,7 +256,7 @@ class FasterWhisperSTT(FrameProcessor):
                  max_buffer_s: float = DEFAULT_MAX_BUFFER_S, **kwargs):
         super().__init__(**kwargs)
         raw_model = _sanitize_model_name(model)
-        env_model = _sanitize_model_name(os.environ.get("VS_WHISPER_MODEL", ""))
+        env_model = _sanitize_model_name(setting("VS_WHISPER_MODEL"))
         self.model_name = raw_model or env_model or "tiny.en"
         clean_uid = user_id.strip() if isinstance(user_id, str) else ""
         self.user_id = clean_uid if (clean_uid and not _has_control_chars(clean_uid)) else "user"
@@ -308,7 +308,7 @@ class FasterWhisperSTT(FrameProcessor):
         # transcribing the audio since the last commit in the background. If no speech follows
         # before end of speech, that result is the tail (STT is a fixed ~250 ms per call, so this
         # moves it into the VAD stop wait). A later pause commit over the same range reuses it.
-        v = os.environ.get("VS_WHISPER_SPEC_MS", "").strip()
+        v = setting("VS_WHISPER_SPEC_MS").strip()
         spec_val: float | None = None
         if v:
             try:
@@ -324,7 +324,7 @@ class FasterWhisperSTT(FrameProcessor):
         self.spec_skipped = 0
         self.spec_promoted = 0
         self.spec_reused = 0  # spec job absorbed by a pause (prefix) commit over the same range
-        self.spec_promote = os.environ.get("VS_WHISPER_SPEC_PROMOTE", "").strip() == "1"  # opt-in
+        self.spec_promote = setting("VS_WHISPER_SPEC_PROMOTE").strip() == "1"  # opt-in
         self._skip_noted = False
         self._stale: list[asyncio.Task] = []  # stale spec jobs whose thread may still be busy
         # Hallucination guard (opt-in via env vars or constructor args): drop Whisper segments

@@ -304,7 +304,10 @@ def main() -> int:
         "spec_reused_per_run": [r.get("spec_reused", 0) for r in out],
         "input_pcm": os.path.basename(os.environ.get("VS_PROBE_PCM") or "probe_clip_24k.pcm"),
         "loop_profile": os.environ.get("VS_WHISPER_LOOP_PROFILE", "default"),
-        "resolved_settings": {k: setting(k) for k in ("VS_WHISPER_PREFIX", "VS_WHISPER_CHUNK", "VS_LLM_STRIP_END")},
+        "resolved_settings": {k: setting(k) for k in (
+            "VS_WHISPER_PREFIX", "VS_WHISPER_CHUNK", "VS_LLM_STRIP_END",
+            "VS_WHISPER_MODEL", "VS_WHISPER_SPEC_MS", "VS_WHISPER_SPEC_PROMOTE",
+        )},
         "prefix_commits_per_run": [r.get("commits") for r in out],
         "reply": out[-1].get("reply"),
         "reply_cut_by_bargein": out[-1].get("reply_cut_by_bargein"),

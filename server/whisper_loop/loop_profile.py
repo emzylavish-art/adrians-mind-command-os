@@ -1,7 +1,9 @@
 """whisper_loop settings profile (VS_WHISPER_LOOP_PROFILE).
 
 "fast" turns on prefix commit, the auto encoder window and the end-mark strip together
-(measured in docs/voice/SPEAK_PATH_PLAN.md cycles 034 to 038). Unset or "default" leaves all
+(measured in docs/voice/SPEAK_PATH_PLAN.md cycles 034 to 038). "accurate" is "fast" plus the
+base.en Whisper model and the 120 ms speculative tail with promote (measured in cycles 776 to 779:
+WER 0/10 on JFK at ~406 ms VAD-stop-to-first-audio p50 vs intermittent tiny.en misses). Unset or "default" leaves all
 three off. An explicitly set individual variable always wins over the profile.
 """
 from __future__ import annotations
@@ -18,6 +20,16 @@ PROFILES: Mapping[str, Mapping[str, str]] = MappingProxyType(
         "default": MappingProxyType({}),
         "fast": MappingProxyType(
             {"VS_WHISPER_PREFIX": "1", "VS_WHISPER_CHUNK": "auto", "VS_LLM_STRIP_END": "1"}
+        ),
+        "accurate": MappingProxyType(
+            {
+                "VS_WHISPER_PREFIX": "1",
+                "VS_WHISPER_CHUNK": "auto",
+                "VS_LLM_STRIP_END": "1",
+                "VS_WHISPER_MODEL": "base.en",
+                "VS_WHISPER_SPEC_MS": "120",
+                "VS_WHISPER_SPEC_PROMOTE": "1",
+            }
         ),
     }
 )

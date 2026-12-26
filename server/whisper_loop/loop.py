@@ -569,7 +569,7 @@ def preload_models(parallel: bool = True, warmup: bool = False) -> dict[str, Any
     if (os.environ.get("VS_WHISPER_STT") or "").strip().lower() == "faster":
         def _stt():
             from whisper_stt import load_model, warmup_model
-            model_name = (os.environ.get("VS_WHISPER_MODEL") or "").strip() or "tiny.en"
+            model_name = setting("VS_WHISPER_MODEL").strip() or "tiny.en"
             load_model(model_name)
             if warmup:
                 return _finite_nonneg_float(warmup_model(model_name))

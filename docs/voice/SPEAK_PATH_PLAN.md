@@ -6767,3 +6767,10 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - Turn 2 recovery: both models gave "What is the weather like in Lagos?". Final STT to first audio: tiny 288.9 / 343.9 ms, base 260.3 / 276.3 ms. 0 interrupts after turn 2.
   - STT preload: tiny 864.4 ms (warm-up 191.4), base 980.3 ms (warm-up 282.7).
 - Reading: base.en fixes the 16k JFK fragment, but on 3G narrowband audio both models still drop the plural ("America/American"). base.en costs roughly 0–70 ms per turn in these single runs. All runs passed. The hands-free numbers are single runs, so they are indicative only.
+
+### Cycle 780 (20261226T223015Z) — `accurate` loop profile
+- Added `accurate` to `server/whisper_loop/loop_profile.py`: fast + VS_WHISPER_MODEL=base.en + VS_WHISPER_SPEC_MS=120 + VS_WHISPER_SPEC_PROMOTE=1. Default and fast unchanged.
+- Routed VS_WHISPER_MODEL / VS_WHISPER_SPEC_MS / VS_WHISPER_SPEC_PROMOTE reads in whisper_stt.py and loop.py preload through `setting()` so profiles apply; explicit env still wins.
+- v2v probe now reports model/spec keys in resolved_settings.
+- Tests: 2 new (profile values + reaches FasterWhisperSTT); whisper_loop suite 243 pass, probe tests 18 pass.
+- Real local run (no key, not live mic), JFK clip, VS_WHISPER_LOOP_PROFILE=accurate with no model/spec env, hangover 200, 5 paced runs: end-of-speech→first-audio p50 429.5 ms / max 485.9 ms; STT p50 185.4 ms; WER 0/10 on all warm and cold runs; cold p50 453.5 ms; first turn 555.3 ms; barge-in→TTS stop p50 0.6 ms, 0 chunks after; spec hits/reused 1 per run. Raw: docs/voice/probe-runs/cycle780_v2v_accurate.out.

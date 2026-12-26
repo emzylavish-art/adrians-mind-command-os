@@ -92,3 +92,34 @@ def test_cycle742_setting_rejects_ascii_control_chars():
     for bad in ("VS_WHISPER\n_PREFIX", "VS_WHISPER\r_PREFIX", "VS_WHISPER\x1b_PREFIX", "VS_WHISPER\x7f_PREFIX"):
         with pytest.raises(ValueError):
             setting(bad)
+
+
+def test_cycle780_accurate_profile(monkeypatch):
+    for k in ("VS_WHISPER_PREFIX", "VS_WHISPER_CHUNK", "VS_LLM_STRIP_END", "VS_WHISPER_MODEL",
+              "VS_WHISPER_SPEC_MS", "VS_WHISPER_SPEC_PROMOTE"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("VS_WHISPER_LOOP_PROFILE", "accurate")
+    assert setting("VS_WHISPER_MODEL") == "base.en"
+    assert setting("VS_WHISPER_SPEC_MS") == "120" and setting("VS_WHISPER_SPEC_PROMOTE") == "1"
+    assert setting("VS_WHISPER_PREFIX") == "1" and setting("VS_WHISPER_CHUNK") == "auto"
+    # explicit env still wins over the profile
+    monkeypatch.setenv("VS_WHISPER_MODEL", "tiny.en")
+    assert setting("VS_WHISPER_MODEL") == "tiny.en"
+    # default and fast profiles do not change model or spec
+    monkeypatch.delenv("VS_WHISPER_MODEL")
+    for prof in ("default", "fast"):
+        monkeypatch.setenv("VS_WHISPER_LOOP_PROFILE", prof)
+        assert setting("VS_WHISPER_MODEL") == "" and setting("VS_WHISPER_SPEC_MS") == ""
+
+
+def test_cycle780_accurate_profile_reaches_stt(monkeypatch):
+    pytest.importorskip("faster_whisper")
+    from whisper_stt import FasterWhisperSTT
+    for k in ("VS_WHISPER_MODEL", "VS_WHISPER_SPEC_MS", "VS_WHISPER_SPEC_PROMOTE", "VS_WHISPER_PREFIX"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("VS_WHISPER_LOOP_PROFILE", "accurate")
+    stt = FasterWhisperSTT()
+    assert stt.model_name == "base.en" and stt.spec_ms == 120.0 and stt.spec_promote and stt.prefix
+    monkeypatch.setenv("VS_WHISPER_LOOP_PROFILE", "default")
+    stt = FasterWhisperSTT()
+    assert stt.model_name == "tiny.en" and stt.spec_ms is None and not stt.spec_promote and not stt.prefix
