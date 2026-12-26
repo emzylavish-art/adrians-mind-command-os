@@ -33,6 +33,7 @@ import random
 import socket
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 import numpy as np
@@ -57,9 +58,19 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _has_control_chars(value: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+
+
 def _validate_pos_int(val: int, name: str) -> int:
-    if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
-        raise ValueError(f"{name} must be a positive int, got {val!r}")
+    if isinstance(val, bool) or not isinstance(val, int) or val <= 0 or val > sys.maxsize:
+        raise ValueError(f"{name} must be a positive int <= sys.maxsize, got {val!r}")
+    return val
+
+
+def _validate_nonneg_int(val: int, name: str) -> int:
+    if isinstance(val, bool) or not isinstance(val, int) or val < 0 or val > sys.maxsize:
+        raise ValueError(f"{name} must be a non-negative int <= sys.maxsize, got {val!r}")
     return val
 
 
@@ -140,8 +151,7 @@ def _leading_silence_ms(clip: np.ndarray, wire_sr: int, chunk_samples: int) -> f
 def build_reverb_rir(sr: int, rt60_ms: float, seed: int = 77) -> np.ndarray:
     _validate_pos_int(sr, "sr")
     _validate_finite(rt60_ms, "rt60_ms", min_val=0.0)
-    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
-        raise ValueError(f"seed must be a non-negative int, got {seed!r}")
+    _validate_nonneg_int(seed, "seed")
     if rt60_ms <= 0.0:
         return np.array([1.0], dtype=np.float32)
     rt60 = rt60_ms / 1000.0
@@ -169,8 +179,7 @@ class StreamingEchoPath:
         _validate_finite(echo_db, "echo_db")
         _validate_finite(delay_ms, "delay_ms", min_val=0.0)
         _validate_finite(rt60_ms, "rt60_ms", min_val=0.0)
-        if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
-            raise ValueError(f"seed must be a non-negative int, got {seed!r}")
+        _validate_nonneg_int(seed, "seed")
         try:
             gain = 10.0 ** (echo_db / 20.0)
             delay_f = sr * delay_ms / 1000.0
@@ -220,6 +229,8 @@ async def run_multiturn_case(
 ) -> dict:
     if not isinstance(profile, str) or not profile.strip():
         raise ValueError(f"profile must be a non-empty string, got {profile!r}")
+    if _has_control_chars(profile):
+        raise ValueError(f"profile must not contain control characters, got {profile!r}")
     _validate_pos_int(wire_sr, "wire_sr")
     clip1 = _validate_clip(clip1, "clip1")
     clip2 = _validate_clip(clip2, "clip2")
@@ -318,7 +329,10 @@ async def run_multiturn_case(
                     async for msg in ws:
                         now = time.perf_counter()
                         if isinstance(msg, (bytes, bytearray, memoryview)):
-                            raw_bytes = memoryview(msg).cast("B").tobytes()
+                            try:
+                                raw_bytes = memoryview(msg).cast("B").tobytes()
+                            except (BufferError, TypeError, ValueError):
+                                continue
                             even_bytes = raw_bytes[: len(raw_bytes) & ~1]
                             samples = (
                                 np.frombuffer(even_bytes, dtype=np.int16).astype(np.float32).tolist() if even_bytes else []
@@ -354,7 +368,7 @@ async def run_multiturn_case(
                                 data = json.loads(msg)
                             except (json.JSONDecodeError, TypeError):
                                 continue
-                            if not isinstance(data, dict):
+                            if not isinstance(data, Mapping):
                                 continue
                             mtype = data.get("type")
                             if mtype == "interrupted" and data.get("source") == "acoustic":
@@ -603,10 +617,13 @@ async def run_3g_case(
 ) -> dict:
     if not isinstance(profile, str) or not profile.strip():
         raise ValueError(f"profile must be a non-empty string, got {profile!r}")
+    if _has_control_chars(profile):
+        raise ValueError(f"profile must not contain control characters, got {profile!r}")
     if not isinstance(name, str) or not name.strip():
         raise ValueError(f"name must be a non-empty string, got {name!r}")
-    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
-        raise ValueError(f"seed must be a non-negative int, got {seed!r}")
+    if _has_control_chars(name):
+        raise ValueError(f"name must not contain control characters, got {name!r}")
+    _validate_nonneg_int(seed, "seed")
     _validate_pos_int(wire_sr, "wire_sr")
     clip1 = _validate_clip(clip1, "clip1")
     if clip2 is not None:
@@ -707,7 +724,10 @@ async def run_3g_case(
                     async for msg in ws:
                         now = time.perf_counter()
                         if isinstance(msg, (bytes, bytearray, memoryview)):
-                            raw_bytes = memoryview(msg).cast("B").tobytes()
+                            try:
+                                raw_bytes = memoryview(msg).cast("B").tobytes()
+                            except (BufferError, TypeError, ValueError):
+                                continue
                             even_bytes = raw_bytes[: len(raw_bytes) & ~1]
                             if not in_turn2_phase:
                                 if not speaker_muted:
@@ -739,7 +759,7 @@ async def run_3g_case(
                                 data = json.loads(msg)
                             except (json.JSONDecodeError, TypeError):
                                 continue
-                            if not isinstance(data, dict):
+                            if not isinstance(data, Mapping):
                                 continue
                             mtype = data.get("type")
                             if mtype == "interrupted" and data.get("source") == "acoustic":
@@ -1009,12 +1029,13 @@ async def main() -> int:
         )
     )
 
-    all_ok = all(r["ok"] for r in results)
+    results = [dict(r) if isinstance(r, Mapping) else r for r in results]
+    all_ok = bool(results) and all(isinstance(r, Mapping) and r.get("ok") is True for r in results)
     report = {
         "probe": "pipecat_ws_multiturn_3g_acoustic_bargein",
         "resampler_backend": RESAMPLER_BACKEND,
         "preload_ms": preload_ms,
-        "preload_errors": preload.get("errors", {}),
+        "preload_errors": preload.get("errors", {}) if isinstance(preload, Mapping) else {},
         "all_ok": all_ok,
         "cases": results,
         "scope_note": (
@@ -1027,26 +1048,28 @@ async def main() -> int:
 
     out_path = Path(os.environ.get("VS_PROBE_OUT", str(ROOT / "probe-results" / "pipecat_ws_multiturn_3g_acoustic_bargein_cycle148.json")))
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+    out_path.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     print(f"WROTE {out_path}")
     print(f"ALL_OK={all_ok} preload_ms={preload_ms}")
     for r in results:
-        if "bargein1_from_speech_onset_ms" in r:
+        if not isinstance(r, Mapping):
+            print(f"  <non-mapping result>: {r!r}")
+        elif "bargein1_from_speech_onset_ms" in r:
             print(
-                f"  {r['name']}: ok={r['ok']} "
-                f"b1={r['bargein1_from_speech_onset_ms']}ms t1_bleed={r['turn1_bleed_after_ack_bytes']}B "
-                f"t2_v2v={r['turn2_v2v_ms']}ms t2_stt={r['turn2_stt_text']!r} "
-                f"b2={r['bargein2_from_speech_onset_ms']}ms t2_bleed={r['turn2_bleed_after_ack_bytes']}B "
-                f"t3_v2v={r['turn3_v2v_ms']}ms t3_stt={r['turn3_stt_text']!r} "
-                f"post_t3_false={r['post_turn3_false_bargeins']} inter={r['acoustic_interrupted_count']} "
-                f"ec={r['echo_cancel_stats']}"
+                f"  {r.get('name')}: ok={r.get('ok')} "
+                f"b1={r.get('bargein1_from_speech_onset_ms')}ms t1_bleed={r.get('turn1_bleed_after_ack_bytes')}B "
+                f"t2_v2v={r.get('turn2_v2v_ms')}ms t2_stt={r.get('turn2_stt_text')!r} "
+                f"b2={r.get('bargein2_from_speech_onset_ms')}ms t2_bleed={r.get('turn2_bleed_after_ack_bytes')}B "
+                f"t3_v2v={r.get('turn3_v2v_ms')}ms t3_stt={r.get('turn3_stt_text')!r} "
+                f"post_t3_false={r.get('post_turn3_false_bargeins')} inter={r.get('acoustic_interrupted_count')} "
+                f"ec={r.get('echo_cancel_stats')}"
             )
         else:
             print(
-                f"  {r['name']}: ok={r['ok']} inter={r['acoustic_interrupted_count']} "
-                f"onset={r['acoustic_bargein_from_speech_onset_ms']}ms bleed={r['turn1_bleed_after_ack_bytes']}B "
-                f"t2_v2v={r['turn2_stt_final_to_first_ws_audio_ms']}ms t2_stt={r['turn2_stt_text']!r} "
-                f"drops=dl:{r['dl_drops']}/ul:{r['ul_drops']} ec={r['echo_cancel_stats']}"
+                f"  {r.get('name')}: ok={r.get('ok')} inter={r.get('acoustic_interrupted_count')} "
+                f"onset={r.get('acoustic_bargein_from_speech_onset_ms')}ms bleed={r.get('turn1_bleed_after_ack_bytes')}B "
+                f"t2_v2v={r.get('turn2_stt_final_to_first_ws_audio_ms')}ms t2_stt={r.get('turn2_stt_text')!r} "
+                f"drops=dl:{r.get('dl_drops')}/ul:{r.get('ul_drops')} ec={r.get('echo_cancel_stats')}"
             )
     return 0 if all_ok else 1
 

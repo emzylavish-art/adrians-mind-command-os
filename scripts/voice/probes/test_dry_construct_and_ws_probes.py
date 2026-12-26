@@ -2668,3 +2668,138 @@ def test_cycle734_ws_4g_handoff_and_mid_utterance_stress_guards(tmp_path, monkey
     asyncio.run(ms.main())
     ms_out = json.loads(capsys.readouterr().out)
     assert ms_out["all_ok"] is True
+
+
+def test_cycle735_ws_wire_switch_and_reverb_3g_guards(tmp_path, monkeypatch, capsys):
+    """Cycle 735: ws_mid_utterance_wire_switch, ws_multiturn_3g, ws_reverb_phone & ws_wire_switch_hands_free guards."""
+    import json
+    import types
+    import numpy as np
+
+    mu = _load_mod("pipecat_ws_mid_utt_ws_c735", "scripts/voice/probes/pipecat_ws_mid_utterance_wire_switch_probe.py")
+    m3 = _load_mod("pipecat_ws_multiturn_3g_c735", "scripts/voice/probes/pipecat_ws_multiturn_3g_acoustic_bargein_probe.py")
+    rp = _load_mod("pipecat_ws_reverb_phone_c735", "scripts/voice/probes/pipecat_ws_reverb_phone_acoustic_bargein_probe.py")
+    hf = _load_mod("pipecat_ws_wire_switch_hf_c735", "scripts/voice/probes/pipecat_ws_wire_switch_hands_free_probe.py")
+
+    clip = np.zeros(1600, dtype=np.float32)
+
+    # 1. Control-char name/profile rejection & sys.maxsize upper bounds
+    for bad in ("bad\x00name", "bad\nname", "bad\x7fname"):
+        with pytest.raises(ValueError, match="control"):
+            asyncio.run(mu.run_mid_utterance_case(bad, 16000, 8000, clip, None))
+        with pytest.raises(ValueError, match="control"):
+            asyncio.run(m3.run_multiturn_case(bad, 8000, clip, clip, clip))
+        with pytest.raises(ValueError, match="control"):
+            asyncio.run(m3.run_3g_case(bad, "ok", 8000, clip, None))
+        with pytest.raises(ValueError, match="control"):
+            asyncio.run(m3.run_3g_case("ok", bad, 8000, clip, None))
+        with pytest.raises(ValueError, match="control"):
+            asyncio.run(rp.run_case(bad, "ok", 8000, clip, None))
+        with pytest.raises(ValueError, match="control"):
+            asyncio.run(rp.run_case("ok", bad, 8000, clip, None))
+        with pytest.raises(ValueError, match="control"):
+            asyncio.run(hf.run_case(bad, clip, None, [16000, 8000]))
+
+    for mod in (mu, m3, rp, hf):
+        with pytest.raises(ValueError, match="positive int"):
+            mod._validate_pos_int(sys.maxsize + 1, "wire_sr")
+        with pytest.raises(ValueError, match="non-negative int"):
+            mod._validate_nonneg_int(sys.maxsize + 1, "seed")
+
+    with pytest.raises(ValueError, match="non-negative int"):
+        m3.build_reverb_rir(8000, 400.0, seed=sys.maxsize + 1)
+    with pytest.raises(ValueError, match="non-negative int"):
+        asyncio.run(m3.run_3g_case("p", "n", 8000, clip, None, seed=sys.maxsize + 1))
+    with pytest.raises(ValueError, match="non-negative int"):
+        rp.build_reverb_rir(8000, 400.0, seed=sys.maxsize + 1)
+
+    # 2. Source-level Mapping + memoryview cast + UTF-8 write guards
+    for rel, mapping_expr in (
+        ("scripts/voice/probes/pipecat_ws_mid_utterance_wire_switch_probe.py", "if not isinstance(ev, Mapping):"),
+        ("scripts/voice/probes/pipecat_ws_multiturn_3g_acoustic_bargein_probe.py", "if not isinstance(data, Mapping):"),
+        ("scripts/voice/probes/pipecat_ws_reverb_phone_acoustic_bargein_probe.py", "if not isinstance(data, Mapping):"),
+        ("scripts/voice/probes/pipecat_ws_wire_switch_hands_free_probe.py", "if not isinstance(ev, Mapping):"),
+    ):
+        src = (ROOT / rel).read_text(encoding="utf-8")
+        assert mapping_expr in src
+        assert "except (BufferError, TypeError, ValueError):" in src
+        assert 'encoding="utf-8"' in src
+
+    # 3. main() strict boolean exit checks & MappingProxyType normalization
+    fix_dir = tmp_path / "fixtures" / "audio"
+    fix_dir.mkdir(parents=True)
+    pcm = np.zeros(24000, dtype=np.int16).tobytes()
+    (fix_dir / "probe_clip_24k.pcm").write_bytes(pcm)
+    (fix_dir / "synth_pause_clip_24k.pcm").write_bytes(pcm)
+
+    # pipecat_ws_mid_utterance_wire_switch_probe.main()
+    monkeypatch.setattr(mu, "_ROOT", tmp_path)
+    monkeypatch.setattr(mu, "preload_ws_local_models", lambda **kw: {"ok": True})
+    async def _mu_truthy(*a, **kw):
+        return {"ok": "yes"}
+    monkeypatch.setattr(mu, "run_mid_utterance_case", _mu_truthy)
+    with pytest.raises(SystemExit) as exc_mu:
+        asyncio.run(mu.main())
+    assert exc_mu.value.code == 1
+    capsys.readouterr()
+
+    async def _mu_ok(*a, **kw):
+        return types.MappingProxyType({"ok": True})
+    monkeypatch.setattr(mu, "run_mid_utterance_case", _mu_ok)
+    asyncio.run(mu.main())
+    mu_out = json.loads(capsys.readouterr().out)
+    assert mu_out["all_ok"] is True
+
+    # pipecat_ws_multiturn_3g_acoustic_bargein_probe.main()
+    monkeypatch.setattr(m3, "ROOT", tmp_path)
+    monkeypatch.setenv("VS_PROBE_OUT", str(tmp_path / "probe-results" / "m3.json"))
+    monkeypatch.setattr(m3.wl, "preload_models", lambda **kw: {"ok": True})
+    async def _m3_truthy(*a, **kw):
+        return {"name": "x", "ok": 1}
+    monkeypatch.setattr(m3, "run_multiturn_case", _m3_truthy)
+    monkeypatch.setattr(m3, "run_3g_case", _m3_truthy)
+    assert asyncio.run(m3.main()) == 1
+    capsys.readouterr()
+
+    async def _m3_ok(*a, **kw):
+        return types.MappingProxyType({"name": "x", "ok": True})
+    monkeypatch.setattr(m3, "run_multiturn_case", _m3_ok)
+    monkeypatch.setattr(m3, "run_3g_case", _m3_ok)
+    assert asyncio.run(m3.main()) == 0
+    capsys.readouterr()
+
+    # pipecat_ws_reverb_phone_acoustic_bargein_probe.main()
+    monkeypatch.setattr(rp, "ROOT", tmp_path)
+    monkeypatch.setattr(rp.wl, "preload_models", lambda **kw: {"ok": True})
+    async def _rp_truthy(*a, **kw):
+        return {"ok": "true"}
+    monkeypatch.setattr(rp, "run_case", _rp_truthy)
+    with pytest.raises(SystemExit) as exc_rp:
+        asyncio.run(rp.main())
+    assert exc_rp.value.code == 1
+    capsys.readouterr()
+
+    async def _rp_ok(*a, **kw):
+        return types.MappingProxyType({"ok": True})
+    monkeypatch.setattr(rp, "run_case", _rp_ok)
+    asyncio.run(rp.main())
+    rp_lines = capsys.readouterr().out.strip().splitlines()
+    assert "ALL_OK=True" in rp_lines[-1]
+
+    # pipecat_ws_wire_switch_hands_free_probe.main()
+    monkeypatch.setattr(hf, "ROOT", tmp_path)
+    monkeypatch.setattr(hf.wl, "preload_models", lambda **kw: {"ok": True})
+    async def _hf_truthy(*a, **kw):
+        return {"ok": 1}
+    monkeypatch.setattr(hf, "run_case", _hf_truthy)
+    with pytest.raises(SystemExit) as exc_hf:
+        asyncio.run(hf.main())
+    assert exc_hf.value.code == 1
+    capsys.readouterr()
+
+    async def _hf_ok(*a, **kw):
+        return types.MappingProxyType({"ok": True})
+    monkeypatch.setattr(hf, "run_case", _hf_ok)
+    asyncio.run(hf.main())
+    hf_out = json.loads(capsys.readouterr().out)
+    assert hf_out["ok"] is True

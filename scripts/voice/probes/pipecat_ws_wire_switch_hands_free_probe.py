@@ -28,6 +28,7 @@ import os
 import socket
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -52,15 +53,19 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+def _has_control_chars(value: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+
+
 def _validate_pos_int(value: int, name: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise ValueError(f"{name} must be a positive int, got {value!r}")
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0 or value > sys.maxsize:
+        raise ValueError(f"{name} must be a positive int <= sys.maxsize, got {value!r}")
     return value
 
 
 def _validate_nonneg_int(value: int, name: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise ValueError(f"{name} must be a non-negative int, got {value!r}")
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0 or value > sys.maxsize:
+        raise ValueError(f"{name} must be a non-negative int <= sys.maxsize, got {value!r}")
     return value
 
 
@@ -247,6 +252,8 @@ async def run_case(
 ) -> dict[str, Any]:
     if not isinstance(name, str) or not name.strip():
         raise ValueError(f"name must be a non-empty string, got {name!r}")
+    if _has_control_chars(name):
+        raise ValueError(f"name must not contain control characters, got {name!r}")
     if not phases:
         raise ValueError("phases must not be empty")
     for sr in phases:
@@ -346,7 +353,10 @@ async def run_case(
                         if isinstance(msg, (bytes, bytearray, memoryview)):
                             if not phase_state.get("active"):
                                 continue
-                            raw_bytes = memoryview(msg).cast("B").tobytes()
+                            try:
+                                raw_bytes = memoryview(msg).cast("B").tobytes()
+                            except (BufferError, TypeError, ValueError):
+                                continue
                             if not phase_state["in_turn2_phase"]:
                                 if not phase_state["speaker_muted"]:
                                     even_bytes = raw_bytes[:-1] if len(raw_bytes) % 2 else raw_bytes
@@ -371,7 +381,7 @@ async def run_case(
                                 ev = json.loads(msg)
                             except (json.JSONDecodeError, TypeError):
                                 continue
-                            if not isinstance(ev, dict):
+                            if not isinstance(ev, Mapping):
                                 continue
                             et = ev.get("type")
                             if et == "wire.config":
@@ -635,6 +645,8 @@ async def main() -> None:
     phases = [16000, 8000, 16000]
     c1 = await run_case("wire_switch_echo_only_16k_8k_16k", clip1, None, phases)
     c2 = await run_case("wire_switch_acoustic_bargein_16k_8k_16k", clip1, clip2, phases)
+    cases = [dict(c) if isinstance(c, Mapping) else c for c in (c1, c2)]
+    all_ok = bool(cases) and all(isinstance(c, Mapping) and c.get("ok") is True for c in cases)
 
     result = {
         "label": (
@@ -646,12 +658,12 @@ async def main() -> None:
         "resampler_backend": RESAMPLER_BACKEND,
         "preload": preload,
         "fallbacks": dict(wl.FALLBACKS),
-        "ok": bool(c1["ok"] and c2["ok"]),
-        "cases": [c1, c2],
+        "ok": all_ok,
+        "cases": cases,
     }
     out_path = ROOT / "probe-results/pipecat_ws_wire_switch_hands_free_cycle472.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
+    out_path.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     print(json.dumps(result, indent=2, allow_nan=False))
     if not result["ok"]:
         sys.exit(1)

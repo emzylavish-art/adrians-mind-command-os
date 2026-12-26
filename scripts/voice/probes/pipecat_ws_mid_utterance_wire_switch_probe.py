@@ -28,6 +28,7 @@ import socket
 import sys
 import time
 import wave
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -59,15 +60,19 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _has_control_chars(value: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+
+
 def _validate_pos_int(value: int, name: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise ValueError(f"{name} must be a positive int, got {value!r}")
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0 or value > sys.maxsize:
+        raise ValueError(f"{name} must be a positive int <= sys.maxsize, got {value!r}")
     return value
 
 
 def _validate_nonneg_int(value: int, name: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise ValueError(f"{name} must be a non-negative int, got {value!r}")
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0 or value > sys.maxsize:
+        raise ValueError(f"{name} must be a non-negative int <= sys.maxsize, got {value!r}")
     return value
 
 
@@ -208,6 +213,8 @@ async def run_mid_utterance_case(
 ) -> dict[str, Any]:
     if not isinstance(name, str) or not name.strip():
         raise ValueError(f"name must be a non-empty string, got {name!r}")
+    if _has_control_chars(name):
+        raise ValueError(f"name must not contain control characters, got {name!r}")
     _validate_pos_int(start_sr, "start_sr")
     _validate_pos_int(target_sr, "target_sr")
     if len(clip1_16k) == 0 or not np.all(np.isfinite(clip1_16k)):
@@ -301,7 +308,10 @@ async def run_mid_utterance_case(
                     async for msg in ws:
                         now = time.perf_counter()
                         if isinstance(msg, (bytes, bytearray, memoryview)):
-                            raw_bytes = memoryview(msg).cast("B").tobytes()
+                            try:
+                                raw_bytes = memoryview(msg).cast("B").tobytes()
+                            except (BufferError, TypeError, ValueError):
+                                continue
                             if st["wire_config_pending"]:
                                 st["dropped_pending_bytes"] += len(raw_bytes)
                                 continue
@@ -336,7 +346,7 @@ async def run_mid_utterance_case(
                                 ev = json.loads(msg)
                             except (json.JSONDecodeError, TypeError):
                                 continue
-                            if not isinstance(ev, dict):
+                            if not isinstance(ev, Mapping):
                                 continue
                             et = ev.get("type")
                             if et == "wire.config":
@@ -618,15 +628,17 @@ async def main() -> None:
         )
     )
 
+    results = [dict(r) if isinstance(r, Mapping) else r for r in results]
+    all_ok = bool(results) and all(isinstance(r, Mapping) and r.get("ok") is True for r in results)
     out = {
         "probe": "pipecat_ws_mid_utterance_wire_switch_probe",
         "preload": preload,
-        "all_ok": all(r["ok"] for r in results),
+        "all_ok": all_ok,
         "cases": results,
     }
     out_path = _ROOT / "probe-results" / "pipecat_ws_mid_utterance_wire_switch_cycle473.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(out, indent=2, allow_nan=False) + "\n")
+    out_path.write_text(json.dumps(out, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     print(json.dumps(out, indent=2, allow_nan=False))
     if not out["all_ok"]:
         sys.exit(1)

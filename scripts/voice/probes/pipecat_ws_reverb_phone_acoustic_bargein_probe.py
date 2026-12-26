@@ -29,6 +29,7 @@ import os
 import socket
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 import numpy as np
@@ -53,9 +54,19 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _has_control_chars(value: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+
+
 def _validate_pos_int(val: int, name: str) -> int:
-    if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
-        raise ValueError(f"{name} must be a positive int, got {val!r}")
+    if isinstance(val, bool) or not isinstance(val, int) or val <= 0 or val > sys.maxsize:
+        raise ValueError(f"{name} must be a positive int <= sys.maxsize, got {val!r}")
+    return val
+
+
+def _validate_nonneg_int(val: int, name: str) -> int:
+    if isinstance(val, bool) or not isinstance(val, int) or val < 0 or val > sys.maxsize:
+        raise ValueError(f"{name} must be a non-negative int <= sys.maxsize, got {val!r}")
     return val
 
 
@@ -124,8 +135,7 @@ def build_reverb_rir(sr: int, rt60_ms: float, seed: int = 77) -> np.ndarray:
     """Synthetic exponential-decay room impulse response matching echo_doubletalk_reverb_probe.py."""
     _validate_pos_int(sr, "sr")
     _validate_finite(rt60_ms, "rt60_ms", min_val=0.0)
-    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
-        raise ValueError(f"seed must be a non-negative int, got {seed!r}")
+    _validate_nonneg_int(seed, "seed")
     if rt60_ms <= 0.0:
         return np.array([1.0], dtype=np.float32)
     rt60 = rt60_ms / 1000.0
@@ -155,8 +165,7 @@ class StreamingEchoPath:
         _validate_finite(echo_db, "echo_db")
         _validate_finite(delay_ms, "delay_ms", min_val=0.0)
         _validate_finite(rt60_ms, "rt60_ms", min_val=0.0)
-        if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
-            raise ValueError(f"seed must be a non-negative int, got {seed!r}")
+        _validate_nonneg_int(seed, "seed")
         try:
             gain = 10.0 ** (echo_db / 20.0)
             delay_f = sr * delay_ms / 1000.0
@@ -208,8 +217,12 @@ async def run_case(
 ) -> dict:
     if not isinstance(profile, str) or not profile.strip():
         raise ValueError(f"profile must be a non-empty string, got {profile!r}")
+    if _has_control_chars(profile):
+        raise ValueError(f"profile must not contain control characters, got {profile!r}")
     if not isinstance(name, str) or not name.strip():
         raise ValueError(f"name must be a non-empty string, got {name!r}")
+    if _has_control_chars(name):
+        raise ValueError(f"name must not contain control characters, got {name!r}")
     _validate_pos_int(wire_sr, "wire_sr")
     clip1 = _validate_clip(clip1, "clip1")
     if clip2 is not None:
@@ -294,7 +307,10 @@ async def run_case(
                     async for msg in ws:
                         now = time.perf_counter()
                         if isinstance(msg, (bytes, bytearray, memoryview)):
-                            raw_bytes = memoryview(msg).cast("B").tobytes()
+                            try:
+                                raw_bytes = memoryview(msg).cast("B").tobytes()
+                            except (BufferError, TypeError, ValueError):
+                                continue
                             even_bytes = raw_bytes[: len(raw_bytes) & ~1]
                             if not in_turn2_phase:
                                 if not speaker_muted:
@@ -319,7 +335,7 @@ async def run_case(
                                 data = json.loads(msg)
                             except (json.JSONDecodeError, TypeError):
                                 continue
-                            if not isinstance(data, dict):
+                            if not isinstance(data, Mapping):
                                 continue
                             mtype = data.get("type")
                             if mtype == "interrupted" and data.get("source") == "acoustic":
@@ -556,13 +572,15 @@ async def main() -> None:
     cases = []
     for prof, wsr, rt60, c1, c2 in profiles:
         r_eo = await run_case(prof, f"{prof}__echo_only", wsr, c1, None, rt60_ms=rt60)
-        print(json.dumps(r_eo), flush=True)
+        r_eo = dict(r_eo) if isinstance(r_eo, Mapping) else r_eo
+        print(json.dumps(r_eo, allow_nan=False), flush=True)
         cases.append(r_eo)
         r_bi = await run_case(prof, f"{prof}__acoustic_bargein", wsr, c1, c2, rt60_ms=rt60)
-        print(json.dumps(r_bi), flush=True)
+        r_bi = dict(r_bi) if isinstance(r_bi, Mapping) else r_bi
+        print(json.dumps(r_bi, allow_nan=False), flush=True)
         cases.append(r_bi)
 
-    all_ok = all(c["ok"] for c in cases)
+    all_ok = bool(cases) and all(isinstance(c, Mapping) and c.get("ok") is True for c in cases)
     result = {
         "label": (
             "MEASURED LOCAL: real local CPU models + EchoCancelIn(mdf) + Silero VAD + AcousticBargeIn "
@@ -573,13 +591,13 @@ async def main() -> None:
         "preload": preload,
         "fallbacks": dict(wl.FALLBACKS),
         "all_ok": all_ok,
-        "passed": sum(1 for c in cases if c["ok"]),
+        "passed": sum(1 for c in cases if isinstance(c, Mapping) and c.get("ok") is True),
         "total": len(cases),
         "cases": cases,
     }
     out_path = ROOT / "probe-results/pipecat_ws_reverb_phone_acoustic_bargein_cycle146.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
+    out_path.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     print(f"ALL_OK={all_ok} ({result['passed']}/{result['total']}) -> {out_path}")
     if not all_ok:
         sys.exit(1)
