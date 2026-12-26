@@ -194,9 +194,9 @@ def test_cycle557_loop_overflow_unicode_and_non_str_text_guards():
     from pipecat.processors.frame_processor import FrameDirection
     import loop as wl
 
-    # _valid_cut_id handles arbitrary-precision ints without OverflowError
+    # _valid_cut_id rejects oversized ints (> sys.maxsize) without OverflowError
     huge = 10**400
-    assert wl._valid_cut_id(huge) == huge
+    assert wl._valid_cut_id(huge) is None
     assert wl._valid_cut_id(True) is None
     assert wl._valid_cut_id(float("nan")) is None
 
@@ -215,10 +215,10 @@ def test_cycle557_loop_overflow_unicode_and_non_str_text_guards():
     b.add(0.0, 0.05)
     assert b.interrupt(huge) == (None, None)  # type: ignore[arg-type]
 
-    # StubLLM handles huge frame.id and non-str text without crashing
+    # StubLLM ignores oversized frame.id (> sys.maxsize) and non-str text without crashing
     llm = wl.StubLLM()
     llm.reset(huge)
-    assert llm.cut_below_id == huge
+    assert llm.cut_below_id == 0
 
     async def run():
         out = []
@@ -232,7 +232,7 @@ def test_cycle557_loop_overflow_unicode_and_non_str_text_guards():
         intr = InterruptionFrame()
         intr.id = huge + 2
         await llm.process_frame(intr, FrameDirection.UPSTREAM)
-        assert llm.cut_below_id == huge + 2
+        assert llm.cut_below_id == 0
         assert any(isinstance(f, InterimTranscriptionFrame) for f in out)
 
     asyncio.run(run())
@@ -748,5 +748,48 @@ def test_cycle726_loop_mapping_stale_turn_guards():
         await tts.process_frame(replies[0], FrameDirection.DOWNSTREAM)
         assert len(tts_out) == 1
         assert tts.speaking is True
+
+    asyncio.run(check())
+
+
+def test_cycle728_loop_cut_id_bounds():
+    import asyncio
+    import sys
+    from pipecat.frames.frames import InterruptionFrame, TextFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    import loop as wl
+
+    assert wl._valid_cut_id(0) == 0
+    assert wl._valid_cut_id(sys.maxsize) == sys.maxsize
+    assert wl._valid_cut_id(sys.maxsize + 1) is None
+    assert wl._valid_cut_id(-1) is None
+    assert wl._valid_cut_id(1e30) is None
+    assert wl._valid_cut_id(-0.5) is None
+    assert wl._valid_cut_id(42.9) == 42
+
+    llm = wl.StubLLM()
+    tts = wl.StubTTS()
+    llm.reset(10)
+    tts.reset(10)
+    llm.reset(sys.maxsize + 1)
+    tts.reset(sys.maxsize + 1)
+    assert llm.cut_below_id == 10 and tts.cut_below_id == 10
+
+    async def check():
+        out = []
+
+        async def _push(f, d=FrameDirection.DOWNSTREAM):
+            out.append(f)
+
+        tts.push_frame = _push
+        intr = InterruptionFrame()
+        intr.id = sys.maxsize + 5
+        await tts.process_frame(intr, FrameDirection.UPSTREAM)
+        assert tts.cut_below_id == 10
+
+        fresh = TextFrame(text="still valid")
+        fresh.id = 11
+        await tts.process_frame(fresh, FrameDirection.DOWNSTREAM)
+        assert [f for f in out if isinstance(f, TextFrame)] == [fresh]
 
     asyncio.run(check())

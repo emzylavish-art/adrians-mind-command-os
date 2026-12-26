@@ -883,3 +883,63 @@ def test_common_cycle718_bounds_control_chars_and_cycle_safe_redaction(monkeypat
         deep = [deep]
     with pytest.raises(ValueError, match="maximum depth"):
         _common._redact_value(deep)
+
+
+def test_cycle728_probes_common_mapping_and_control_char_guards(monkeypatch, capsys):
+    from types import MappingProxyType
+
+    monkeypatch.setenv(_common.KEY_ENV, "xai-secret-728")
+
+    # 1. _redact_value redacts secrets inside MappingProxyType and returns plain dict
+    redacted = _common._redact_value(
+        MappingProxyType({"k": MappingProxyType({"msg": "leak xai-secret-728"})})
+    )
+    assert isinstance(redacted, dict)
+    assert redacted == {"k": {"msg": "leak [REDACTED]"}}
+
+    # 2. ok() accepts MappingProxyType for timings_ms and extra
+    rc = _common.ok(
+        "probe_ok",
+        MappingProxyType({"t_ms": 1.25}),
+        MappingProxyType({"note": "saw xai-secret-728"}),
+    )
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["timings_ms"] == {"t_ms": 1.25}
+    assert out["note"] == "saw [REDACTED]"
+
+    # 3. Control-character rejection in probe name, timing keys, extra keys, and HTTP method
+    for bad in ("bad\nname", "bad\x00name", "bad\x7fname"):
+        with pytest.raises(ValueError, match="probe"):
+            _common.ok(bad, {"t": 1.0})
+        with pytest.raises(ValueError, match="timing key"):
+            _common.ok("p", {bad: 1.0})
+        with pytest.raises(ValueError, match="extra key"):
+            _common.ok("p", {"t": 1.0}, {bad: "v"})
+    with pytest.raises(ValueError, match="HTTP method"):
+        _common.timed_http("GET\r\n", "https://api.x.ai/v1/models")
+
+    # 4. timed_http accepts MappingProxyType headers
+    captured_headers = {}
+
+    class _FakeResp:
+        status = 200
+        def read(self, _n=-1):
+            return b"ok"
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    def _fake_urlopen(req, timeout=None):
+        captured_headers.update(dict(req.header_items()))
+        return _FakeResp()
+
+    monkeypatch.setattr(_common.urllib.request, "urlopen", _fake_urlopen)
+    status, _ms, body = _common.timed_http(
+        "GET",
+        "https://api.x.ai/v1/models",
+        headers=MappingProxyType({"X-Test": "ok"}),
+    )
+    assert status == 200 and body == "ok"
+    assert captured_headers.get("X-test") == "ok"

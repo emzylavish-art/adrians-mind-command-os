@@ -5957,3 +5957,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/pytest -q` on 11 `server/whisper_loop/` unit suites (`test_whisper_loop.py`, `test_turn_gate.py`, `test_bus_bargein.py`, `test_streaming.py`, `test_fallback_reason.py`, `test_echo_cancel.py`, `test_echo_guard.py`, `test_loop_profile.py`, `test_piper_tts.py`, `test_local_llm.py`, `test_whisper_stt_guard.py`): **197 passed** (0 failures, 25.54s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 396.3 ms, `pipecat_ws`: 14.7 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.7 ms, `whisper_loop_fast`: 48.3 ms).
 - **Honest scope note**: Cycle 727 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 57.4% < 90%; not pushed).
+
+### Cycle 728 (20261226T091039Z) — Harden `server/whisper_loop/loop.py` Cut-ID Bounds & `scripts/voice/probes/_common.py` Mapping/Control-Char Guards
+- **Changes**:
+  - `server/whisper_loop/loop.py`:
+    - Bounded `_valid_cut_id()` to `0 <= val <= sys.maxsize` for both `int` and finite non-negative `float` inputs (aligning with `piper_tts.py`, `local_llm.py`, `whisper_stt.py`, `turn_gate.py`, and `pipeline.py`) so oversized frame IDs cannot poison `cut_below_id` and negative fractional floats like `-0.5` cannot truncate to `0`.
+  - `scripts/voice/probes/_common.py`:
+    - Updated `_redact_value()` to traverse any `collections.abc.Mapping` (including `MappingProxyType`) so secrets inside read-only mappings are always redacted and converted to plain JSON-serializable dicts.
+    - Updated `_validate_timings()`, `_merge_extra()`, and `timed_http(headers=...)` to accept any `collections.abc.Mapping`.
+    - Added `_has_control_chars()` rejecting ASCII control characters / NUL (`ord < 32` or `ord == 127`) in probe names (`_validate_probe_name`), timing keys (`_validate_timings`), extra keys (`_merge_extra`), and HTTP methods (`timed_http`).
+  - Unit tests: Updated Cycle 557 oversized-ID assertions in `server/whisper_loop/test_whisper_loop.py`, added `test_cycle728_loop_cut_id_bounds`, and added `test_cycle728_probes_common_mapping_and_control_char_guards` in `scripts/voice/probes/test_core_probes.py`.
+- **Tests & verification**:
+  - `server/pipecat/.venv/bin/pytest -q` on 11 `server/whisper_loop/` unit suites: **198 passed** (0 failures, 25.51s).
+  - `server/pipecat/.venv/bin/pytest -q` on `scripts/voice/probes/test_core_probes.py` and `test_standalone_probes.py`: **37 passed** (0 failures, 1.03s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 403.0 ms, `pipecat_ws`: 10.2 ms, `whisper_loop`: 2.2 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 59.0 ms).
+- **Honest scope note**: Cycle 728 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 57.6% < 90%; not pushed).

@@ -9,6 +9,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Mapping
 from typing import Any, Iterable
 
 
@@ -19,6 +20,10 @@ MAX_URL_CHARS = 4096
 MAX_HTTP_BODY_BYTES = 10 * 1024 * 1024
 MAX_SAMPLES = 1_000_000
 MAX_REDACT_DEPTH = 32
+
+
+def _has_control_chars(s: str) -> bool:
+    return any(ord(c) < 0x20 or ord(c) == 0x7F for c in s)
 
 
 def _has_bad_url_chars(url: str) -> bool:
@@ -79,7 +84,7 @@ def redact_secret(text: Any) -> str:
 def _redact_value(value: Any, _depth: int = 0, _seen: set[int] | None = None) -> Any:
     if isinstance(value, str):
         return redact_secret(value)
-    if not isinstance(value, (dict, list, tuple)):
+    if not isinstance(value, (Mapping, list, tuple)):
         return value
     if _depth >= MAX_REDACT_DEPTH:
         raise ValueError(f"payload nesting exceeds maximum depth {MAX_REDACT_DEPTH}")
@@ -89,7 +94,7 @@ def _redact_value(value: Any, _depth: int = 0, _seen: set[int] | None = None) ->
         raise ValueError("circular reference in probe payload")
     seen.add(obj_id)
     try:
-        if isinstance(value, dict):
+        if isinstance(value, Mapping):
             return {
                 (redact_secret(k) if isinstance(k, str) else k): _redact_value(v, _depth + 1, seen)
                 for k, v in value.items()
@@ -111,12 +116,12 @@ def _is_finite_number(v: Any) -> bool:
         return False
 
 
-def _validate_timings(timings_ms: dict[str, float]) -> dict[str, float]:
-    if not isinstance(timings_ms, dict):
-        raise ValueError(f"timings_ms must be a dict, got {type(timings_ms).__name__}")
+def _validate_timings(timings_ms: Mapping[str, float]) -> dict[str, float]:
+    if not isinstance(timings_ms, Mapping):
+        raise ValueError(f"timings_ms must be a dict/mapping, got {type(timings_ms).__name__}")
     out: dict[str, float] = {}
     for k, v in timings_ms.items():
-        if not isinstance(k, str) or not k.strip():
+        if not isinstance(k, str) or not k.strip() or _has_control_chars(k):
             raise ValueError(f"invalid timing key: {k!r}")
         if not _is_finite_number(v) or v < 0:
             raise ValueError(f"invalid timing for {k!r}: {v!r}")
@@ -154,13 +159,16 @@ def summarize_ms(samples: Iterable[float]) -> dict[str, Any]:
 
 def _merge_extra(
     payload: dict[str, Any],
-    extra: dict[str, Any] | None,
+    extra: Mapping[str, Any] | None,
     reserved: frozenset[str],
 ) -> None:
     if extra is None:
         return
-    if not isinstance(extra, dict):
-        raise ValueError(f"extra must be a dict, got {type(extra).__name__}")
+    if not isinstance(extra, Mapping):
+        raise ValueError(f"extra must be a dict/mapping, got {type(extra).__name__}")
+    for k in extra.keys():
+        if not isinstance(k, str) or not k.strip() or _has_control_chars(k):
+            raise ValueError(f"invalid extra key: {k!r}")
     overlap = reserved.intersection(extra.keys())
     if overlap:
         raise ValueError(f"extra cannot overwrite reserved keys: {sorted(overlap)}")
@@ -174,8 +182,8 @@ _FAIL_RESERVED = frozenset({"probe", "status", "error", "timings_ms", "ts_unix_m
 
 
 def _validate_probe_name(probe: str) -> str:
-    if not isinstance(probe, str) or not probe.strip():
-        raise ValueError(f"probe must be a non-empty str, got {probe!r}")
+    if not isinstance(probe, str) or not probe.strip() or _has_control_chars(probe):
+        raise ValueError(f"probe must be a non-empty str without control chars, got {probe!r}")
     return probe
 
 
@@ -252,7 +260,12 @@ def timed_http(
     timeout: float = 15.0,
 ) -> tuple[int, float, str]:
     """Return (status_code, elapsed_ms, body_snippet). Never logs Authorization."""
-    if not isinstance(method, str) or not method.strip() or any(c.isspace() for c in method.strip()):
+    if (
+        not isinstance(method, str)
+        or not method.strip()
+        or _has_control_chars(method)
+        or any(c.isspace() for c in method.strip())
+    ):
         raise ValueError(f"invalid HTTP method: {method!r}")
     method = method.strip().upper()
     if not _is_finite_number(timeout) or timeout <= 0 or float(timeout) > MAX_TIMEOUT_S:
@@ -273,8 +286,8 @@ def timed_http(
         raise ValueError(f"invalid HTTP URL port: {url!r}") from e
     if port == 0:
         raise ValueError(f"invalid HTTP URL port: {url!r}")
-    if headers is not None and not isinstance(headers, dict):
-        raise ValueError(f"headers must be a dict, got {type(headers).__name__}")
+    if headers is not None and not isinstance(headers, Mapping):
+        raise ValueError(f"headers must be a dict/mapping, got {type(headers).__name__}")
     req_body: bytes | None = None
     if body is not None:
         if isinstance(body, (bytes, bytearray)):

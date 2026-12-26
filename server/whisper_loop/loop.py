@@ -116,9 +116,10 @@ def _valid_cut_id(val: object) -> int | None:
     if isinstance(val, bool):
         return None
     if isinstance(val, int):
-        return val if val >= 0 else None
+        return val if 0 <= val <= sys.maxsize else None
     if isinstance(val, float) and math.isfinite(val) and val >= 0:
-        return int(val)
+        iv = int(val)
+        return iv if 0 <= iv <= sys.maxsize else None
     return None
 
 
