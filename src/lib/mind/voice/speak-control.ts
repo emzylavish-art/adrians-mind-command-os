@@ -8,22 +8,30 @@ export function interruptMessageSpeak(input: {
 }): void {
   if (!input || typeof input !== "object") return;
   try {
-    if (typeof input.abortSpeak?.abort === "function") {
-      input.abortSpeak.abort();
+    const abortSpeak = input.abortSpeak;
+    const abort = abortSpeak && typeof abortSpeak === "object" ? abortSpeak.abort : undefined;
+    if (typeof abort === "function") {
+      abort.call(abortSpeak);
     }
   } catch {
     /* ignore */
   }
   try {
-    if (typeof input.speechSynthesis?.cancel === "function") {
-      input.speechSynthesis.cancel();
+    const speechSynthesis = input.speechSynthesis;
+    const cancel =
+      speechSynthesis && typeof speechSynthesis === "object" ? speechSynthesis.cancel : undefined;
+    if (typeof cancel === "function") {
+      cancel.call(speechSynthesis);
     }
   } catch {
     /* ignore */
   }
   try {
-    if (typeof input.sharedAudio?.interrupt === "function") {
-      input.sharedAudio.interrupt();
+    const sharedAudio = input.sharedAudio;
+    const interrupt =
+      sharedAudio && typeof sharedAudio === "object" ? sharedAudio.interrupt : undefined;
+    if (typeof interrupt === "function") {
+      interrupt.call(sharedAudio);
     }
   } catch {
     /* ignore */
@@ -32,7 +40,7 @@ export function interruptMessageSpeak(input: {
 
 export function shouldIgnoreSpeakResult(generation: number, activeGeneration: number, aborted: boolean): boolean {
   if (aborted) return true;
-  if (!Number.isFinite(generation) || !Number.isFinite(activeGeneration)) return true;
+  if (!Number.isSafeInteger(generation) || !Number.isSafeInteger(activeGeneration)) return true;
   if (generation < 0 || activeGeneration < 0) return true;
   return generation !== activeGeneration;
 }

@@ -13,13 +13,18 @@ const EDITABLE_CLOSEST_SELECTOR =
 
 function tagNameOf(target: EventTarget | null): string {
   if (!target || typeof target !== "object") return "";
+  const el = target as { tagName?: unknown; nodeName?: unknown };
   try {
-    const el = target as { tagName?: unknown; nodeName?: unknown };
-    const raw = typeof el.tagName === "string" ? el.tagName : typeof el.nodeName === "string" ? el.nodeName : "";
-    return raw.toUpperCase();
+    if (typeof el.tagName === "string") return el.tagName.trim().toUpperCase();
   } catch {
-    return "";
+    /* ignore hostile tagName getter */
   }
+  try {
+    if (typeof el.nodeName === "string") return el.nodeName.trim().toUpperCase();
+  } catch {
+    /* ignore hostile nodeName getter */
+  }
+  return "";
 }
 
 export function isEditableKeyboardTarget(target: EventTarget | null): boolean {
@@ -33,21 +38,27 @@ export function isEditableKeyboardTarget(target: EventTarget | null): boolean {
   };
   try {
     if (el.isContentEditable === true) return true;
-    if (typeof el.contentEditable === "string") {
-      const normalized = el.contentEditable.toLowerCase();
+  } catch {
+    /* ignore hostile isContentEditable getter */
+  }
+  try {
+    const contentEditable = el.contentEditable;
+    if (typeof contentEditable === "string") {
+      const normalized = contentEditable.toLowerCase();
       if (normalized === "true" || normalized === "" || normalized === "plaintext-only") {
         return true;
       }
     }
   } catch {
-    /* ignore hostile property getters */
+    /* ignore hostile contentEditable getter */
   }
-  if (typeof el.closest === "function") {
-    try {
-      if (el.closest(EDITABLE_CLOSEST_SELECTOR)) return true;
-    } catch {
-      /* ignore */
+  try {
+    const closest = el.closest;
+    if (typeof closest === "function" && closest.call(el, EDITABLE_CLOSEST_SELECTOR)) {
+      return true;
     }
+  } catch {
+    /* ignore hostile closest getter or invocation error */
   }
   return false;
 }
@@ -67,8 +78,9 @@ export function matchesVoiceToggleShortcut(event: {
     if (event.altKey === true) return false;
     if (event.shiftKey !== true) return false;
     if (!(event.ctrlKey === true || event.metaKey === true)) return false;
-    if (typeof event.key !== "string") return false;
-    return event.key.toLowerCase() === VOICE_TOGGLE_SHORTCUT.key;
+    const key = event.key;
+    if (typeof key !== "string") return false;
+    return key.toLowerCase() === VOICE_TOGGLE_SHORTCUT.key;
   } catch {
     return false;
   }

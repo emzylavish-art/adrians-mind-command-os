@@ -160,4 +160,41 @@ describe("dictation state machine", () => {
     assert.ok((errRec.status ?? "").length <= 500);
     assert.equal((errRec.status ?? "").endsWith("\uD83D"), false);
   });
+
+  it("guards hostile state/action getters, avoids spreading extra fields, and rejects corrupted phases (Cycle 697)", () => {
+    const hostileAction = {
+      get type() {
+        throw new Error("action type boom");
+      },
+    };
+    const base = createDictationMachine("Keep");
+    assert.equal(reduceDictation(base, hostileAction as never), base);
+
+    let extraGetterCalled = false;
+    const stateWithExtra = {
+      phase: "idle" as const,
+      draft: "Hi",
+      status: null,
+      peakLevel: 0,
+      get extra() {
+        extraGetterCalled = true;
+        throw new Error("extra getter boom");
+      },
+    };
+    const started = reduceDictation(stateWithExtra as unknown as Parameters<typeof reduceDictation>[0], {
+      type: "start",
+    });
+    assert.equal(started.phase, "recording");
+    assert.equal(extraGetterCalled, false);
+    assert.equal("extra" in started, false);
+
+    const corruptedPhase = {
+      phase: "bogus" as unknown as "idle",
+      draft: "Keep",
+      status: null,
+      peakLevel: 0,
+    };
+    assert.equal(reduceDictation(corruptedPhase, { type: "stop_inserted", text: "injected" }), corruptedPhase);
+    assert.equal(reduceDictation(corruptedPhase, { type: "cancel" }), corruptedPhase);
+  });
 });

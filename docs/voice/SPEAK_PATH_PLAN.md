@@ -5437,3 +5437,22 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test src/lib/mind/voice/dictation.test.ts src/lib/mind/voice/hold-to-talk.test.ts src/lib/mind/voice/voice-chat-turn.test.ts`: **31 passed** (3 suites, 0 failures, 0.83 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 452.3 ms, `pipecat_ws`: 12.2 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 155.3 ms).
 - **Honest scope note**: Cycle 696 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 51.9% < 90%; not pushed).
+
+### Cycle 697 (20261226T012512Z) — Harden Shortcut, Dictation-Machine & Speak-Control Hostile-Getter, Single-Read & Safe-Integer Guards
+- **Changes**:
+  - `src/lib/mind/voice/shortcut.ts`:
+    - Isolated `tagName` and `nodeName` reads in `tagNameOf()` (with `.trim().toUpperCase()`) and `isContentEditable` / `contentEditable` reads in `isEditableKeyboardTarget()` into separate `try/catch` blocks so one hostile getter never masks valid fallback checks.
+    - Moved `el.closest` property access inside `try/catch` and invoked `closest.call(el, ...)` after a single read so hostile `closest` getters cannot throw uncaught or suffer TOCTOU double-reads.
+  - `src/lib/mind/voice/dictation-machine.ts`:
+    - Added `safeRead()`, `safePhase()`, and `safeStatus()` helpers so hostile getters on `state` or `action` never throw uncaught from `reduceDictation()`.
+    - Replaced `{ ...state, ... }` spreads in `start`, `level`, and `stop_begin` with explicit 4-field `DictationMachineState` literals so extra/hostile properties on `state` are never invoked or leaked.
+    - Required explicit `phase === "recording" || phase === "transcribing"` on terminal transitions (`stop_inserted`, `stop_empty`, `stop_silent`, `stop_error`, `cancel`) so corrupted phase strings are rejected.
+  - `src/lib/mind/voice/speak-control.ts`:
+    - Read each target (`abortSpeak`, `speechSynthesis`, `sharedAudio`) and its method once into locals inside separate `try/catch` blocks and invoked via `.call()` in `interruptMessageSpeak()`, eliminating double-getter/TOCTOU hazards.
+    - Tightened `shouldIgnoreSpeakResult()` to require `Number.isSafeInteger()` on both generations, failing closed on non-integer floats and unsafe integers beyond `Number.MAX_SAFE_INTEGER`.
+- **Tests & verification**:
+  - Added 3 Cycle 697 unit tests across `src/lib/mind/voice/shortcut.test.ts`, `src/lib/mind/voice/dictation-machine.test.ts`, and `src/lib/mind/voice/speak-control.test.ts`.
+  - `node --test src/lib/mind/voice/shortcut.test.ts src/lib/mind/voice/dictation-machine.test.ts src/lib/mind/voice/speak-control.test.ts`: **22 passed** (3 suites, 0 failures, 0.15 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 442.7 ms, `pipecat_ws`: 12.7 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 58.8 ms).
+- **Honest scope note**: Cycle 697 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 52% < 90%; not pushed).
+

@@ -126,4 +126,42 @@ describe("voice toggle shortcut", () => {
     );
     assert.match(voiceMicAriaLabel("true" as unknown as boolean, "Win"), /Start voice/);
   });
+
+  it("guards hostile closest, tagName, and isContentEditable getters without masking fallbacks (Cycle 697)", () => {
+    const hostileClosest = {
+      tagName: "DIV",
+      get closest() {
+        throw new Error("closest getter boom");
+      },
+    };
+    assert.equal(isEditableKeyboardTarget(hostileClosest as unknown as EventTarget), false);
+
+    const fallbackNodeName = {
+      get tagName() {
+        throw new Error("tagName getter boom");
+      },
+      nodeName: " textarea ",
+    };
+    assert.equal(isEditableKeyboardTarget(fallbackNodeName as unknown as EventTarget), true);
+
+    const fallbackContentEditable = {
+      tagName: "DIV",
+      get isContentEditable() {
+        throw new Error("isContentEditable getter boom");
+      },
+      contentEditable: "true",
+    };
+    assert.equal(isEditableKeyboardTarget(fallbackContentEditable as unknown as EventTarget), true);
+
+    let closestReads = 0;
+    const singleReadClosest = {
+      tagName: "DIV",
+      get closest() {
+        closestReads += 1;
+        return () => ({});
+      },
+    };
+    assert.equal(isEditableKeyboardTarget(singleReadClosest as unknown as EventTarget), true);
+    assert.equal(closestReads, 1);
+  });
 });

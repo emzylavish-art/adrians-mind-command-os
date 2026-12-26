@@ -57,4 +57,50 @@ describe("speak cutoff control", () => {
     assert.equal(shouldIgnoreSpeakResult(-1, -1, false), true);
     assert.equal(shouldIgnoreSpeakResult(0, 0, false), false);
   });
+
+  it("reads each interrupt target once and rejects non-safe-integer generations (Cycle 697)", () => {
+    let abortReads = 0;
+    let synthReads = 0;
+    let audioReads = 0;
+    let abortCalled = 0;
+    let cancelCalled = 0;
+    let interruptCalled = 0;
+    const input = {
+      get abortSpeak() {
+        abortReads += 1;
+        return {
+          abort() {
+            abortCalled += 1;
+          },
+        } as unknown as AbortController;
+      },
+      get speechSynthesis() {
+        synthReads += 1;
+        return {
+          cancel() {
+            cancelCalled += 1;
+          },
+        };
+      },
+      get sharedAudio() {
+        audioReads += 1;
+        return {
+          interrupt() {
+            interruptCalled += 1;
+          },
+        };
+      },
+    };
+    interruptMessageSpeak(input);
+    assert.equal(abortReads, 1);
+    assert.equal(synthReads, 1);
+    assert.equal(audioReads, 1);
+    assert.equal(abortCalled, 1);
+    assert.equal(cancelCalled, 1);
+    assert.equal(interruptCalled, 1);
+
+    assert.equal(shouldIgnoreSpeakResult(1.5, 1.5, false), true);
+    assert.equal(shouldIgnoreSpeakResult(Number.MAX_SAFE_INTEGER + 1, Number.MAX_SAFE_INTEGER + 1, false), true);
+    assert.equal(shouldIgnoreSpeakResult(Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, false), false);
+  });
 });

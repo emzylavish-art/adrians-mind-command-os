@@ -28,8 +28,25 @@ export type DictationAction =
   | { type: "cancel" }
   | { type: "overlay_open" };
 
+function safeRead<T>(obj: unknown, key: string): T | undefined {
+  if (!obj || typeof obj !== "object") return undefined;
+  try {
+    return (obj as Record<string, unknown>)[key] as T | undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function safePhase(phase: unknown): DictationPhase | null {
+  return phase === "idle" || phase === "recording" || phase === "transcribing" ? phase : null;
+}
+
 function safeDraft(draft: unknown): string {
   return typeof draft === "string" ? draft : "";
+}
+
+function safeStatus(status: unknown): string | null {
+  return typeof status === "string" ? status : null;
 }
 
 function clampPeak(level: unknown): number {
@@ -52,42 +69,50 @@ export function reduceDictation(
 ): DictationMachineState {
   if (!state || typeof state !== "object") return createDictationMachine();
   if (!action || typeof action !== "object") return state;
-  switch (action.type) {
+  const actionType = safeRead<unknown>(action, "type");
+  if (typeof actionType !== "string") return state;
+  const phase = safePhase(safeRead<unknown>(state, "phase"));
+  const draft = safeDraft(safeRead<unknown>(state, "draft"));
+  const status = safeStatus(safeRead<unknown>(state, "status"));
+  const peakLevel = clampPeak(safeRead<unknown>(state, "peakLevel"));
+
+  switch (actionType) {
     case "start":
-      if (state.phase !== "idle") return state;
+      if (phase !== "idle") return state;
       return {
-        ...state,
-        draft: safeDraft(state.draft),
         phase: "recording",
+        draft,
         status: "Dictation recording… Stop to insert text into the composer (nothing is sent).",
         peakLevel: 0,
       };
     case "toggle":
-      if (state.phase === "idle") return reduceDictation(state, { type: "start" });
-      if (state.phase === "recording") return reduceDictation(state, { type: "stop_begin" });
+      if (phase === "idle") return reduceDictation({ phase, draft, status, peakLevel }, { type: "start" });
+      if (phase === "recording") {
+        return reduceDictation({ phase, draft, status, peakLevel }, { type: "stop_begin" });
+      }
       return state;
     case "level": {
-      if (state.phase !== "recording") return state;
-      if (typeof action.level !== "number" || !Number.isFinite(action.level)) return state;
-      const clamped = clampPeak(action.level);
-      const currentPeak = clampPeak(state.peakLevel);
-      return { ...state, draft: safeDraft(state.draft), peakLevel: Math.max(currentPeak, clamped) };
+      if (phase !== "recording") return state;
+      const rawLevel = safeRead<unknown>(action, "level");
+      if (typeof rawLevel !== "number" || !Number.isFinite(rawLevel)) return state;
+      const clamped = clampPeak(rawLevel);
+      return { phase: "recording", draft, status, peakLevel: Math.max(peakLevel, clamped) };
     }
     case "stop_begin":
-      if (state.phase !== "recording") return state;
+      if (phase !== "recording") return state;
       return {
-        ...state,
-        draft: safeDraft(state.draft),
         phase: "transcribing",
+        draft,
         status: "Transcribing dictation…",
-        peakLevel: clampPeak(state.peakLevel),
+        peakLevel,
       };
     case "stop_inserted": {
-      if (state.phase === "idle") return state;
-      const stripped = typeof action.text === "string" ? stripControlChars(action.text).trim() : "";
-      if (!stripped) return reduceDictation(state, { type: "stop_empty" });
+      if (phase !== "recording" && phase !== "transcribing") return state;
+      const rawText = safeRead<unknown>(action, "text");
+      const stripped = typeof rawText === "string" ? stripControlChars(rawText).trim() : "";
+      if (!stripped) return reduceDictation({ phase, draft, status, peakLevel }, { type: "stop_empty" });
       const text = clampWithoutSplitSurrogate(stripped, MAX_VOICE_TRANSCRIPT_CHARS);
-      const base = safeDraft(state.draft).trimEnd();
+      const base = draft.trimEnd();
       const nextDraft = !base ? text : `${base} ${text}`;
       return {
         phase: "idle",
@@ -97,47 +122,48 @@ export function reduceDictation(
       };
     }
     case "stop_empty":
-      if (state.phase === "idle") return state;
+      if (phase !== "recording" && phase !== "transcribing") return state;
       return {
         phase: "idle",
-        draft: safeDraft(state.draft),
+        draft,
         status: "No speech detected. Nothing was inserted.",
         peakLevel: 0,
       };
     case "stop_silent":
-      if (state.phase === "idle") return state;
+      if (phase !== "recording" && phase !== "transcribing") return state;
       return {
         phase: "idle",
-        draft: safeDraft(state.draft),
+        draft,
         status: "No speech detected. Nothing was inserted.",
         peakLevel: 0,
       };
     case "stop_error": {
-      if (state.phase === "idle") return state;
+      if (phase !== "recording" && phase !== "transcribing") return state;
+      const rawMessageInput = safeRead<unknown>(action, "message");
       const rawMessage =
-        typeof action.message === "string" ? stripControlChars(action.message).trim() : "";
+        typeof rawMessageInput === "string" ? stripControlChars(rawMessageInput).trim() : "";
       const message = rawMessage
         ? clampWithoutSplitSurrogate(rawMessage, MAX_VOICE_ERROR_CHARS)
         : "Dictation failed. Nothing was inserted.";
       return {
         phase: "idle",
-        draft: safeDraft(state.draft),
+        draft,
         status: message,
         peakLevel: 0,
       };
     }
     case "cancel":
-      if (state.phase === "idle") return state;
+      if (phase !== "recording" && phase !== "transcribing") return state;
       return {
         phase: "idle",
-        draft: safeDraft(state.draft),
+        draft,
         status: "Dictation cancelled. Nothing was inserted.",
         peakLevel: 0,
       };
     case "overlay_open":
       return {
         phase: "idle",
-        draft: safeDraft(state.draft),
+        draft,
         status: null,
         peakLevel: 0,
       };
