@@ -37,6 +37,7 @@ import json
 import math
 import os
 import socket
+from collections.abc import Mapping
 import sys
 import time
 from pathlib import Path
@@ -61,6 +62,10 @@ def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return int(s.getsockname()[1])
+
+
+def _has_control_chars(val: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in val)
 
 
 def _validate_finite(name: str, val: float, *, allow_zero: bool = True, allow_negative: bool = False) -> float:
@@ -112,8 +117,8 @@ async def run_case(
     echo_delay_ms: float = 40.0,
     bargein_after_ms: float = 400.0,
 ) -> dict:
-    if not isinstance(name, str) or not name.strip():
-        raise ValueError(f"name must be a non-empty string, got {name!r}")
+    if not isinstance(name, str) or not name.strip() or _has_control_chars(name):
+        raise ValueError(f"name must be a non-empty string without control chars, got {name!r}")
     if len(clip1) == 0 or not np.all(np.isfinite(clip1)):
         raise ValueError("clip1 must be a non-empty finite numpy array")
     if clip2 is not None and (len(clip2) == 0 or not np.all(np.isfinite(clip2))):
@@ -135,6 +140,10 @@ async def run_case(
         raise ValueError("echo parameters overflow finite bounds")
     delay_samples = int(delay_samples_f)
 
+    def _emit(ev: Mapping) -> None:
+        if isinstance(ev, Mapping):
+            events.append(dict(ev))
+
     transport, pipeline, worker = build_ws_worker(
         host="127.0.0.1",
         port=port,
@@ -144,7 +153,7 @@ async def run_case(
         pipeline_sample_rate=sr,
         use_real_local=True,
         hands_free=True,
-        emit=events.append,
+        emit=_emit,
         forward_speak_events=True,
     )
     ec_proc = next((p for p in pipeline._processors if type(p).__name__ == "EchoCancelIn"), None)
@@ -195,7 +204,10 @@ async def run_case(
                     async for msg in ws:
                         now = time.perf_counter()
                         if isinstance(msg, (bytes, bytearray, memoryview)):
-                            raw_bytes = memoryview(msg).cast("B").tobytes()
+                            try:
+                                raw_bytes = memoryview(msg).cast("B").tobytes()
+                            except (BufferError, TypeError, ValueError):
+                                continue
                             if not in_turn2_phase:
                                 if not speaker_muted:
                                     even_bytes = raw_bytes[:-1] if len(raw_bytes) % 2 else raw_bytes
@@ -220,8 +232,9 @@ async def run_case(
                                 data = json.loads(msg)
                             except (json.JSONDecodeError, TypeError):
                                 continue
-                            if not isinstance(data, dict):
+                            if not isinstance(data, Mapping):
                                 continue
+                            data = dict(data)
                             mtype = data.get("type")
                             if mtype == "interrupted" and data.get("source") == "acoustic":
                                 acoustic_inter_count += 1
@@ -444,21 +457,29 @@ async def main() -> None:
     clip1 = _load_clip_16k_f32(clip1_path, max_secs=3.2, pad_silence_s=1.0)
     clip2 = _load_clip_16k_f32(clip2_path, max_secs=2.4, pad_silence_s=1.0)
 
-    c1 = await run_case("echo_only_no_false_bargein", clip1, None)
-    c2 = await run_case("acoustic_bargein_turn2_recovery", clip1, clip2)
+    raw_c1 = await run_case("echo_only_no_false_bargein", clip1, None)
+    raw_c2 = await run_case("acoustic_bargein_turn2_recovery", clip1, clip2)
+    c1 = dict(raw_c1) if isinstance(raw_c1, Mapping) else raw_c1
+    c2 = dict(raw_c2) if isinstance(raw_c2, Mapping) else raw_c2
+    all_ok = (
+        isinstance(c1, Mapping)
+        and isinstance(c2, Mapping)
+        and c1.get("ok") is True
+        and c2.get("ok") is True
+    )
 
     result = {
         "label": "MEASURED LOCAL: real local CPU models + EchoCancelIn(mdf) + Silero VAD + AcousticBargeIn over live loopback 127.0.0.1 WebSocket with simulated linear -12 dB / 40 ms echo coupling (not a real room/speaker/mic).",
         "resampler_backend": RESAMPLER_BACKEND,
         "preload": preload,
         "fallbacks": dict(wl.FALLBACKS),
-        "ok": bool(c1["ok"] and c2["ok"]),
+        "ok": all_ok,
         "cases": [c1, c2],
     }
     out_path = ROOT / "probe-results/pipecat_ws_acoustic_bargein_cycle145.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     rendered = json.dumps(result, indent=2, allow_nan=False)
-    out_path.write_text(rendered + "\n")
+    out_path.write_text(rendered + "\n", encoding="utf-8")
     print(rendered)
     if not result["ok"]:
         sys.exit(1)

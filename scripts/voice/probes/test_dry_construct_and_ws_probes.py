@@ -2378,3 +2378,96 @@ def test_cycle731_ws_phone_reconnect_and_mode_switch_guards(monkeypatch, tmp_pat
     assert ms.main() == 0
     ms_out = json.loads(capsys.readouterr().out)
     assert ms_out["all_pass"] is True
+
+
+def test_cycle732_ws_multiturn_hybrid_and_acoustic_guards(tmp_path, monkeypatch, capsys):
+    """Cycle 732: ws_multiturn, ws_hybrid & ws_acoustic control-char, maxsize, Mapping, memoryview & strict exit guards."""
+    import json
+    import types
+    import numpy as np
+
+    mt = _load_mod("pipecat_ws_multiturn_c732", "scripts/voice/probes/pipecat_ws_multiturn_bargein_probe.py")
+    hy = _load_mod("pipecat_ws_hybrid_c732", "scripts/voice/probes/pipecat_ws_hybrid_bargein_probe.py")
+    ac = _load_mod("pipecat_ws_acoustic_c732", "scripts/voice/probes/pipecat_ws_acoustic_bargein_probe.py")
+
+    fix_dir = tmp_path / "fixtures" / "audio"
+    fix_dir.mkdir(parents=True)
+    clip1 = fix_dir / "probe_clip_24k.pcm"
+    clip2 = fix_dir / "synth_pause_clip_24k.pcm"
+    pcm = np.zeros(24000 * 3, dtype=np.int16).tobytes()
+    clip1.write_bytes(pcm)
+    clip2.write_bytes(pcm)
+    f32 = np.zeros(1600, dtype=np.float32)
+
+    # 1. Control-char name rejection & sys.maxsize upper bound
+    for bad in ("bad\x00name", "bad\nname", "bad\x7fname"):
+        with pytest.raises(ValueError, match="control"):
+            asyncio.run(mt.run_multiturn_profile(bad, clip1, clip2, 8000, 0.0, 0.0, 0.0))
+        with pytest.raises(ValueError, match="control"):
+            asyncio.run(hy.run_hybrid_bargein_profile(bad, clip1, clip2, 8000, 0.0, 0.0, 0.0))
+        with pytest.raises(ValueError, match="control"):
+            asyncio.run(ac.run_case(bad, f32, None))
+
+    with pytest.raises(ValueError, match="positive int"):
+        mt._validate_pos_int(sys.maxsize + 1, "wire_sr")
+    with pytest.raises(ValueError, match="positive int"):
+        hy._validate_pos_int(sys.maxsize + 1, "wire_sr")
+
+    # 2. Source-level Mapping + memoryview cast guards
+    for rel in (
+        "scripts/voice/probes/pipecat_ws_multiturn_bargein_probe.py",
+        "scripts/voice/probes/pipecat_ws_hybrid_bargein_probe.py",
+        "scripts/voice/probes/pipecat_ws_acoustic_bargein_probe.py",
+    ):
+        src = (ROOT / rel).read_text(encoding="utf-8")
+        assert "isinstance(ev, Mapping)" in src
+        assert "except (BufferError, TypeError, ValueError):" in src
+
+    # 3. main() strict boolean exit checks & MappingProxyType normalization
+    monkeypatch.setattr(mt, "ROOT", tmp_path)
+    monkeypatch.setattr(mt.wl, "preload_models", lambda **kw: {"ok": True})
+    async def _mt_truthy(**kw):
+        return {"ok": "false"}
+    monkeypatch.setattr(mt, "run_multiturn_profile", _mt_truthy)
+    assert mt.main() == 1
+    capsys.readouterr()
+
+    async def _mt_ok(**kw):
+        return types.MappingProxyType({"ok": True})
+    monkeypatch.setattr(mt, "run_multiturn_profile", _mt_ok)
+    assert mt.main() == 0
+    mt_out = json.loads(capsys.readouterr().out)
+    assert mt_out["profiles"]["wideband_16k_multiturn"]["ok"] is True
+
+    monkeypatch.setattr(hy, "ROOT", tmp_path)
+    monkeypatch.setattr(hy.wl, "preload_models", lambda **kw: {"ok": True})
+    async def _hy_truthy(**kw):
+        return {"passed": 1}
+    monkeypatch.setattr(hy, "run_hybrid_bargein_profile", _hy_truthy)
+    assert hy.main() == 1
+    capsys.readouterr()
+
+    async def _hy_ok(**kw):
+        return types.MappingProxyType({"passed": True})
+    monkeypatch.setattr(hy, "run_hybrid_bargein_profile", _hy_ok)
+    assert hy.main() == 0
+    hy_out = json.loads(capsys.readouterr().out)
+    assert hy_out["all_passed"] is True
+
+    monkeypatch.setattr(ac, "ROOT", tmp_path)
+    monkeypatch.setattr(ac.wl, "preload_models", lambda **kw: {"ok": True})
+    async def _ac_truthy(*args, **kw):
+        return {"ok": "true"}
+    monkeypatch.setattr(ac, "run_case", _ac_truthy)
+    with pytest.raises(SystemExit) as exc_info:
+        asyncio.run(ac.main())
+    assert exc_info.value.code == 1
+    capsys.readouterr()
+
+    async def _ac_ok(*args, **kw):
+        return types.MappingProxyType({"ok": True})
+    monkeypatch.setattr(ac, "run_case", _ac_ok)
+    asyncio.run(ac.main())
+    ac_out = json.loads(capsys.readouterr().out)
+    assert ac_out["ok"] is True
+    assert len(ac_out["cases"]) == 2

@@ -32,6 +32,7 @@ import math
 import os
 import random
 import socket
+from collections.abc import Mapping
 import sys
 import time
 from pathlib import Path
@@ -58,9 +59,13 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _has_control_chars(val: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in val)
+
+
 def _validate_pos_int(val: int, name: str) -> int:
-    if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
-        raise ValueError(f"{name} must be a positive int, got {val!r}")
+    if isinstance(val, bool) or not isinstance(val, int) or val <= 0 or val > sys.maxsize:
+        raise ValueError(f"{name} must be a positive int <= {sys.maxsize}, got {val!r}")
     return val
 
 
@@ -126,8 +131,8 @@ async def run_multiturn_profile(
     turn2_delay_after_bargein_ms: float = 50.0,
     seed: int = 144,
 ) -> dict:
-    if not isinstance(name, str) or not name.strip():
-        raise ValueError(f"name must be a non-empty str, got {name!r}")
+    if not isinstance(name, str) or not name.strip() or _has_control_chars(name):
+        raise ValueError(f"name must be a non-empty str without control chars, got {name!r}")
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise ValueError(f"seed must be an int, got {seed!r}")
     _validate_pos_int(wire_sr, "wire_sr")
@@ -148,8 +153,9 @@ async def run_multiturn_profile(
 
     events: list[tuple[float, dict]] = []
 
-    def _emit(ev: dict) -> None:
-        events.append((time.perf_counter(), ev))
+    def _emit(ev: Mapping) -> None:
+        if isinstance(ev, Mapping):
+            events.append((time.perf_counter(), dict(ev)))
 
     transport, _pipeline, worker = build_ws_worker(
         host="127.0.0.1",
@@ -300,7 +306,10 @@ async def run_multiturn_profile(
 
                         now = time.perf_counter()
                         if isinstance(raw, (bytes, bytearray, memoryview)):
-                            raw = memoryview(raw).cast("B")
+                            try:
+                                raw = memoryview(raw).cast("B")
+                            except (BufferError, TypeError, ValueError):
+                                continue
                             if bargein_sent_t is None:
                                 if t1_first_audio_t is None:
                                     t1_first_audio_t = now
@@ -327,10 +336,11 @@ async def run_multiturn_profile(
                         elif isinstance(raw, str):
                             try:
                                 msg = json.loads(raw)
-                            except json.JSONDecodeError:
+                            except (json.JSONDecodeError, TypeError):
                                 continue
-                            if not isinstance(msg, dict):
+                            if not isinstance(msg, Mapping):
                                 continue
+                            msg = dict(msg)
                             ws_json_msgs.append((now, msg))
                             if msg.get("type") == "stt.final" and bargein_sent_t is not None:
                                 t2_stt_final_seen = True
@@ -492,7 +502,11 @@ def main() -> int:
             ),
         }
 
-    results = asyncio.run(_run_all())
+    raw_results = asyncio.run(_run_all())
+    results = {
+        k: (dict(v) if isinstance(v, Mapping) else v)
+        for k, v in (raw_results.items() if isinstance(raw_results, Mapping) else ())
+    }
     payload = {
         "probe": "pipecat_ws_multiturn_bargein",
         "transport": "SingleClientWebsocketServerTransport",
@@ -505,7 +519,7 @@ def main() -> int:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     print(json.dumps(payload, indent=2, allow_nan=False))
-    return 0 if all(r["ok"] for r in results.values()) else 1
+    return 0 if results and all(isinstance(r, Mapping) and r.get("ok") is True for r in results.values()) else 1
 
 
 if __name__ == "__main__":
