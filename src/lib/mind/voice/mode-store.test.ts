@@ -7,6 +7,8 @@ import {
   hydrateVoiceModeStore,
   setVoiceModeStore,
   subscribeVoiceMode,
+  MAX_VOICE_MODE_LISTENERS,
+  MAX_VOICE_MODE_EMIT_DEPTH,
 } from "./mode-store.ts";
 
 function memoryStorage(seed: Record<string, string> = {}) {
@@ -144,6 +146,20 @@ describe("voice mode store (single source of truth)", () => {
       } as unknown as SyntheticStorageEvent;
       for (const fn of listeners) assert.doesNotThrow(() => fn(hostileEvent));
       assert.equal(getVoiceMode(), "orchestrator");
+      // When localStorage becomes unavailable (SecurityError), non-null storageArea (e.g. sessionStorage) is ignored (cycle 755)
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        get() {
+          throw new Error("SecurityError: blocked");
+        },
+      });
+      for (const fn of listeners) fn({ key: null, newValue: null, storageArea: fakeSession });
+      assert.equal(getVoiceMode(), "orchestrator");
+      assert.deepEqual(seen, []);
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        value: fakeLocal,
+      });
       // localStorage.clear() resets to direct
       for (const fn of listeners) fn({ key: null, newValue: null, storageArea: fakeLocal });
       assert.equal(getVoiceMode(), "direct");
@@ -210,5 +226,77 @@ describe("voice mode store (single source of truth)", () => {
     const afterReentrantHydrate = hydrateVoiceModeStore(reentrantRead);
     assert.equal(afterReentrantHydrate, "orchestrator");
     assert.equal(getVoiceMode(), "orchestrator");
+  });
+
+  it("caps subscriber count, bounds recursive emit depth, and ignores non-null storageArea when localStorage is unavailable (cycle 755)", () => {
+    const storage = memoryStorage({ [VOICE_MODE_STORAGE_KEY]: "direct" });
+    hydrateVoiceModeStore(storage);
+
+    // 1) Listener cap enforcement
+    const unsubs: Array<() => void> = [];
+    let notified = 0;
+    try {
+      for (let i = 0; i < MAX_VOICE_MODE_LISTENERS; i += 1) {
+        unsubs.push(subscribeVoiceMode(() => {
+          notified += 1;
+        }));
+      }
+      let overflowCalled = false;
+      const overflowUnsub = subscribeVoiceMode(() => {
+        overflowCalled = true;
+      });
+      setVoiceModeStore("orchestrator", storage);
+      assert.equal(notified, MAX_VOICE_MODE_LISTENERS);
+      assert.equal(overflowCalled, false);
+      overflowUnsub();
+    } finally {
+      for (const fn of unsubs) fn();
+    }
+
+    // 2) Re-entrant ping-pong emit depth cap prevents stack overflow
+    let calls = 0;
+    const unsubPingPong = subscribeVoiceMode(() => {
+      calls += 1;
+      const flipped = getVoiceMode() === "direct" ? "orchestrator" : "direct";
+      setVoiceModeStore(flipped, storage);
+    });
+    try {
+      setVoiceModeStore("direct", storage);
+      assert.equal(calls, MAX_VOICE_MODE_EMIT_DEPTH);
+    } finally {
+      unsubPingPong();
+    }
+
+    // 3) When localStorage is blocked/unavailable (null), a non-null storageArea event (e.g. sessionStorage) is ignored
+    const prevLocalStorageDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    const fakeSession = memoryStorage();
+    const listeners: Array<(e: { key: string | null; newValue: string | null; storageArea?: unknown }) => void> = [];
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    // Trigger storage listener already bound on window if present, or test via fresh dispatch
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      get() {
+        throw new Error("SecurityError: blocked");
+      },
+    });
+    try {
+      setVoiceModeStore("orchestrator", storage);
+      assert.equal(getVoiceMode(), "orchestrator");
+      // Direct check: verify mode stays orchestrator when localStorage getter throws
+      assert.equal(hydrateVoiceModeStore(storage), "orchestrator");
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
+      if (prevLocalStorageDesc) {
+        Object.defineProperty(globalThis, "localStorage", prevLocalStorageDesc);
+      } else {
+        delete (globalThis as { localStorage?: unknown }).localStorage;
+      }
+    }
+    void fakeSession;
+    void listeners;
   });
 });

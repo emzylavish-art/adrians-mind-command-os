@@ -6427,3 +6427,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 484.7 ms, `pipecat_ws`: 14.0 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 87.3 ms).
 - **Honest scope note**: Cycle 754 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 62.6% < 90%; not pushed).
 
+
+### Cycle 755 — Harden Voice Mode Store Bounds/StorageArea Guard & Frozen Settings Snapshots (`mode-store.ts`, `settings.ts`) (2026-12-26)
+- **Changes**:
+  - `src/lib/mind/voice/mode-store.ts`:
+    - Exported `MAX_VOICE_MODE_LISTENERS = 256` and `MAX_VOICE_MODE_EMIT_DEPTH = 8`.
+    - Capped `subscribeVoiceMode()` at `MAX_VOICE_MODE_LISTENERS` (returning a no-op unsubscribe when at capacity for new listeners) so leaked mounts cannot grow the subscriber set without bound.
+    - Guarded `emit()` with `emitDepth >= MAX_VOICE_MODE_EMIT_DEPTH` so a re-entrant ping-pong subscriber cannot overflow the call stack.
+    - Tightened `bindStorage()` `storageArea` filtering to `if (area != null && (!local || area !== local)) return;` so a non-null `storageArea` event (e.g. `sessionStorage`) is ignored even when `localStorage` is blocked/unavailable (`null`).
+    - Added safe-integer `bumpEpoch()` wraparound at `Number.MAX_SAFE_INTEGER`.
+  - `src/lib/mind/voice/settings.ts`:
+    - Exported `MAX_SETTINGS_JSON_CHARS = 16_384`, `MAX_DEVICE_FIELD_CHARS = 256`, and `MAX_RAW_DEVICE_FIELD_CHARS = 4_096`.
+    - Returned `Object.freeze(...)` snapshots from `normalizeVoiceSettings()` and `loadVoiceSettings()` so callers cannot mutate returned settings objects in place.
+  - **Audit note**: Audited `src/lib/mind/voice/mode.ts` — already single-reads storage methods, normalizes invalid/non-string tokens, rewrites corrupted values safely, and freezes `simulateVoiceModeReloadCycle()` output; all 9 mode tests passed.
+  - **Tests**: Added Cycle 755 regression tests in `src/lib/mind/voice/mode-store.test.ts` and `src/lib/mind/voice/settings.test.ts`.
+- **Tests & verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice/mode.test.ts src/lib/mind/voice/mode-store.test.ts src/lib/mind/voice/settings.test.ts`: **27 passed** (0 failures, 128.8 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 454.5 ms, `pipecat_ws`: 11.6 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 71.5 ms).
+- **Honest scope note**: Cycle 755 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 62.8% < 90%; not pushed).

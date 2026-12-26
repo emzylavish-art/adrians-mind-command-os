@@ -10,6 +10,9 @@ import {
   saveVoiceSettings,
   unusedUntilLiveNotice,
   VOICE_SETTINGS_KEY,
+  MAX_SETTINGS_JSON_CHARS,
+  MAX_DEVICE_FIELD_CHARS,
+  MAX_RAW_DEVICE_FIELD_CHARS,
   type VoicePersonality,
   type VoiceSettings,
 } from "./settings.ts";
@@ -189,5 +192,32 @@ describe("voice settings", () => {
     const loaded = loadVoiceSettings(hostileStorage);
     assert.equal(getReads, 1);
     assert.equal(loaded.personality, "therapist");
+  });
+
+  it("exports limit constants and returns frozen snapshots from normalizeVoiceSettings and loadVoiceSettings (cycle 755)", () => {
+    assert.equal(MAX_SETTINGS_JSON_CHARS, 16_384);
+    assert.equal(MAX_DEVICE_FIELD_CHARS, 256);
+    assert.equal(MAX_RAW_DEVICE_FIELD_CHARS, 4_096);
+
+    const normalizedDefault = normalizeVoiceSettings(null);
+    assert.equal(Object.isFrozen(normalizedDefault), true);
+
+    const normalizedCustom = normalizeVoiceSettings({ personality: "assistant", audioSource: "usb-mic" });
+    assert.equal(Object.isFrozen(normalizedCustom), true);
+
+    const loadedFallback = loadVoiceSettings(null);
+    assert.equal(Object.isFrozen(loadedFallback), true);
+
+    const mem = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        mem.set(k, v);
+      },
+    };
+    saveVoiceSettings(storage, { ...DEFAULT_VOICE_SETTINGS, speed: "fast" });
+    const loadedSaved = loadVoiceSettings(storage);
+    assert.equal(Object.isFrozen(loadedSaved), true);
+    assert.equal(loadedSaved.speed, "fast");
   });
 });

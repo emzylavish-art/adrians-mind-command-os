@@ -8,10 +8,18 @@ import {
 
 type Listener = () => void;
 
+export const MAX_VOICE_MODE_LISTENERS = 256;
+export const MAX_VOICE_MODE_EMIT_DEPTH = 8;
+
 let current: VoiceRoutingMode = "direct";
 let epoch = 0;
+let emitDepth = 0;
 const listeners = new Set<Listener>();
 let storageBound = false;
+
+function bumpEpoch(): void {
+  epoch = epoch >= Number.MAX_SAFE_INTEGER ? 0 : epoch + 1;
+}
 
 function getSafeLocalStorage(): Pick<Storage, "getItem" | "setItem"> | null {
   try {
@@ -22,13 +30,19 @@ function getSafeLocalStorage(): Pick<Storage, "getItem" | "setItem"> | null {
 }
 
 function emit() {
-  for (const listener of [...listeners]) {
-    if (!listeners.has(listener)) continue;
-    try {
-      listener();
-    } catch {
-      /* isolate subscriber error so other listeners still sync */
+  if (emitDepth >= MAX_VOICE_MODE_EMIT_DEPTH) return;
+  emitDepth += 1;
+  try {
+    for (const listener of [...listeners]) {
+      if (!listeners.has(listener)) continue;
+      try {
+        listener();
+      } catch {
+        /* isolate subscriber error so other listeners still sync */
+      }
     }
+  } finally {
+    emitDepth -= 1;
   }
 }
 
@@ -44,12 +58,12 @@ function bindStorage() {
         if (!event || typeof event !== "object") return;
         const local = getSafeLocalStorage();
         const area = event.storageArea;
-        if (local && area != null && area !== local) return;
+        if (area != null && (!local || area !== local)) return;
         const key = event.key;
         if (key !== null && key !== VOICE_MODE_STORAGE_KEY) return;
         const next = key === null ? "direct" : parseVoiceMode(event.newValue);
         if (next === current) return;
-        epoch += 1;
+        bumpEpoch();
         current = next;
         emit();
       } catch {
@@ -69,7 +83,7 @@ export function hydrateVoiceModeStore(storage?: Pick<Storage, "getItem" | "setIt
   const beforeEpoch = epoch;
   const next = readStoredVoiceMode(store);
   if (epoch !== beforeEpoch) return current;
-  epoch += 1;
+  bumpEpoch();
   const changed = next !== current;
   current = next;
   if (changed) emit();
@@ -83,6 +97,9 @@ export function getVoiceMode(): VoiceRoutingMode {
 export function subscribeVoiceMode(listener: Listener): () => void {
   if (typeof listener !== "function") return () => {};
   bindStorage();
+  if (!listeners.has(listener) && listeners.size >= MAX_VOICE_MODE_LISTENERS) {
+    return () => {};
+  }
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -99,7 +116,7 @@ export function setVoiceModeStore(
   const beforeEpoch = epoch;
   const committed = commitVoiceMode(normalized, store);
   if (epoch !== beforeEpoch) return current;
-  epoch += 1;
+  bumpEpoch();
   current = committed;
   if (current !== prev) emit();
   return current;

@@ -15,9 +15,9 @@ export type VoiceSettings = {
 
 export const VOICE_SETTINGS_KEY = "amcos.voice.settings.v1";
 
-const MAX_SETTINGS_JSON_CHARS = 16_384;
-const MAX_DEVICE_FIELD_CHARS = 256;
-const MAX_RAW_DEVICE_FIELD_CHARS = 4_096;
+export const MAX_SETTINGS_JSON_CHARS = 16_384;
+export const MAX_DEVICE_FIELD_CHARS = 256;
+export const MAX_RAW_DEVICE_FIELD_CHARS = 4_096;
 const CONTROL_AND_BIDI_RE = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
 export const DEFAULT_VOICE_SETTINGS: Readonly<VoiceSettings> = Object.freeze({
@@ -63,9 +63,9 @@ function sanitizeDeviceField(raw: unknown, fallback: string, allowEmpty: boolean
   return cleaned;
 }
 
-export function normalizeVoiceSettings(input: unknown): VoiceSettings {
+export function normalizeVoiceSettings(input: unknown): Readonly<VoiceSettings> {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
-    return { ...DEFAULT_VOICE_SETTINGS };
+    return Object.freeze({ ...DEFAULT_VOICE_SETTINGS });
   }
   const obj = input as Record<string, unknown>;
   const rawPersonality = safeReadProp(obj, "personality");
@@ -76,7 +76,7 @@ export function normalizeVoiceSettings(input: unknown): VoiceSettings {
   const rawOpenInVoiceMode = safeReadProp(obj, "openInVoiceMode");
   const rawVoiceId = safeReadProp(obj, "voiceId");
 
-  return {
+  return Object.freeze({
     personality:
       typeof rawPersonality === "string" && VALID_PERSONALITIES.has(rawPersonality as VoicePersonality)
         ? (rawPersonality as VoicePersonality)
@@ -97,22 +97,22 @@ export function normalizeVoiceSettings(input: unknown): VoiceSettings {
       typeof rawVoiceId === "string" && VALID_VOICE_IDS.has(rawVoiceId as VoiceSettings["voiceId"])
         ? (rawVoiceId as VoiceSettings["voiceId"])
         : DEFAULT_VOICE_SETTINGS.voiceId,
-  };
+  });
 }
 
-export function loadVoiceSettings(storage: Pick<Storage, "getItem"> | null | undefined): VoiceSettings {
+export function loadVoiceSettings(storage: Pick<Storage, "getItem"> | null | undefined): Readonly<VoiceSettings> {
   try {
-    if (!storage || typeof storage !== "object") return { ...DEFAULT_VOICE_SETTINGS };
+    if (!storage || typeof storage !== "object") return Object.freeze({ ...DEFAULT_VOICE_SETTINGS });
     const getItem = storage.getItem;
-    if (typeof getItem !== "function") return { ...DEFAULT_VOICE_SETTINGS };
+    if (typeof getItem !== "function") return Object.freeze({ ...DEFAULT_VOICE_SETTINGS });
     const raw = getItem.call(storage, VOICE_SETTINGS_KEY);
     if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_SETTINGS_JSON_CHARS) {
-      return { ...DEFAULT_VOICE_SETTINGS };
+      return Object.freeze({ ...DEFAULT_VOICE_SETTINGS });
     }
     const parsed: unknown = JSON.parse(raw);
     return normalizeVoiceSettings(parsed);
   } catch {
-    return { ...DEFAULT_VOICE_SETTINGS };
+    return Object.freeze({ ...DEFAULT_VOICE_SETTINGS });
   }
 }
 
