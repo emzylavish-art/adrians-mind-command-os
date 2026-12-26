@@ -14,13 +14,18 @@ export function voiceModeLabel(mode: VoiceRoutingMode): "Direct" | "Orchestrator
 
 export function readStoredVoiceMode(storage?: Pick<Storage, "getItem" | "setItem"> | null): VoiceRoutingMode {
   try {
-    if (!storage || typeof storage.getItem !== "function") return "direct";
-    const raw = storage.getItem(VOICE_MODE_STORAGE_KEY);
+    if (!storage || typeof storage !== "object") return "direct";
+    const getItem = storage.getItem;
+    if (typeof getItem !== "function") return "direct";
+    const raw = getItem.call(storage, VOICE_MODE_STORAGE_KEY);
     const mode = parseVoiceMode(raw);
     // Rewrite corrupted / unexpected values to a clean canonical token.
-    if (raw != null && (typeof raw !== "string" || raw !== mode) && typeof storage.setItem === "function") {
+    if (raw != null && (typeof raw !== "string" || raw !== mode)) {
       try {
-        storage.setItem(VOICE_MODE_STORAGE_KEY, mode);
+        const setItem = storage.setItem;
+        if (typeof setItem === "function") {
+          setItem.call(storage, VOICE_MODE_STORAGE_KEY, mode);
+        }
       } catch {
         /* ignore */
       }
@@ -33,8 +38,10 @@ export function readStoredVoiceMode(storage?: Pick<Storage, "getItem" | "setItem
 
 export function writeStoredVoiceMode(mode: VoiceRoutingMode, storage?: Pick<Storage, "setItem"> | null): void {
   try {
-    if (!storage || typeof storage.setItem !== "function") return;
-    storage.setItem(VOICE_MODE_STORAGE_KEY, parseVoiceMode(mode));
+    if (!storage || typeof storage !== "object") return;
+    const setItem = storage.setItem;
+    if (typeof setItem !== "function") return;
+    setItem.call(storage, VOICE_MODE_STORAGE_KEY, parseVoiceMode(mode));
   } catch {
     /* ignore quota / private mode */
   }
@@ -71,12 +78,12 @@ export function commitVoiceMode(
  * then writing from an effect would wipe Orchestrator — commitVoiceMode does
  * not rely on that effect.
  */
-export function simulateVoiceModeReloadCycle(storage: VoiceModeStorage | null | undefined): {
+export function simulateVoiceModeReloadCycle(storage: VoiceModeStorage | null | undefined): Readonly<{
   afterToggle: VoiceRoutingMode;
   afterHydrate: VoiceRoutingMode;
   afterReload: VoiceRoutingMode;
   stored: string | null;
-} {
+}> {
   const safeStorage = storage && typeof storage === "object" ? storage : null;
   // Fresh page: empty or prior value — start as if first visit then user toggles.
   writeStoredVoiceMode("direct", safeStorage); // clear to known baseline for the sim
@@ -102,15 +109,17 @@ export function simulateVoiceModeReloadCycle(storage: VoiceModeStorage | null | 
 
   let stored: string | null = null;
   try {
-    stored = typeof safeStorage?.getItem === "function" ? safeStorage.getItem(VOICE_MODE_STORAGE_KEY) : null;
+    const getItem = safeStorage?.getItem;
+    const raw = typeof getItem === "function" ? getItem.call(safeStorage, VOICE_MODE_STORAGE_KEY) : null;
+    stored = typeof raw === "string" ? raw : null;
   } catch {
     stored = null;
   }
 
-  return {
+  return Object.freeze({
     afterToggle,
     afterHydrate,
     afterReload,
     stored,
-  };
+  });
 }

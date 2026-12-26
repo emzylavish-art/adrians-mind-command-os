@@ -128,4 +128,66 @@ describe("voice settings", () => {
     assert.match(liveVoiceMissingNotice("true" as unknown as boolean), /XAI_API_KEY/);
     assert.match(liveVoiceMissingNotice(1 as unknown as boolean), /XAI_API_KEY/);
   });
+
+  it("single-reads hostile/throwing getters, bounds raw device scans, and single-reads storage methods (cycle 700)", () => {
+    let personalityReads = 0;
+    const hostileInput = {
+      get personality() {
+        personalityReads += 1;
+        return personalityReads === 1 ? "assistant" : "evil";
+      },
+      get activation() {
+        throw new Error("hostile activation getter");
+      },
+      get speed() {
+        throw new Error("hostile speed getter");
+      },
+      get audioSource() {
+        return "\u0000".repeat(20_000) + "usb-mic";
+      },
+      get microphoneId() {
+        return "mic-1" + "a".repeat(20_000);
+      },
+      get openInVoiceMode() {
+        throw new Error("hostile boolean getter");
+      },
+      get voiceId() {
+        return "ara";
+      },
+    };
+    const norm = normalizeVoiceSettings(hostileInput);
+    assert.equal(personalityReads, 1);
+    assert.equal(norm.personality, "assistant");
+    assert.equal(norm.activation, DEFAULT_VOICE_SETTINGS.activation);
+    assert.equal(norm.speed, DEFAULT_VOICE_SETTINGS.speed);
+    assert.equal(norm.audioSource, DEFAULT_VOICE_SETTINGS.audioSource);
+    assert.equal(norm.microphoneId.length, 256);
+    assert.ok(norm.microphoneId.startsWith("mic-1a"));
+    assert.equal(norm.openInVoiceMode, DEFAULT_VOICE_SETTINGS.openInVoiceMode);
+    assert.equal(norm.voiceId, "ara");
+
+    let getReads = 0;
+    let setReads = 0;
+    const saved = new Map<string, string>();
+    const hostileStorage = {
+      get getItem() {
+        getReads += 1;
+        if (getReads > 1) return "not-a-function";
+        return (k: string) => saved.get(k) ?? null;
+      },
+      get setItem() {
+        setReads += 1;
+        if (setReads > 1) return "not-a-function";
+        return (k: string, v: string) => {
+          saved.set(k, v);
+        };
+      },
+    } as unknown as Pick<Storage, "getItem" | "setItem">;
+
+    saveVoiceSettings(hostileStorage, { ...DEFAULT_VOICE_SETTINGS, personality: "therapist" });
+    assert.equal(setReads, 1);
+    const loaded = loadVoiceSettings(hostileStorage);
+    assert.equal(getReads, 1);
+    assert.equal(loaded.personality, "therapist");
+  });
 });

@@ -136,4 +136,50 @@ describe("voice mode", () => {
     assert.equal(simNull.afterReload, "direct");
     assert.equal(simNull.stored, null);
   });
+
+  it("single-reads storage methods, normalizes non-string stored reads, and freezes reload sim result (cycle 700)", () => {
+    let getReads = 0;
+    let setReads = 0;
+    const backing = new Map<string, unknown>([[VOICE_MODE_STORAGE_KEY, "corrupted"]]);
+    const hostileStorage = {
+      get getItem() {
+        getReads += 1;
+        if (getReads > 1) return "not-a-function";
+        return (k: string) => (backing.has(k) ? (backing.get(k) as string) : null);
+      },
+      get setItem() {
+        setReads += 1;
+        if (setReads > 1) return "not-a-function";
+        return (k: string, v: string) => {
+          backing.set(k, v);
+        };
+      },
+    } as unknown as Pick<Storage, "getItem" | "setItem">;
+
+    assert.equal(readStoredVoiceMode(hostileStorage), "direct");
+    assert.equal(getReads, 1);
+    assert.equal(setReads, 1);
+    assert.equal(backing.get(VOICE_MODE_STORAGE_KEY), "direct");
+
+    let writeSetReads = 0;
+    const writeHostile = {
+      get setItem() {
+        writeSetReads += 1;
+        if (writeSetReads > 1) return "not-a-function";
+        return (k: string, v: string) => {
+          backing.set(k, v);
+        };
+      },
+    } as unknown as Pick<Storage, "setItem">;
+    writeStoredVoiceMode("orchestrator", writeHostile);
+    assert.equal(writeSetReads, 1);
+    assert.equal(backing.get(VOICE_MODE_STORAGE_KEY), "orchestrator");
+
+    const nonStringSim = simulateVoiceModeReloadCycle({
+      getItem: () => 123 as unknown as string,
+      setItem: () => {},
+    });
+    assert.equal(nonStringSim.stored, null);
+    assert.equal(Object.isFrozen(nonStringSim), true);
+  });
 });

@@ -9,6 +9,7 @@ import {
 type Listener = () => void;
 
 let current: VoiceRoutingMode = "direct";
+let epoch = 0;
 const listeners = new Set<Listener>();
 let storageBound = false;
 
@@ -34,15 +35,21 @@ function emit() {
 function bindStorage() {
   if (storageBound) return;
   try {
-    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
-    window.addEventListener("storage", (event) => {
+    const win = typeof window === "undefined" ? null : window;
+    if (!win || typeof win !== "object") return;
+    const addEventListener = win.addEventListener;
+    if (typeof addEventListener !== "function") return;
+    addEventListener.call(win, "storage", (event) => {
       try {
         if (!event || typeof event !== "object") return;
         const local = getSafeLocalStorage();
-        if (local && event.storageArea != null && event.storageArea !== local) return;
-        if (event.key !== null && event.key !== VOICE_MODE_STORAGE_KEY) return;
-        const next = event.key === null ? "direct" : parseVoiceMode(event.newValue);
+        const area = event.storageArea;
+        if (local && area != null && area !== local) return;
+        const key = event.key;
+        if (key !== null && key !== VOICE_MODE_STORAGE_KEY) return;
+        const next = key === null ? "direct" : parseVoiceMode(event.newValue);
         if (next === current) return;
+        epoch += 1;
         current = next;
         emit();
       } catch {
@@ -59,7 +66,10 @@ function bindStorage() {
 export function hydrateVoiceModeStore(storage?: Pick<Storage, "getItem" | "setItem"> | null): VoiceRoutingMode {
   bindStorage();
   const store = storage !== undefined ? storage : getSafeLocalStorage();
+  const beforeEpoch = epoch;
   const next = readStoredVoiceMode(store);
+  if (epoch !== beforeEpoch) return current;
+  epoch += 1;
   const changed = next !== current;
   current = next;
   if (changed) emit();
@@ -86,7 +96,11 @@ export function setVoiceModeStore(
   const store = storage !== undefined ? storage : getSafeLocalStorage();
   const normalized = parseVoiceMode(next);
   const prev = current;
-  current = commitVoiceMode(normalized, store);
+  const beforeEpoch = epoch;
+  const committed = commitVoiceMode(normalized, store);
+  if (epoch !== beforeEpoch) return current;
+  epoch += 1;
+  current = committed;
   if (current !== prev) emit();
   return current;
 }

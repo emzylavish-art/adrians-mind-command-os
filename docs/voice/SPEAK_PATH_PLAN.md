@@ -5487,3 +5487,22 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test src/lib/mind/voice/limits.test.ts src/lib/mind/voice/level.test.ts src/lib/mind/voice/levels.test.ts`: **21 passed** (3 suites, 0 failures, 0.17 s); with `attack-pass.test.ts` and `levels-presentational.test.ts`: **39 passed** (5 suites, 0 failures, 0.26 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 539.3 ms, `pipecat_ws`: 13.8 ms, `whisper_loop`: 2.5 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 73.3 ms).
 - **Honest scope note**: Cycle 699 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 52.2% < 90%; not pushed).
+
+### Cycle 700 (2026-12-26) — Harden Mode, Mode-Store & Settings Single-Read, Re-Entrant Epoch & Bounded-Scan Guards
+- **Changes**:
+  - `src/lib/mind/voice/mode.ts`:
+    - Single-read `storage.getItem` and `storage.setItem` via `.call(storage, ...)` in `readStoredVoiceMode()`, `writeStoredVoiceMode()`, and `simulateVoiceModeReloadCycle()` to prevent hostile/flipping getter TOCTOU failures.
+    - Normalized non-string `getItem()` reads to `null` and returned `Object.freeze(...)` from `simulateVoiceModeReloadCycle()`.
+  - `src/lib/mind/voice/mode-store.ts`:
+    - Single-read `window.addEventListener`, `event.storageArea`, and `event.key` in `bindStorage()` to prevent flipping `StorageEvent` getters from bypassing `storageArea` or `key` guards.
+    - Added monotonic `epoch` guard across `hydrateVoiceModeStore()`, `setVoiceModeStore()`, and cross-tab `storage` events so re-entrant store updates triggered inside `getItem`/`setItem` are not clobbered by stale outer writes.
+  - `src/lib/mind/voice/settings.ts`:
+    - Added `safeReadProp()` in `normalizeVoiceSettings()` so every field is read exactly once inside `try/catch` (preventing flipping-getter allowlist bypass and falling back to defaults on throwing getters).
+    - Bounded raw string scanning in `sanitizeDeviceField()` to `MAX_RAW_DEVICE_FIELD_CHARS` (4,096 chars, surrogate-safe) prior to regex stripping.
+    - Single-read `storage.getItem` in `loadVoiceSettings()` and `storage.setItem` in `saveVoiceSettings()` via `.call(storage, ...)`.
+- **Tests & verification**:
+  - Added 3 Cycle 700 unit tests across `src/lib/mind/voice/mode.test.ts`, `src/lib/mind/voice/mode-store.test.ts`, and `src/lib/mind/voice/settings.test.ts`.
+  - `node --test src/lib/mind/voice/mode.test.ts src/lib/mind/voice/mode-store.test.ts src/lib/mind/voice/settings.test.ts`: **25 passed** (3 suites, 0 failures, 0.17 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 458.1 ms, `pipecat_ws`: 11.4 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 59.2 ms).
+- **Honest scope note**: Cycle 700 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 52.4% < 90%; not pushed).
+

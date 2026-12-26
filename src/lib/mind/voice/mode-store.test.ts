@@ -183,4 +183,32 @@ describe("voice mode store (single source of truth)", () => {
       unsubB();
     }
   });
+
+  it("guards against re-entrant store updates during storage read/write and single-reads StorageEvent fields (cycle 700)", () => {
+    const base = memoryStorage({ [VOICE_MODE_STORAGE_KEY]: "direct" });
+    hydrateVoiceModeStore(base);
+    assert.equal(getVoiceMode(), "direct");
+
+    // Re-entrant setVoiceModeStore inside setItem must not be clobbered by outer call
+    const reentrantWrite = {
+      setItem: () => {
+        setVoiceModeStore("direct", base);
+      },
+    };
+    const afterReentrantWrite = setVoiceModeStore("orchestrator", reentrantWrite);
+    assert.equal(afterReentrantWrite, "direct");
+    assert.equal(getVoiceMode(), "direct");
+
+    // Re-entrant setVoiceModeStore inside getItem must not be clobbered by outer hydrateVoiceModeStore
+    const reentrantRead = {
+      getItem: () => {
+        setVoiceModeStore("orchestrator", base);
+        return "direct";
+      },
+      setItem: () => {},
+    };
+    const afterReentrantHydrate = hydrateVoiceModeStore(reentrantRead);
+    assert.equal(afterReentrantHydrate, "orchestrator");
+    assert.equal(getVoiceMode(), "orchestrator");
+  });
 });

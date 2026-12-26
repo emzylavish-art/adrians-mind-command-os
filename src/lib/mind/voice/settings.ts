@@ -17,6 +17,7 @@ export const VOICE_SETTINGS_KEY = "amcos.voice.settings.v1";
 
 const MAX_SETTINGS_JSON_CHARS = 16_384;
 const MAX_DEVICE_FIELD_CHARS = 256;
+const MAX_RAW_DEVICE_FIELD_CHARS = 4_096;
 const CONTROL_AND_BIDI_RE = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
 export const DEFAULT_VOICE_SETTINGS: Readonly<VoiceSettings> = Object.freeze({
@@ -34,16 +35,30 @@ const VALID_ACTIVATIONS = new Set<VoiceActivation>(["default", "isolation", "pus
 const VALID_SPEEDS = new Set<VoiceSpeed>(["slow", "normal", "fast"]);
 const VALID_VOICE_IDS = new Set<VoiceSettings["voiceId"]>(["eve", "ara", "default"]);
 
+function safeReadProp(obj: Record<string, unknown>, key: string): unknown {
+  try {
+    return obj[key];
+  } catch {
+    return undefined;
+  }
+}
+
+function sliceWithoutSplitSurrogate(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  let end = maxChars;
+  const lastCode = text.charCodeAt(end - 1);
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) end -= 1;
+  return text.slice(0, end);
+}
+
 function sanitizeDeviceField(raw: unknown, fallback: string, allowEmpty: boolean): string {
   if (typeof raw !== "string") return fallback;
-  const stripped = raw.replace(CONTROL_AND_BIDI_RE, "").trim();
-  let cleaned = stripped;
-  if (cleaned.length > MAX_DEVICE_FIELD_CHARS) {
-    let end = MAX_DEVICE_FIELD_CHARS;
-    const lastCode = cleaned.charCodeAt(end - 1);
-    if (lastCode >= 0xd800 && lastCode <= 0xdbff) end -= 1;
-    cleaned = cleaned.slice(0, end).trimEnd();
-  }
+  const bounded = sliceWithoutSplitSurrogate(raw, MAX_RAW_DEVICE_FIELD_CHARS);
+  const stripped = bounded.replace(CONTROL_AND_BIDI_RE, "").trim();
+  const cleaned =
+    stripped.length > MAX_DEVICE_FIELD_CHARS
+      ? sliceWithoutSplitSurrogate(stripped, MAX_DEVICE_FIELD_CHARS).trimEnd()
+      : stripped;
   if (cleaned.length === 0 && !allowEmpty) return fallback;
   return cleaned;
 }
@@ -53,34 +68,44 @@ export function normalizeVoiceSettings(input: unknown): VoiceSettings {
     return { ...DEFAULT_VOICE_SETTINGS };
   }
   const obj = input as Record<string, unknown>;
+  const rawPersonality = safeReadProp(obj, "personality");
+  const rawActivation = safeReadProp(obj, "activation");
+  const rawSpeed = safeReadProp(obj, "speed");
+  const rawAudioSource = safeReadProp(obj, "audioSource");
+  const rawMicrophoneId = safeReadProp(obj, "microphoneId");
+  const rawOpenInVoiceMode = safeReadProp(obj, "openInVoiceMode");
+  const rawVoiceId = safeReadProp(obj, "voiceId");
+
   return {
     personality:
-      typeof obj.personality === "string" && VALID_PERSONALITIES.has(obj.personality as VoicePersonality)
-        ? (obj.personality as VoicePersonality)
+      typeof rawPersonality === "string" && VALID_PERSONALITIES.has(rawPersonality as VoicePersonality)
+        ? (rawPersonality as VoicePersonality)
         : DEFAULT_VOICE_SETTINGS.personality,
     activation:
-      typeof obj.activation === "string" && VALID_ACTIVATIONS.has(obj.activation as VoiceActivation)
-        ? (obj.activation as VoiceActivation)
+      typeof rawActivation === "string" && VALID_ACTIVATIONS.has(rawActivation as VoiceActivation)
+        ? (rawActivation as VoiceActivation)
         : DEFAULT_VOICE_SETTINGS.activation,
     speed:
-      typeof obj.speed === "string" && VALID_SPEEDS.has(obj.speed as VoiceSpeed)
-        ? (obj.speed as VoiceSpeed)
+      typeof rawSpeed === "string" && VALID_SPEEDS.has(rawSpeed as VoiceSpeed)
+        ? (rawSpeed as VoiceSpeed)
         : DEFAULT_VOICE_SETTINGS.speed,
-    audioSource: sanitizeDeviceField(obj.audioSource, DEFAULT_VOICE_SETTINGS.audioSource, false),
-    microphoneId: sanitizeDeviceField(obj.microphoneId, DEFAULT_VOICE_SETTINGS.microphoneId, true),
+    audioSource: sanitizeDeviceField(rawAudioSource, DEFAULT_VOICE_SETTINGS.audioSource, false),
+    microphoneId: sanitizeDeviceField(rawMicrophoneId, DEFAULT_VOICE_SETTINGS.microphoneId, true),
     openInVoiceMode:
-      typeof obj.openInVoiceMode === "boolean" ? obj.openInVoiceMode : DEFAULT_VOICE_SETTINGS.openInVoiceMode,
+      typeof rawOpenInVoiceMode === "boolean" ? rawOpenInVoiceMode : DEFAULT_VOICE_SETTINGS.openInVoiceMode,
     voiceId:
-      typeof obj.voiceId === "string" && VALID_VOICE_IDS.has(obj.voiceId as VoiceSettings["voiceId"])
-        ? (obj.voiceId as VoiceSettings["voiceId"])
+      typeof rawVoiceId === "string" && VALID_VOICE_IDS.has(rawVoiceId as VoiceSettings["voiceId"])
+        ? (rawVoiceId as VoiceSettings["voiceId"])
         : DEFAULT_VOICE_SETTINGS.voiceId,
   };
 }
 
 export function loadVoiceSettings(storage: Pick<Storage, "getItem"> | null | undefined): VoiceSettings {
   try {
-    if (!storage || typeof storage.getItem !== "function") return { ...DEFAULT_VOICE_SETTINGS };
-    const raw = storage.getItem(VOICE_SETTINGS_KEY);
+    if (!storage || typeof storage !== "object") return { ...DEFAULT_VOICE_SETTINGS };
+    const getItem = storage.getItem;
+    if (typeof getItem !== "function") return { ...DEFAULT_VOICE_SETTINGS };
+    const raw = getItem.call(storage, VOICE_SETTINGS_KEY);
     if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_SETTINGS_JSON_CHARS) {
       return { ...DEFAULT_VOICE_SETTINGS };
     }
@@ -93,8 +118,10 @@ export function loadVoiceSettings(storage: Pick<Storage, "getItem"> | null | und
 
 export function saveVoiceSettings(storage: Pick<Storage, "setItem"> | null | undefined, next: VoiceSettings): void {
   try {
-    if (!storage || typeof storage.setItem !== "function") return;
-    storage.setItem(VOICE_SETTINGS_KEY, JSON.stringify(normalizeVoiceSettings(next)));
+    if (!storage || typeof storage !== "object") return;
+    const setItem = storage.setItem;
+    if (typeof setItem !== "function") return;
+    setItem.call(storage, VOICE_SETTINGS_KEY, JSON.stringify(normalizeVoiceSettings(next)));
   } catch {
     /* private mode may refuse */
   }
