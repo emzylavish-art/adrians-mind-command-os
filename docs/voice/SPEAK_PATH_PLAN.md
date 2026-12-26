@@ -6096,3 +6096,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/pytest -q` on `scripts/voice/probes/test_standalone_probes.py`, `test_whisper_loop_and_local_stt_probes.py`, `test_dry_construct_and_ws_probes.py`, `test_ws_acoustic_bargein_and_stress_probes.py`, `test_ws_remaining_bargein_and_resumption_probes.py`, and `test_ws_wire_switch_and_rapid_bargein_probes.py`: **81 passed** (0 failures, 5.54s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 412.8 ms, `pipecat_ws`: 10.6 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 51.3 ms).
 - **Honest scope note**: Cycle 735 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 58.9% < 90%; not pushed).
+
+### Cycle 736 — Harden Echo Probes Int Bounds, Path/Control-Char Guards & ERLE Sweep Numeric Conversion (2026-12-26)
+- **Changes**:
+  - `scripts/voice/probes/echo_doubletalk_reverb_probe.py`, `echo_fdaf_gate_probe.py`, `echo_level_gate_probe.py`, `echo_reverb_aware_gate_probe.py`:
+    - Bounded `_validate_int()` to `<= sys.maxsize` so huge integer parameters raise `ValueError` instead of overflowing downstream.
+    - Added `_has_control_chars()` and `_validate_path()`, rejecting non-string `raw`, `bytes` paths, empty/whitespace paths, and ASCII control characters / NUL in `_resolve_dump_path()`, `_load_dump()`, and `run_probe(..., out_path=...)`.
+    - In `echo_reverb_aware_gate_probe.py`, hardened `_parse_train_s()` to reject `bytes`/`bytearray`/`memoryview` and strings containing ASCII control characters / NUL.
+  - `scripts/voice/probes/echo_dump_corr_gate_sweep.py` & `echo_dump_erle_sweep.py`:
+    - Added `_has_control_chars()` and `_validate_path()` to harden `_resolve_dump_path()` and `_load_dump()`.
+    - In `echo_dump_erle_sweep.py`, wrapped `.astype(np.float64)` conversions in `_load_dump()` and `run()` with `try/except (TypeError, ValueError, OverflowError)` so huge ints or object arrays raise `ValueError`.
+  - Unit tests: Added `test_cycle736_echo_probes_maxsize_path_and_control_char_guards` in `scripts/voice/probes/test_echo_probes.py`.
+- **Tests & verification**:
+  - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_echo_probes.py`: **12 passed** (0 failures, 1.79s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 489.6 ms, `pipecat_ws`: 11.5 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 71.3 ms).
+- **Honest scope note**: Cycle 736 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 59.2% < 90%; not pushed).

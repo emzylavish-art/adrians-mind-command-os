@@ -42,11 +42,33 @@ def _as_float64_1d(val: Any, name: str) -> np.ndarray:
     return arr
 
 
+def _has_control_chars(text: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in text)
+
+
+def _validate_path(path: Any, name: str) -> Path:
+    if not isinstance(path, (str, os.PathLike)):
+        raise ValueError(f"{name} must be a path string or PathLike, got {type(path).__name__}")
+    raw = os.fspath(path)
+    if not isinstance(raw, str):
+        raise ValueError(f"{name} must be a str path, not {type(raw).__name__}")
+    if _has_control_chars(raw) or not raw.strip():
+        raise ValueError(f"{name} must be a non-empty path without control characters, got {raw!r}")
+    return Path(raw)
+
+
 def _resolve_dump_path(raw: str | None = None) -> str:
+    if raw is not None and not isinstance(raw, str):
+        raise ValueError(f"VS_ECHO_DUMP_PATH must be a string, got {type(raw).__name__}")
     val = os.environ.get("VS_ECHO_DUMP_PATH") if raw is None else raw
-    if val is None or not str(val).strip():
+    if val is None:
         return DEFAULT_DUMP
-    return str(val).strip()
+    if _has_control_chars(val):
+        raise ValueError(f"VS_ECHO_DUMP_PATH must not contain control characters, got {val!r}")
+    stripped = val.strip()
+    if not stripped:
+        return DEFAULT_DUMP
+    return stripped
 
 
 def _safe_norm(x: np.ndarray) -> float:
@@ -92,7 +114,7 @@ def _safe_residual_ratio(mf: np.ndarray, prev_r: np.ndarray) -> float:
 
 
 def _load_dump(path: str | Path = DEFAULT_DUMP) -> tuple[list[tuple[np.ndarray, np.ndarray]], np.ndarray, np.ndarray]:
-    p = Path(path)
+    p = _validate_path(path, "dump_path")
     if not p.is_file():
         raise FileNotFoundError(f"echo dump not found: {p}")
     try:

@@ -480,3 +480,73 @@ def test_cycle652_echo_probe_bounds_and_slice_guards(tmp_path: Path):
         rev_mod.wiener(mic5, ref5, 320, nfft=(1 << 20) + 1, hop=32, taps=32)
     with pytest.raises(ValueError, match="VS_PROBE_TRAIN_S"):
         rev_mod._parse_train_s([])  # type: ignore[arg-type]
+
+
+def test_cycle736_echo_probes_maxsize_path_and_control_char_guards(tmp_path: Path):
+    import sys
+
+    dt_mod = _load("echo_doubletalk_reverb_probe")
+    fdaf_mod = _load("echo_fdaf_gate_probe")
+    lvl_mod = _load("echo_level_gate_probe")
+    rev_mod = _load("echo_reverb_aware_gate_probe")
+    corr_mod = _load("echo_dump_corr_gate_sweep")
+    erle_mod = _load("echo_dump_erle_sweep")
+
+    huge = sys.maxsize + 1
+    for mod in (dt_mod, fdaf_mod, lvl_mod, rev_mod):
+        with pytest.raises(ValueError, match="sys.maxsize|" + str(sys.maxsize)):
+            mod._validate_int(huge, "frame_size", min_value=1)
+
+    for mod in (dt_mod, fdaf_mod, lvl_mod, rev_mod, corr_mod, erle_mod):
+        with pytest.raises(ValueError, match="string"):
+            mod._resolve_dump_path(123)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="control"):
+            mod._resolve_dump_path("/tmp/bad\x00.pkl")
+        with pytest.raises(ValueError, match="control"):
+            mod._resolve_dump_path("/tmp/bad\n.pkl")
+        with pytest.raises(ValueError, match="control|non-empty"):
+            mod._load_dump("/tmp/bad\x00.pkl")
+        with pytest.raises(ValueError, match="control|non-empty"):
+            mod._load_dump("   ")
+        with pytest.raises(ValueError, match="path"):
+            mod._load_dump(b"/tmp/bytes.pkl")  # type: ignore[arg-type]
+
+    # out_path validation in run_probe
+    valid_dump = tmp_path / "valid_dump.pkl"
+    rng = np.random.default_rng(7)
+    frames = [
+        (rng.normal(0, 500, size=320).astype(np.float64), rng.normal(0, 500, size=320).astype(np.float64))
+        for _ in range(10)
+    ]
+    with valid_dump.open("wb") as fh:
+        pickle.dump(frames, fh)
+
+    for mod in (dt_mod, fdaf_mod, lvl_mod, rev_mod):
+        kwargs: dict[str, object] = {"dump_path": valid_dump, "out_path": "bad\x00.json"}
+        if mod is rev_mod:
+            kwargs["train_s"] = 0.05
+        with pytest.raises(ValueError, match="control"):
+            mod.run_probe(**kwargs)  # type: ignore[arg-type]
+        kwargs["out_path"] = "   "
+        with pytest.raises(ValueError, match="non-empty"):
+            mod.run_probe(**kwargs)  # type: ignore[arg-type]
+
+    # _parse_train_s rejects control characters and bytes
+    with pytest.raises(ValueError, match="control"):
+        rev_mod._parse_train_s("4\n")
+    with pytest.raises(ValueError, match="VS_PROBE_TRAIN_S"):
+        rev_mod._parse_train_s(b"4")  # type: ignore[arg-type]
+
+    # echo_dump_erle_sweep wraps astype OverflowError/TypeError into ValueError
+    huge_dump = tmp_path / "huge_int_dump.pkl"
+    with huge_dump.open("wb") as fh:
+        pickle.dump([([10**400] * 320, [1.0] * 320)], fh)
+    with pytest.raises(ValueError, match="numeric"):
+        erle_mod._load_dump(huge_dump)
+
+    class _HugeOutGuard:
+        def process(self, m, r):
+            return np.array([10**400] * len(m), dtype=object)
+
+    with pytest.raises(ValueError, match="non-numeric"):
+        erle_mod.run(_HugeOutGuard(), [(np.ones(320), np.ones(320))])

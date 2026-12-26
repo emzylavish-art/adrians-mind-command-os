@@ -13,11 +13,33 @@ import numpy as np
 DEFAULT_DUMP = "/tmp/ecdbg.pkl"
 
 
+def _has_control_chars(text: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in text)
+
+
+def _validate_path(path: Any, name: str) -> Path:
+    if not isinstance(path, (str, os.PathLike)):
+        raise ValueError(f"{name} must be a path string or PathLike, got {type(path).__name__}")
+    raw = os.fspath(path)
+    if not isinstance(raw, str):
+        raise ValueError(f"{name} must be a str path, not {type(raw).__name__}")
+    if _has_control_chars(raw) or not raw.strip():
+        raise ValueError(f"{name} must be a non-empty path without control characters, got {raw!r}")
+    return Path(raw)
+
+
 def _resolve_dump_path(raw: str | None = None) -> str:
+    if raw is not None and not isinstance(raw, str):
+        raise ValueError(f"VS_ECHO_DUMP_PATH must be a string, got {type(raw).__name__}")
     val = os.environ.get("VS_ECHO_DUMP_PATH") if raw is None else raw
-    if val is None or not str(val).strip():
+    if val is None:
         return DEFAULT_DUMP
-    return str(val).strip()
+    if _has_control_chars(val):
+        raise ValueError(f"VS_ECHO_DUMP_PATH must not contain control characters, got {val!r}")
+    stripped = val.strip()
+    if not stripped:
+        return DEFAULT_DUMP
+    return stripped
 
 
 def _safe_norm(x: np.ndarray) -> float:
@@ -53,7 +75,7 @@ def _safe_residual_ratio(mf: np.ndarray, prev_r: np.ndarray) -> float:
 
 
 def _load_dump(path: str | Path = DEFAULT_DUMP) -> list[tuple[np.ndarray, np.ndarray]]:
-    p = Path(path)
+    p = _validate_path(path, "dump_path")
     if not p.is_file():
         raise FileNotFoundError(f"echo dump not found: {p}")
     try:
@@ -75,7 +97,12 @@ def _load_dump(path: str | Path = DEFAULT_DUMP) -> list[tuple[np.ndarray, np.nda
             raise ValueError(f"dump entry {idx} must be numeric, not bool")
         if m.size == 0 or r.size == 0 or m.size != r.size:
             raise ValueError(f"dump entry {idx} has invalid mic/ref lengths: {m.size}, {r.size}")
-        if not np.all(np.isfinite(m.astype(np.float64))) or not np.all(np.isfinite(r.astype(np.float64))):
+        try:
+            mf = m.astype(np.float64).ravel()
+            rf = r.astype(np.float64).ravel()
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"dump entry {idx} must be numeric: {exc}") from exc
+        if not np.all(np.isfinite(mf)) or not np.all(np.isfinite(rf)):
             raise ValueError(f"dump entry {idx} contains non-finite samples")
         frames.append((m, r))
     return frames
@@ -103,8 +130,11 @@ def run(g: Any, frames: Sequence[tuple[np.ndarray, np.ndarray]]) -> str:
         r_raw = np.asarray(r)
         if m_raw.dtype == np.bool_ or r_raw.dtype == np.bool_:
             raise ValueError(f"frame {n} must be numeric, not bool")
-        mf = m_raw.astype(np.float64).ravel()
-        rf = r_raw.astype(np.float64).ravel()
+        try:
+            mf = m_raw.astype(np.float64).ravel()
+            rf = r_raw.astype(np.float64).ravel()
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"frame {n} must be numeric: {exc}") from exc
         if mf.size == 0 or rf.size != mf.size or not np.all(np.isfinite(mf)) or not np.all(np.isfinite(rf)):
             raise ValueError(f"frame {n} has invalid or non-finite mic/ref samples")
         e_out = process(m, r)
@@ -113,7 +143,10 @@ def run(g: Any, frames: Sequence[tuple[np.ndarray, np.ndarray]]) -> str:
         e_raw = np.asarray(e_out)
         if e_raw.dtype == np.bool_:
             raise ValueError(f"echo guard returned bool output at frame {n}")
-        e = e_raw.astype(np.float64).ravel()
+        try:
+            e = e_raw.astype(np.float64).ravel()
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"echo guard returned non-numeric output at frame {n}: {exc}") from exc
         if e.size != mf.size or not np.all(np.isfinite(e)):
             raise ValueError(f"echo guard returned invalid output at frame {n}")
         if n >= 3:

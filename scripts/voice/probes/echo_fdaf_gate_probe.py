@@ -10,6 +10,7 @@ import json
 import math
 import os
 import pickle
+import sys
 import time
 from pathlib import Path
 from typing import Any, Sequence
@@ -39,8 +40,8 @@ def _validate_finite(val: Any, name: str) -> float:
 
 
 def _validate_int(val: Any, name: str, *, min_value: int) -> int:
-    if isinstance(val, bool) or not isinstance(val, int) or val < min_value:
-        raise ValueError(f"{name} must be an int >= {min_value}, got {val!r}")
+    if isinstance(val, bool) or not isinstance(val, int) or val < min_value or val > sys.maxsize:
+        raise ValueError(f"{name} must be an int in [{min_value}, {sys.maxsize}], got {val!r}")
     return val
 
 
@@ -59,11 +60,33 @@ def _as_float64_1d(val: Any, name: str) -> np.ndarray:
     return arr
 
 
+def _has_control_chars(text: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in text)
+
+
+def _validate_path(path: Any, name: str) -> Path:
+    if not isinstance(path, (str, os.PathLike)):
+        raise ValueError(f"{name} must be a path string or PathLike, got {type(path).__name__}")
+    raw = os.fspath(path)
+    if not isinstance(raw, str):
+        raise ValueError(f"{name} must be a str path, not {type(raw).__name__}")
+    if _has_control_chars(raw) or not raw.strip():
+        raise ValueError(f"{name} must be a non-empty path without control characters, got {raw!r}")
+    return Path(raw)
+
+
 def _resolve_dump_path(raw: str | None = None) -> str:
+    if raw is not None and not isinstance(raw, str):
+        raise ValueError(f"VS_ECHO_DUMP_PATH must be a string, got {type(raw).__name__}")
     val = os.environ.get("VS_ECHO_DUMP_PATH") if raw is None else raw
-    if val is None or not str(val).strip():
+    if val is None:
         return DEFAULT_DUMP
-    return str(val).strip()
+    if _has_control_chars(val):
+        raise ValueError(f"VS_ECHO_DUMP_PATH must not contain control characters, got {val!r}")
+    stripped = val.strip()
+    if not stripped:
+        return DEFAULT_DUMP
+    return stripped
 
 
 def _safe_norm(x: np.ndarray) -> float:
@@ -89,7 +112,7 @@ def _safe_corr(a: np.ndarray, b: np.ndarray) -> float:
 
 
 def _load_dump(path: str | Path = DEFAULT_DUMP) -> tuple[np.ndarray, np.ndarray]:
-    p = Path(path)
+    p = _validate_path(path, "dump_path")
     if not p.is_file():
         raise FileNotFoundError(f"echo dump not found: {p}")
     try:
@@ -257,7 +280,7 @@ def run_probe(dump_path: str | Path = DEFAULT_DUMP, out_path: str | Path | None 
                     print(row, flush=True)
     if out_path is not None:
         payload = json.dumps(out, indent=1, allow_nan=False)
-        dest = Path(out_path)
+        dest = _validate_path(out_path, "out_path")
         dest.parent.mkdir(parents=True, exist_ok=True)
         with dest.open("w", encoding="utf-8") as fh:
             fh.write(payload)
