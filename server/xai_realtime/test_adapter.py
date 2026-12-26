@@ -624,3 +624,74 @@ def test_cycle714_adapter_bounds_and_whitespace_audio_delta_guards():
     a.on_server_message({"type": STT_FINAL_T, "transcript": f"  {huge}  "})
     assert ev[-1]["type"] == "stt.final"
     assert len(ev[-1]["text"]) == _MAX_TEXT_CHARS
+
+
+def test_cycle724_control_char_ids_malformed_done_and_untagged_emit_cleanup():
+    from adapter import _MAX_UTTERANCE_ID_CHARS
+
+    a, ev, c = _mk()
+
+    # 1. Control-char response_id falls back to valid nested response.id, or synthetic utt-<seq>
+    a.on_server_message({
+        "type": "response.output_audio.delta",
+        "delta": "AAA=",
+        "response_id": "bad\x00id",
+        "response": {"id": "resp-clean"},
+    })
+    assert a.utterance_id == "resp-clean"
+
+    # Control-char bargein tts_utterance_id is counted as stale without cutting active utterance
+    assert a.on_speak_event({"type": "bargein", "tts_utterance_id": "resp-clean\n"}) == []
+    assert a.on_speak_event({"type": "bargein", "tts_utterance_id": "resp-clean\x00"}) == []
+    assert a.stale_bargeins == 2
+    assert a.utterance_id == "resp-clean"
+
+    # 2. Malformed explicit response_id / response.id on response.done / response.cancelled
+    # must NOT act as an untagged wildcard and kill an active utterance
+    ev.clear()
+    oversized = "r" * (_MAX_UTTERANCE_ID_CHARS + 10)
+    a.on_server_message({"type": "response.done", "response_id": oversized})
+    a.on_server_message({"type": "response.done", "response_id": "bad\r\nid"})
+    a.on_server_message({"type": "response.cancelled", "response": {"id": "bad\x1bid"}})
+    a.on_server_message({"type": "response.done", "response_id": "   "})
+    a.on_server_message({"type": "response.done", "response_id": 42})
+    assert a.utterance_id == "resp-clean"
+    assert ev == []
+
+    # Both top-level and nested control-char IDs on audio delta fall back to synthetic utt-<seq>
+    a.on_server_message({"type": "response.done", "response_id": "resp-clean"})
+    assert a.utterance_id is None
+    a.on_server_message({
+        "type": "response.output_audio.delta",
+        "delta": "BBB=",
+        "response_id": "ctrl\x07id",
+        "response": {"id": "ctrl\x7fid"},
+    })
+    assert a.utterance_id == "utt-2"
+
+    # 3. Untagged response.done clears turn state BEFORE calling emit(tts.end) so an emit() error
+    # cannot leak stale speech_end_ms / _await_first_audio / _cancelled_response_id
+    ev2: list[dict] = []
+    fail_end = [False]
+
+    def flaky_emit(e: dict) -> None:
+        if fail_end[0] and e.get("type") == "tts.end":
+            raise RuntimeError("emit failed on untagged done")
+        ev2.append(e)
+
+    b = XaiRealtimeAdapter(emit=flaky_emit, clock_ms=c)
+    b.on_server_message({"type": "input_audio_buffer.speech_stopped"})
+    b.on_server_message({"type": "response.output_audio.delta", "delta": "CCC="})
+    assert b.utterance_id == "utt-1"
+    assert b.speech_end_ms is not None
+    b._cancelled_response_id = "stale-prev"
+    fail_end[0] = True
+    try:
+        b.on_server_message({"type": "response.done"})
+        assert False, "expected RuntimeError from flaky_emit"
+    except RuntimeError:
+        pass
+    assert b.utterance_id is None
+    assert b.speech_end_ms is None
+    assert b._await_first_audio is False
+    assert b._cancelled_response_id is None

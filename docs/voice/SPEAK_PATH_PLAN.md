@@ -5893,3 +5893,16 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/pytest -q server/speak_state/`: **57 passed** (0 failures, 0.91s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 412.2 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 48.1 ms).
 - **Honest scope note**: Cycle 723 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 56.6% < 90%; not pushed).
+
+### Cycle 724 (20261226T080914Z) — Harden `server/xai_realtime/adapter.py` Control-Char IDs, Malformed `response.done`, & Untagged Emit Cleanup
+- **Changes**:
+  - `server/xai_realtime/adapter.py`:
+    - Added `_has_control_chars()` rejecting ASCII control characters / NUL (`ord < 32` or `ord == 127`) in `_extract_response_id()` (both top-level `response_id` and nested `response.id`, falling back to valid nested ID or synthetic `utt-<seq>`) and in `on_speak_event()` for `bargein.tts_utterance_id` (counting as `stale_bargeins`).
+    - Added `_has_explicit_response_id()` so a `response.done` / `response.cancelled` message carrying a malformed explicit `response_id` or `response.id` (oversized, control characters, whitespace-only, or non-string) is ignored instead of falling into the untagged wildcard branch and terminating an unrelated active utterance.
+    - Reordered untagged `response.done` / `response.cancelled` cleanup so `speech_end_ms`, `_await_first_audio`, and `_cancelled_response_id` are cleared before calling `_end_utterance()`, preventing stale turn state leakage if `emit(tts.end)` raises.
+  - Unit tests: Added `test_cycle724_control_char_ids_malformed_done_and_untagged_emit_cleanup` in `server/xai_realtime/test_adapter.py`.
+- **Tests & verification**:
+  - `server/pipecat/.venv/bin/pytest -q server/xai_realtime/`: **21 passed** (0 failures, 0.29s).
+  - `server/pipecat/.venv/bin/pytest -q server/speak_state/`: **57 passed** (0 failures, 0.81s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 405.5 ms, `pipecat_ws`: 10.7 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 48.9 ms).
+- **Honest scope note**: Cycle 724 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 56.8% < 90%; not pushed).

@@ -52,16 +52,27 @@ def _is_finite_number(value: Any) -> bool:
     return _to_finite_float(value) is not None
 
 
+def _has_control_chars(value: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+
+
+def _has_explicit_response_id(msg: dict[str, Any]) -> bool:
+    if msg.get("response_id") is not None:
+        return True
+    resp = msg.get("response")
+    return isinstance(resp, dict) and resp.get("id") is not None
+
+
 def _extract_response_id(msg: dict[str, Any]) -> Optional[str]:
     raw_rid = msg.get("response_id")
-    if isinstance(raw_rid, str):
+    if isinstance(raw_rid, str) and not _has_control_chars(raw_rid):
         stripped = raw_rid.strip()
         if stripped and len(stripped) <= _MAX_UTTERANCE_ID_CHARS:
             return stripped
     resp = msg.get("response")
     if isinstance(resp, dict):
         nested = resp.get("id")
-        if isinstance(nested, str):
+        if isinstance(nested, str) and not _has_control_chars(nested):
             stripped = nested.strip()
             if stripped and len(stripped) <= _MAX_UTTERANCE_ID_CHARS:
                 return stripped
@@ -297,11 +308,11 @@ class XaiRealtimeAdapter:
                     self._forget_cancelled(rid)
                     self._cancelled_response_id = None
                     self._end_utterance()
-            else:
-                self._end_utterance()
+            elif not _has_explicit_response_id(msg):
                 self.speech_end_ms = None
                 self._await_first_audio = False
                 self._cancelled_response_id = None
+                self._end_utterance()
         return out
 
     def on_speak_event(self, event: dict[str, Any]) -> list[dict[str, Any]]:
@@ -330,6 +341,7 @@ class XaiRealtimeAdapter:
         if target is not None:
             if (
                 not isinstance(target, str)
+                or _has_control_chars(target)
                 or len(target.strip()) > _MAX_UTTERANCE_ID_CHARS
                 or target.strip() != self.utterance_id
             ):
