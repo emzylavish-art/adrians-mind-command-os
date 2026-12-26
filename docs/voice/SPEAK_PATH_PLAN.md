@@ -5402,3 +5402,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test --test-name-pattern="(transport-selector storage & helpers|^VoiceTransportController$|fallback & occupancy hygiene|useLiveVoiceSession)" src/lib/mind/voice-live/transport-selector.test.ts src/lib/mind/voice-live/use-live-voice-session.test.ts`: **25 passed** (4 suites, 0 failures, 0.19 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 393.5 ms, `pipecat_ws`: 10.3 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 45.7 ms).
 - **Honest scope note**: Cycle 694 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 51.3% < 90%; not pushed).
+
+### Cycle 695 — Harden SharedAudioOutput & RealtimeVoiceSession Hostile-Getter, Re-Entrant Teardown & Handshake Guards (2026-12-26)
+- **Changes**:
+  - **SharedAudioOutput (`src/lib/mind/voice/audio-output.ts`)**:
+    - Added `safeReadCtxState()` and guarded `normalizeSampleRate()` against hostile `AudioContext.state` / `format.sampleRate` getters.
+    - Isolated `source.onended = null`, `source.stop()`, and `source.disconnect()` in separate `try/catch` blocks via `safeClearAndStopSource()` across `stop()`, `clearDeadContextState()`, and `playPcm16()` `settle()` so a throwing setter never skips stopping, disconnecting, or resolving active sources (and avoids double-disconnecting tracked sources).
+    - Added `this.ctx !== ctx` check after `await ctx.resume()` in `playPcm16()` so an AudioContext disposed or replaced during resume never schedules stale audio.
+    - Wrapped `audio.onended = null; audio.onerror = null;` in `try/catch` inside `playMpegBase64()` `finish()` so hostile setters never skip `URL.revokeObjectURL()` or hang the promise, and cleared `this.htmlFinish` before invoking `finish(false)` in `stopHtmlAudio()` to prevent re-entrant double-settle.
+  - **RealtimeVoiceSession (`src/lib/mind/voice/realtime-session.ts`)**:
+    - Hardened constructor against nullish/non-object `handlers`/`output`, non-function `socketFactory`, and hostile `options.voice` getters; added `Buffer` fallback in `bufferToBase64()`.
+    - Guarded `connect()` against re-entrant `close()`/`connect()` inside `onStatus("connecting")` and `socketFactory()`, validated the returned socket before attaching listeners, wrapped `ws.removeEventListener` in `cleanupHandshake()` in `try/catch`, and scoped `failHandshake()`'s `this.open = false` to the current/matching socket so a stale failure cannot clobber a newer active session.
+    - Guarded post-callback `onStatus()` emissions across `connect()`, `onMessage()` (`speech_started`, `transcription.completed`, `response.cancelled`/`canceled`, `response.done`), and `speakText()` with `this.open` so re-entrant `close()` inside a handler never has `"closed"` overwritten by `"listening"`/`"processing"`/`"speaking"`.
+    - Wrapped `processor.onaudioprocess = null` in `startCapture()`'s catch block, skipped `startLevelPump()` if `onStatus("listening")` stopped capture, and guarded `requestAnimationFrame`/`cancelAnimationFrame` calls in `safeScheduleRaf()` and `stopCapture()`.
+- **Tests & verification**:
+  - Added 5 Cycle 695 unit tests across `src/lib/mind/voice/audio-output.test.ts` and `src/lib/mind/voice/realtime-session.test.ts`.
+  - `node --test src/lib/mind/voice/audio-output.test.ts src/lib/mind/voice/realtime-session.test.ts`: **36 passed** (2 suites, 0 failures, 0.62 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 651.5 ms, `pipecat_ws`: 17.2 ms, `whisper_loop`: 2.9 ms, `xai_realtime`: 0.8 ms, `whisper_loop_fast`: 240.2 ms).
+- **Honest scope note**: Cycle 695 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 51.6% < 90%; not pushed).

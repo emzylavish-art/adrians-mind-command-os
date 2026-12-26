@@ -109,9 +109,21 @@ function floatTo16BitPCM(input: Float32Array): ArrayBuffer {
 
 function bufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]!);
-  return btoa(binary);
+  if (typeof btoa === "function") {
+    let binary = "";
+    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]!);
+    return btoa(binary);
+  }
+  return Buffer.from(bytes).toString("base64");
+}
+
+function safeScheduleRaf(cb: () => void): number {
+  if (typeof requestAnimationFrame !== "function") return 0;
+  try {
+    return requestAnimationFrame(cb);
+  } catch {
+    return 0;
+  }
 }
 
 /**
@@ -148,10 +160,16 @@ export class RealtimeVoiceSession {
     socketFactory: RealtimeSocketFactory = defaultSocketFactory,
     options: RealtimeSessionOptions = {},
   ) {
-    this.handlers = handlers ?? {};
-    this.output = output;
-    this.socketFactory = socketFactory;
-    this.voiceId = resolveXaiVoiceId(options?.voice);
+    this.handlers = handlers && typeof handlers === "object" ? handlers : {};
+    this.output = output && typeof output === "object" ? output : sharedAudioOutput;
+    this.socketFactory = typeof socketFactory === "function" ? socketFactory : defaultSocketFactory;
+    let rawVoice: unknown;
+    try {
+      rawVoice = options && typeof options === "object" ? options.voice : undefined;
+    } catch {
+      rawVoice = undefined;
+    }
+    this.voiceId = resolveXaiVoiceId(rawVoice);
   }
 
   setVoice(voice: string) {
@@ -203,14 +221,35 @@ export class RealtimeVoiceSession {
 
     this.intentionalClose = false;
     safeCall(() => this.handlers.onStatus?.("connecting"));
+    if (this.connectToken !== myToken || this.intentionalClose) {
+      throw new Error("Voice realtime session closed.");
+    }
     let ws: WsLike;
     try {
       ws = this.socketFactory(REALTIME_ENDPOINT, [`xai-client-secret.${secret}`]);
     } catch (err) {
-      this.ws = null;
-      this.open = false;
-      safeCall(() => this.handlers.onStatus?.("closed"));
+      if (this.connectToken === myToken) {
+        this.ws = null;
+        this.open = false;
+        safeCall(() => this.handlers.onStatus?.("closed"));
+      }
       throw err;
+    }
+    if (!ws || typeof ws !== "object" || typeof ws.addEventListener !== "function") {
+      if (this.connectToken === myToken) {
+        this.ws = null;
+        this.open = false;
+        safeCall(() => this.handlers.onStatus?.("closed"));
+      }
+      throw new Error("Voice realtime socket factory returned an invalid socket.");
+    }
+    if (this.connectToken !== myToken || this.intentionalClose) {
+      try {
+        ws.close?.();
+      } catch {
+        /* ignore */
+      }
+      throw new Error("Voice realtime session closed.");
     }
     this.ws = ws;
     await new Promise<void>((resolve, reject) => {
@@ -230,8 +269,12 @@ export class RealtimeVoiceSession {
       };
       const cleanupHandshake = () => {
         clearTimeout(timer);
-        ws.removeEventListener?.("open", onOpen);
-        ws.removeEventListener?.("error", onError);
+        try {
+          ws.removeEventListener?.("open", onOpen);
+          ws.removeEventListener?.("error", onError);
+        } catch {
+          /* ignore */
+        }
         if (this.pendingConnectReject === abortPending) {
           this.pendingConnectReject = null;
         }
@@ -242,8 +285,12 @@ export class RealtimeVoiceSession {
         cleanupHandshake();
         detachAll();
         const isCurrent = this.connectToken === myToken;
-        if (this.ws === ws) this.ws = null;
-        this.open = false;
+        if (this.ws === ws) {
+          this.ws = null;
+          this.open = false;
+        } else if (isCurrent) {
+          this.open = false;
+        }
         if (closeSocket) {
           try {
             ws.close();
@@ -320,7 +367,9 @@ export class RealtimeVoiceSession {
         },
       },
     });
-    safeCall(() => this.handlers.onStatus?.("listening"));
+    if (this.connectToken === myToken && this.open && this.ws === ws) {
+      safeCall(() => this.handlers.onStatus?.("listening"));
+    }
   }
 
   private send(payload: unknown) {
@@ -363,7 +412,7 @@ export class RealtimeVoiceSession {
     if (type === "input_audio_buffer.speech_started") {
       this.interruptPlayback();
       safeCall(() => this.handlers.onSpeechStarted?.());
-      safeCall(() => this.handlers.onStatus?.("listening"));
+      if (this.open) safeCall(() => this.handlers.onStatus?.("listening"));
       return;
     }
     if (
@@ -388,7 +437,7 @@ export class RealtimeVoiceSession {
         // Final replaces any interim partial in the UI.
         safeCall(() => this.handlers.onPartialTranscript?.(text));
         safeCall(() => this.handlers.onTranscript?.(text));
-        safeCall(() => this.handlers.onStatus?.("processing"));
+        if (this.open) safeCall(() => this.handlers.onStatus?.("processing"));
       }
       return;
     }
@@ -414,11 +463,11 @@ export class RealtimeVoiceSession {
       } catch {
         /* ignore local interrupt errors on server cancel */
       }
-      safeCall(() => this.handlers.onStatus?.(this.capturing ? "listening" : "idle"));
+      if (this.open) safeCall(() => this.handlers.onStatus?.(this.capturing ? "listening" : "idle"));
       return;
     }
     if (type === "response.done") {
-      safeCall(() => this.handlers.onStatus?.(this.capturing ? "listening" : "idle"));
+      if (this.open) safeCall(() => this.handlers.onStatus?.(this.capturing ? "listening" : "idle"));
     }
   }
 
@@ -504,9 +553,17 @@ export class RealtimeVoiceSession {
       this.startingCapture = false;
       this.capturing = true;
       safeCall(() => this.handlers.onStatus?.("listening"));
-      this.startLevelPump(myCaptureToken);
+      if (this.captureToken === myCaptureToken && this.capturing) {
+        this.startLevelPump(myCaptureToken);
+      }
     } catch (err) {
-      if (processor) processor.onaudioprocess = null;
+      if (processor) {
+        try {
+          processor.onaudioprocess = null;
+        } catch {
+          /* ignore */
+        }
+      }
       safeDisconnect(processor);
       safeDisconnect(analyser);
       safeDisconnect(source);
@@ -526,7 +583,7 @@ export class RealtimeVoiceSession {
       if (this.muted) {
         safeCall(() => this.handlers.onLevel?.(0));
         if (this.captureToken === myCaptureToken && this.capturing && this.analyser) {
-          this.levelRaf = requestAnimationFrame(tick);
+          this.levelRaf = safeScheduleRaf(tick);
         }
         return;
       }
@@ -540,17 +597,23 @@ export class RealtimeVoiceSession {
         safeCall(() => this.handlers.onLevel?.(0));
       }
       if (this.captureToken === myCaptureToken && this.capturing && this.analyser) {
-        this.levelRaf = requestAnimationFrame(tick);
+        this.levelRaf = safeScheduleRaf(tick);
       }
     };
-    if (typeof requestAnimationFrame === "function") this.levelRaf = requestAnimationFrame(tick);
+    this.levelRaf = safeScheduleRaf(tick);
   }
 
   stopCapture() {
     this.captureToken++;
     this.startingCapture = false;
     this.capturing = false;
-    if (this.levelRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(this.levelRaf);
+    if (this.levelRaf && typeof cancelAnimationFrame === "function") {
+      try {
+        cancelAnimationFrame(this.levelRaf);
+      } catch {
+        /* ignore */
+      }
+    }
     this.levelRaf = 0;
     const processor = this.processor;
     const analyser = this.analyser;
@@ -595,7 +658,7 @@ export class RealtimeVoiceSession {
         content: [{ type: "output_text", text: trimmed.slice(0, 500) }],
       },
     });
-    safeCall(() => this.handlers.onStatus?.("speaking"));
+    if (this.open) safeCall(() => this.handlers.onStatus?.("speaking"));
   }
 
   close() {

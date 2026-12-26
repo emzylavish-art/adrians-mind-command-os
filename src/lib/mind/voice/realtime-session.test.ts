@@ -820,4 +820,220 @@ describe("RealtimeVoiceSession", () => {
       else delete (globalThis as Record<string, unknown>).cancelAnimationFrame;
     }
   });
+
+  it("connect() aborts before socketFactory if onStatus('connecting') closes session, and rejects invalid sockets (cycle 695)", async () => {
+    let factoryCalls = 0;
+    const statuses: string[] = [];
+    const session = new RealtimeVoiceSession(
+      {
+        onStatus: (s) => {
+          statuses.push(s);
+          if (s === "connecting") session.close();
+        },
+      },
+      new SharedAudioOutput(),
+      () => {
+        factoryCalls++;
+        return new FakeSocket();
+      },
+    );
+    await assert.rejects(() => session.connect("ephemeral-test"), /closed/i);
+    assert.equal(factoryCalls, 0);
+    assert.equal(session.isOpen, false);
+
+    // Invalid socket returned by factory rejects cleanly without throwing TypeError
+    const badStatuses: string[] = [];
+    const badSession = new RealtimeVoiceSession(
+      { onStatus: (s) => badStatuses.push(s) },
+      new SharedAudioOutput(),
+      (() => null) as unknown as RealtimeSocketFactory,
+      {
+        get voice(): string {
+          throw new Error("hostile voice getter");
+        },
+      },
+    );
+    await assert.rejects(() => badSession.connect("ephemeral-test"), /invalid socket/i);
+    assert.equal(badSession.isOpen, false);
+    assert.equal(badStatuses[badStatuses.length - 1], "closed");
+  });
+
+  it("connect() tolerates throwing removeEventListener in cleanupHandshake and does not overwrite 'closed' after re-entrant close in callbacks (cycle 695)", async () => {
+    const statuses: string[] = [];
+    let wsRef: FakeSocket | null = null;
+    const session = new RealtimeVoiceSession(
+      {
+        onStatus: (s) => statuses.push(s),
+        onSpeechStarted: () => session.close(),
+      },
+      new SharedAudioOutput(),
+      () => {
+        const ws = new FakeSocket();
+        ws.removeEventListener = () => {
+          throw new Error("removeEventListener boom");
+        };
+        wsRef = ws;
+        queueMicrotask(() => ws.openNow());
+        return ws;
+      },
+    );
+    await session.connect("ephemeral-test");
+    assert.equal(session.isOpen, true);
+
+    // Re-entrant close inside onSpeechStarted must not emit "listening" after "closed"
+    wsRef!.emitMessage({ type: "input_audio_buffer.speech_started" });
+    assert.equal(session.isOpen, false);
+    assert.equal(statuses[statuses.length - 1], "closed");
+
+    // Re-entrant close inside onTranscript must not emit "processing" after "closed"
+    const statuses2: string[] = [];
+    let wsRef2: FakeSocket | null = null;
+    const session2 = new RealtimeVoiceSession(
+      {
+        onStatus: (s) => statuses2.push(s),
+        onTranscript: () => session2.close(),
+      },
+      new SharedAudioOutput(),
+      () => {
+        const ws = new FakeSocket();
+        wsRef2 = ws;
+        queueMicrotask(() => ws.openNow());
+        return ws;
+      },
+    );
+    await session2.connect("ephemeral-test");
+    wsRef2!.emitMessage({
+      type: "conversation.item.input_audio_transcription.completed",
+      transcript: "hello",
+    });
+    assert.equal(session2.isOpen, false);
+    assert.equal(statuses2[statuses2.length - 1], "closed");
+  });
+
+  it("startCapture() cleans up media & AudioContext even when processor.onaudioprocess setter throws in catch, and skips RAF if onStatus closes session (cycle 695)", async () => {
+    const prevNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    const prevAudio = Object.getOwnPropertyDescriptor(globalThis, "AudioContext");
+    const prevRaf = Object.getOwnPropertyDescriptor(globalThis, "requestAnimationFrame");
+    const prevCancelRaf = Object.getOwnPropertyDescriptor(globalThis, "cancelAnimationFrame");
+    let trackStopped = false;
+    let ctxClosed = false;
+    let rafCalls = 0;
+
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: {
+        mediaDevices: {
+          getUserMedia: async () => ({
+            getTracks: () => [{ stop: () => { trackStopped = true; } }],
+          }),
+        },
+      },
+    });
+    Object.defineProperty(globalThis, "requestAnimationFrame", {
+      configurable: true,
+      value: () => ++rafCalls,
+    });
+    Object.defineProperty(globalThis, "cancelAnimationFrame", {
+      configurable: true,
+      value: () => {},
+    });
+
+    // Case 1: connect() throws after processor created, and processor.onaudioprocess = null throws
+    Object.defineProperty(globalThis, "AudioContext", {
+      configurable: true,
+      value: class {
+        state = "running";
+        destination = {};
+        createMediaStreamSource() {
+          return { connect() {}, disconnect() {} };
+        }
+        createAnalyser() {
+          return { fftSize: 2048, disconnect() {}, getByteTimeDomainData() {} };
+        }
+        createScriptProcessor() {
+          return {
+            set onaudioprocess(v: unknown) {
+              if (v === null) throw new Error("hostile onaudioprocess setter");
+            },
+            connect() {
+              throw new Error("processor connect boom");
+            },
+            disconnect() {},
+          };
+        }
+        close() {
+          ctxClosed = true;
+          return Promise.resolve();
+        }
+      },
+    });
+
+    try {
+      const session = new RealtimeVoiceSession(
+        {},
+        new SharedAudioOutput(),
+        () => {
+          const ws = new FakeSocket();
+          queueMicrotask(() => ws.openNow());
+          return ws;
+        },
+      );
+      await session.connect("ephemeral-test");
+      await assert.rejects(() => session.startCapture(), /processor connect boom/);
+      assert.equal(trackStopped, true, "mic track must be stopped even if onaudioprocess setter throws");
+      assert.equal(ctxClosed, true, "AudioContext must be closed even if onaudioprocess setter throws");
+      session.close();
+
+      // Case 2: onStatus('listening') during startCapture calls stopCapture -> no RAF scheduled
+      Object.defineProperty(globalThis, "AudioContext", {
+        configurable: true,
+        value: class {
+          state = "running";
+          destination = {};
+          createMediaStreamSource() {
+            return { connect() {}, disconnect() {} };
+          }
+          createAnalyser() {
+            return { fftSize: 2048, disconnect() {}, getByteTimeDomainData() {} };
+          }
+          createScriptProcessor() {
+            return { onaudioprocess: null, connect() {}, disconnect() {} };
+          }
+          close() {
+            return Promise.resolve();
+          }
+        },
+      });
+      let listeningCount = 0;
+      const session2 = new RealtimeVoiceSession(
+        {
+          onStatus: (s) => {
+            if (s === "listening") {
+              listeningCount++;
+              if (listeningCount === 2) session2.stopCapture();
+            }
+          },
+        },
+        new SharedAudioOutput(),
+        () => {
+          const ws = new FakeSocket();
+          queueMicrotask(() => ws.openNow());
+          return ws;
+        },
+      );
+      await session2.connect("ephemeral-test");
+      await session2.startCapture();
+      assert.equal(rafCalls, 0, "must not schedule RAF if onStatus('listening') stopped capture");
+      session2.close();
+    } finally {
+      if (prevNav) Object.defineProperty(globalThis, "navigator", prevNav);
+      else delete (globalThis as Record<string, unknown>).navigator;
+      if (prevAudio) Object.defineProperty(globalThis, "AudioContext", prevAudio);
+      else delete (globalThis as Record<string, unknown>).AudioContext;
+      if (prevRaf) Object.defineProperty(globalThis, "requestAnimationFrame", prevRaf);
+      else delete (globalThis as Record<string, unknown>).requestAnimationFrame;
+      if (prevCancelRaf) Object.defineProperty(globalThis, "cancelAnimationFrame", prevCancelRaf);
+      else delete (globalThis as Record<string, unknown>).cancelAnimationFrame;
+    }
+  });
 });

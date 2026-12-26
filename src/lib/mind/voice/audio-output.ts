@@ -30,9 +30,45 @@ function decodeBase64(b64: string): Uint8Array {
 }
 
 function normalizeSampleRate(format?: PcmFormat | null): number {
-  const raw = format && typeof format === "object" ? format.sampleRate : 24000;
-  if (!Number.isFinite(raw) || raw <= 0) return 24000;
+  let raw: unknown = 24000;
+  if (format && typeof format === "object") {
+    try {
+      raw = format.sampleRate;
+    } catch {
+      raw = 24000;
+    }
+  }
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) return 24000;
   return Math.min(MAX_SAMPLE_RATE, Math.max(MIN_SAMPLE_RATE, Math.round(raw)));
+}
+
+function safeReadCtxState(ctx: AudioContext | null): string {
+  if (!ctx) return "closed";
+  try {
+    return typeof ctx.state === "string" ? ctx.state : "closed";
+  } catch {
+    return "closed";
+  }
+}
+
+function safeClearAndStopSource(source: AudioBufferSourceNode, disconnect: boolean) {
+  try {
+    source.onended = null;
+  } catch {
+    /* ignore hostile setter */
+  }
+  try {
+    source.stop();
+  } catch {
+    /* already stopped */
+  }
+  if (disconnect) {
+    try {
+      source.disconnect?.();
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 export class SharedAudioOutput {
@@ -70,19 +106,10 @@ export class SharedAudioOutput {
     const staleSources = [...this.sources];
     this.sources = [];
     const finishers = [...this.sourceFinishers.values()];
+    const tracked = new Set(this.sourceFinishers.keys());
     this.sourceFinishers.clear();
     for (const source of staleSources) {
-      try {
-        source.onended = null;
-        source.stop();
-      } catch {
-        /* already stopped */
-      }
-      try {
-        source.disconnect?.();
-      } catch {
-        /* ignore */
-      }
+      safeClearAndStopSource(source, !tracked.has(source));
     }
     this.playing = Boolean(this.htmlAudio);
     for (const finish of finishers) {
@@ -91,7 +118,7 @@ export class SharedAudioOutput {
   }
 
   private ensureCtx(sampleRate: number) {
-    if (this.ctx && this.ctx.state !== "closed") return this.ctx;
+    if (this.ctx && safeReadCtxState(this.ctx) !== "closed") return this.ctx;
     if (this.ctx) {
       this.clearDeadContextState();
     }
@@ -111,14 +138,10 @@ export class SharedAudioOutput {
     const activeSources = [...this.sources];
     this.sources = [];
     const finishers = [...this.sourceFinishers.values()];
+    const tracked = new Set(this.sourceFinishers.keys());
     this.sourceFinishers.clear();
     for (const source of activeSources) {
-      try {
-        source.onended = null;
-        source.stop();
-      } catch {
-        /* already stopped */
-      }
+      safeClearAndStopSource(source, !tracked.has(source));
     }
     for (const finish of finishers) {
       finish();
@@ -140,14 +163,14 @@ export class SharedAudioOutput {
     const sampleRate = normalizeSampleRate(format);
     const ctx = this.ensureCtx(sampleRate);
     const myGen = this.generation;
-    if (ctx.state === "suspended" && typeof ctx.resume === "function") {
+    if (safeReadCtxState(ctx) === "suspended" && typeof ctx.resume === "function") {
       try {
         await ctx.resume();
       } catch {
         /* ignore autoplay/resume errors */
       }
     }
-    if (this.stopped || myGen !== this.generation || ctx.state === "closed") return;
+    if (this.stopped || myGen !== this.generation || this.ctx !== ctx || safeReadCtxState(ctx) === "closed") return;
 
     const samples = new Int16Array(aligned.buffer, aligned.byteOffset, sampleCount);
     const buffer = ctx.createBuffer(1, samples.length, sampleRate);
@@ -163,7 +186,11 @@ export class SharedAudioOutput {
       const settle = (notifyEnded: boolean) => {
         if (settled) return;
         settled = true;
-        source.onended = null;
+        try {
+          source.onended = null;
+        } catch {
+          /* ignore hostile setter */
+        }
         try {
           source.disconnect?.();
         } catch {
@@ -238,8 +265,12 @@ export class SharedAudioOutput {
       const finish = (notifyEnded = true) => {
         if (settled) return;
         settled = true;
-        audio.onended = null;
-        audio.onerror = null;
+        try {
+          audio.onended = null;
+          audio.onerror = null;
+        } catch {
+          /* ignore hostile setters */
+        }
         if (this.htmlAudio === audio) this.htmlAudio = null;
         if (this.htmlFinish === finish) this.htmlFinish = null;
         const allIdle = this.sources.length === 0 && !this.htmlAudio;
@@ -299,9 +330,9 @@ export class SharedAudioOutput {
       }
       this.htmlAudio = null;
     }
+    if (this.htmlFinish === finish) this.htmlFinish = null;
     // Always resolve a pending playMpeg await so Speaking can clear.
     finish?.(false);
-    if (this.htmlFinish === finish) this.htmlFinish = null;
     if (this.sources.length === 0 && !this.htmlAudio) {
       this.playing = false;
     }

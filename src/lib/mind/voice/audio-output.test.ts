@@ -605,4 +605,138 @@ describe("SharedAudioOutput", () => {
       URL.revokeObjectURL = prevRevoke;
     }
   });
+
+  it("handles hostile ctx.state/format getters, throwing source.onended setters, and ctx replacement during resume (cycle 695)", async () => {
+    const g = globalThis as unknown as { AudioContext?: unknown };
+    const prevCtx = g.AudioContext;
+    let ctxCount = 0;
+    let stopCalls = 0;
+    let disconnectCalls = 0;
+    let resolveFirstResume!: () => void;
+    let firstCtxCreateBuffer = 0;
+
+    g.AudioContext = class {
+      readonly id = ++ctxCount;
+      private _state = this.id === 1 ? "suspended" : "running";
+      currentTime = 0;
+      destination = {};
+      get state() {
+        if (this.id === 2 && this._state === "throw") {
+          throw new Error("hostile state getter");
+        }
+        return this._state;
+      }
+      setState(s: string) {
+        this._state = s;
+      }
+      resume() {
+        if (this.id === 1) {
+          return new Promise<void>((res) => {
+            resolveFirstResume = () => {
+              this._state = "running";
+              res();
+            };
+          });
+        }
+        return Promise.resolve();
+      }
+      createBuffer(_ch: number, len: number, sr: number) {
+        if (this.id === 1) firstCtxCreateBuffer++;
+        return { duration: len / sr, getChannelData: () => new Float32Array(len) };
+      }
+      createBufferSource() {
+        let onendedFn: (() => void) | null = null;
+        return {
+          buffer: null,
+          get onended() {
+            return onendedFn;
+          },
+          set onended(fn: (() => void) | null) {
+            if (fn === null) throw new Error("hostile onended setter");
+            onendedFn = fn;
+          },
+          connect() {},
+          disconnect() {
+            disconnectCalls++;
+          },
+          start() {},
+          stop() {
+            stopCalls++;
+          },
+        };
+      }
+      close() {
+        this._state = "closed";
+        return Promise.resolve();
+      }
+    };
+
+    try {
+      const out = new SharedAudioOutput();
+      const hostileFormat = {
+        get sampleRate(): number {
+          throw new Error("hostile sampleRate");
+        },
+      };
+      // Start PCM on ctx #1 (suspended)
+      const p1 = out.playPcm16(new Uint8Array(8), hostileFormat);
+      // Dispose replaces ctx #1 while p1 is still awaiting resume
+      out.dispose();
+      // Start PCM on ctx #2 while p1's resume resolves
+      const p2 = out.playPcm16(new Uint8Array(8), { sampleRate: 24000 });
+      resolveFirstResume();
+      await p1;
+      assert.equal(firstCtxCreateBuffer, 0, "stale ctx #1 must not schedule audio after dispose");
+
+      // Stop with hostile source.onended = null setter must still stop, disconnect once, and settle p2
+      out.stop();
+      await p2;
+      assert.equal(stopCalls, 1);
+      assert.equal(disconnectCalls, 1);
+      assert.equal(out.isPlaying, false);
+    } finally {
+      g.AudioContext = prevCtx;
+    }
+  });
+
+  it("playMpegBase64 revokes blob URL and resolves even if audio.onended setter throws (cycle 695)", async () => {
+    const prevAudio = globalThis.Audio;
+    const prevCreate = URL.createObjectURL;
+    const prevRevoke = URL.revokeObjectURL;
+    const revoked: string[] = [];
+    URL.createObjectURL = () => "blob:hostile-mpeg";
+    URL.revokeObjectURL = (u: string) => {
+      revoked.push(u);
+    };
+    let onEndedCb: (() => void) | null = null;
+    (globalThis as unknown as { Audio: unknown }).Audio = class {
+      get onended() {
+        return onEndedCb;
+      }
+      set onended(fn: (() => void) | null) {
+        if (fn === null) throw new Error("hostile audio.onended setter");
+        onEndedCb = fn;
+      }
+      set onerror(_fn: (() => void) | null) {}
+      play() {
+        return Promise.resolve();
+      }
+      pause() {}
+      removeAttribute() {}
+      load() {}
+    };
+    try {
+      const out = new SharedAudioOutput();
+      const pending = out.playMpegBase64("AAAA");
+      assert.equal(out.isPlaying, true);
+      onEndedCb?.();
+      await pending;
+      assert.equal(out.isPlaying, false);
+      assert.deepEqual(revoked, ["blob:hostile-mpeg"]);
+    } finally {
+      globalThis.Audio = prevAudio;
+      URL.createObjectURL = prevCreate;
+      URL.revokeObjectURL = prevRevoke;
+    }
+  });
 });
