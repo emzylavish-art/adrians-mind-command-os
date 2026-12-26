@@ -338,3 +338,31 @@ def test_cycle641_echo_guard_bounds_mu_and_postfilter_overflow():
     ref = np.linspace(-1000.0, 1000.0, mdf.B, dtype=np.float64)
     out = mdf.process(mic, ref, postfilter_scale=1e308)
     assert len(out) == mdf.B and np.all(np.isfinite(out))
+
+
+def test_cycle716_echo_guard_oversized_playback_and_process_bounds():
+    import echo_guard as eg
+    from echo_guard import EchoGuard, MdfEchoGuard, NlmsEchoGuard
+
+    # EchoGuard.push_playback pre-slices oversized bytes to ref ring length
+    g = EchoGuard(ref_ms=10, max_lag_ms=2)  # 160 samples = 320 bytes
+    big_pcm = (np.arange(1000, dtype=np.int16)).tobytes()
+    g.push_playback(big_pcm)
+    assert len(g.ref) == 160
+    assert g.ref[-1] == 999.0 and g.ref[0] == 840.0
+
+    # NlmsEchoGuard and MdfEchoGuard clamp inputs exceeding _MAX_PROCESS_SAMPLES
+    orig_max = eg._MAX_PROCESS_SAMPLES
+    try:
+        eg._MAX_PROCESS_SAMPLES = 320
+        mic = np.ones(640, dtype=np.float64) * 500.0
+        ref = np.ones(640, dtype=np.float64) * 500.0
+        nlms = NlmsEchoGuard(taps_ms=20, window_ms=20)
+        out_n = nlms.process(mic, ref)
+        assert len(out_n) == 320 and np.all(np.isfinite(out_n))
+
+        mdf = MdfEchoGuard(taps_ms=40, block_ms=20.0, window_ms=20)
+        out_m = mdf.process(mic, ref)
+        assert len(out_m) == 320 and np.all(np.isfinite(out_m))
+    finally:
+        eg._MAX_PROCESS_SAMPLES = orig_max

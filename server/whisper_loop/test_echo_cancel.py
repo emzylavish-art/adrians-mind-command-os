@@ -2458,3 +2458,32 @@ def test_cycle680_echo_cancel_and_playback_tap_reset_on_mode_switch():
         assert ref.segs == [] and ref.play_end == 0.0 and ref.cut_active is True
 
     asyncio.run(_run())
+
+
+def test_cycle716_echo_cancel_pcm_cap_seg_cap_and_tap_isolation():
+    from echo_cancel import PlaybackRef, _MAX_PCM_BYTES, _MAX_SEGS, _pcm16_bytes, playback_tap
+    from pipecat.frames.frames import TTSAudioRawFrame
+
+    # Oversized PCM buffer is clamped to _MAX_PCM_BYTES (even-aligned)
+    huge = bytearray(_MAX_PCM_BYTES + 1025)
+    mv = _pcm16_bytes(huge)
+    assert mv is not None and len(mv) == _MAX_PCM_BYTES and len(mv) % 2 == 0
+
+    # PlaybackRef.segs is bounded to _MAX_SEGS even under bursty future writes
+    t = 100.0
+    ref = PlaybackRef(keep_s=3.0, clock=lambda: t)
+    chunk = b"\x01\x00" * 16
+    for _ in range(_MAX_SEGS + 25):
+        ref.write(chunk, 16000, now=t)
+    assert len(ref.segs) == _MAX_SEGS
+
+    # playback_tap isolates throwing inner callbacks while still recording playback
+    ref2 = PlaybackRef(keep_s=3.0, clock=lambda: 10.0)
+    calls = []
+    def boom(frame):
+        calls.append(frame)
+        raise RuntimeError("inner sink boom")
+    tap = playback_tap(ref2, inner=boom)
+    tap(TTSAudioRawFrame(audio=b"\x10\x00" * 32, sample_rate=16000, num_channels=1))
+    assert len(calls) == 1
+    assert len(ref2.segs) == 1

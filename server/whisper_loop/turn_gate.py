@@ -35,6 +35,11 @@ def _finite_nonneg(value: object, default: float, hi: float | None = 60_000.0) -
 
 
 DEFAULT_MAX_EVENTS = 1024
+_MAX_EVENTS_CAP = 10_000
+_MAX_TEXT_CHARS = 32_768
+_MAX_USER_ID_CHARS = 256
+_MAX_HELD_ITEMS = 64
+_MAX_EVENT_TEXT_CHARS = 256
 TURN_SRC_KEY = "vs_turn_src_id"
 
 
@@ -67,7 +72,7 @@ class TurnGate(FrameProcessor):
         super().__init__(**kwargs)
         if isinstance(max_events, bool) or not isinstance(max_events, int) or max_events < 1:
             raise ValueError(f"max_events must be a positive int, got {max_events!r}")
-        self.max_events = max_events
+        self.max_events = min(max_events, _MAX_EVENTS_CAP)
         self.grace_ms = _finite_nonneg(grace_ms, 0.0)
         # cancel mode: how long after a release a VAD start still revokes it (defaults to grace_ms)
         self.revoke_ms = self.grace_ms if revoke_ms is None else _finite_nonneg(revoke_ms, self.grace_ms)
@@ -84,6 +89,7 @@ class TurnGate(FrameProcessor):
         self._timer: asyncio.Task | None = None
         self.merged_turns = 0     # finals folded into a later one
         self.released = 0
+        self.errors = 0
         self._speaking = False    # VAD says the user is talking right now
         self._reset_gen = 0       # bumped on reset() so stale grace timers never flush
 
@@ -114,12 +120,17 @@ class TurnGate(FrameProcessor):
             self._timer = None
         if self._speaking or expected_gen != self._reset_gen:
             return
-        await self._flush(direction)
+        try:
+            await self._flush(direction)
+        except Exception:
+            self.errors += 1
 
     async def _flush(self, direction: FrameDirection) -> None:
         if not self._held:
             return
         text = " ".join(t.strip() for t in self._held if isinstance(t, str) and t.strip())
+        if len(text) > _MAX_TEXT_CHARS:
+            text = text[:_MAX_TEXT_CHARS].rstrip()
         if not text:
             self._held = []
             self._held_src_id = None
@@ -150,22 +161,26 @@ class TurnGate(FrameProcessor):
             await self.push_frame(frame, direction)
             return
         if isinstance(frame, (TranscriptionFrame, VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame)):
+            ev_text = getattr(frame, "text", "")
+            ev_text_s = ev_text[:_MAX_EVENT_TEXT_CHARS] if isinstance(ev_text, str) else ""
             self.events.append((asyncio.get_running_loop().time(),
-                                f"{type(frame).__name__}:{direction.name}:{getattr(frame, 'text', '')}"))
+                                f"{type(frame).__name__}:{direction.name}:{ev_text_s}"))
             if len(self.events) > self.max_events:
                 del self.events[:-self.max_events]
         if isinstance(frame, TranscriptionFrame) and direction == FrameDirection.DOWNSTREAM:
-            clean_text = frame.text.strip() if isinstance(frame.text, str) else ""
+            clean_text = frame.text[:_MAX_TEXT_CHARS].strip() if isinstance(frame.text, str) else ""
             if not clean_text:
                 return
             if self._held:
                 self.merged_turns += 1
             self._held.append(clean_text)
+            if len(self._held) > _MAX_HELD_ITEMS:
+                del self._held[:-_MAX_HELD_ITEMS]
             src_id = _extract_src_id(frame)
             if src_id is not None:
                 self._held_src_id = src_id if self._held_src_id is None else max(self._held_src_id, src_id)
             if isinstance(frame.user_id, str):
-                self._user_id = frame.user_id
+                self._user_id = frame.user_id[:_MAX_USER_ID_CHARS]
             self._cancel_timer()
             if self.mode == "cancel":
                 if not self._speaking:
@@ -192,7 +207,7 @@ class TurnGate(FrameProcessor):
                 # disconnect/reset or interleaved frames cannot double-revoke or lose state.
                 self.cancelled_replies += 1
                 self.merged_turns += 1
-                self._held = sent + self._held
+                self._held = (sent + self._held)[-_MAX_HELD_ITEMS:]
                 if sent_src_id is not None:
                     self._held_src_id = (
                         sent_src_id

@@ -88,6 +88,10 @@ def _finite_clock(val, clock) -> float:
     return 0.0
 
 
+_MAX_PCM_BYTES = 10 * 1024 * 1024  # 10 MB even-aligned PCM16 bound
+_MAX_SEGS = 4096
+
+
 def _pcm16_bytes(raw: object) -> memoryview | None:
     if not isinstance(raw, (bytes, bytearray, memoryview)):
         return None
@@ -96,7 +100,8 @@ def _pcm16_bytes(raw: object) -> memoryview | None:
         mv = raw_mv.cast("B") if raw_mv.c_contiguous else memoryview(raw_mv.tobytes())
     except (TypeError, ValueError):
         return None
-    n_bytes = len(mv) - (len(mv) % 2)
+    n_bytes = min(len(mv), _MAX_PCM_BYTES)
+    n_bytes -= n_bytes % 2
     if n_bytes <= 0:
         return None
     return mv[:n_bytes]
@@ -128,6 +133,8 @@ class PlaybackRef:
         self.segs.append((start, x)); self.play_end = start + len(x) / SR
         self.cut_active = False
         self.segs = [s for s in self.segs if s[0] + len(s[1]) / SR > now - self.keep_s]
+        if len(self.segs) > _MAX_SEGS:
+            del self.segs[:-_MAX_SEGS]
 
     def cut(self, now: float | None = None) -> None:
         """Interruption: audio not yet played never reaches the speaker."""
@@ -746,5 +753,8 @@ def playback_tap(ref: PlaybackRef, inner=None):
             else:
                 ref.cut()
         if callable(inner):
-            inner(frame)
+            try:
+                inner(frame)
+            except Exception:
+                pass
     return on_frame

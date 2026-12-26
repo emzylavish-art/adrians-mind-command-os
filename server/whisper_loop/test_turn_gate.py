@@ -463,3 +463,47 @@ def test_cycle679_turn_gate_mode_switch_reset_and_stale_timer_gen(monkeypatch):
         assert not any(isinstance(f, TranscriptionFrame) for f in out)
 
     asyncio.run(run())
+
+
+def test_cycle716_turn_gate_bounds_and_timer_error_isolation(monkeypatch):
+    from turn_gate import _MAX_EVENT_TEXT_CHARS, _MAX_EVENTS_CAP, _MAX_HELD_ITEMS, _MAX_TEXT_CHARS, _MAX_USER_ID_CHARS
+
+    async def run():
+        monkeypatch.setattr(FrameProcessorBase, "process_frame", _noop)
+        g = TurnGate(grace_ms=10, mode="hold", max_events=999_999)
+        assert g.max_events == _MAX_EVENTS_CAP
+
+        out = []
+        async def push(frame, direction=D):
+            out.append(frame)
+        g.push_frame = push
+
+        # Hold while speaking, push > _MAX_HELD_ITEMS oversized frames + oversized user_id
+        g._speaking = True
+        big_text = "x" * (_MAX_TEXT_CHARS + 500)
+        big_uid = "u" * (_MAX_USER_ID_CHARS + 100)
+        for i in range(_MAX_HELD_ITEMS + 10):
+            tf = TranscriptionFrame(text=f"{i} " + big_text, user_id=big_uid, timestamp="2026-01-01T00:00:00Z")
+            await g.process_frame(tf, D)
+
+        assert len(g._held) == _MAX_HELD_ITEMS
+        assert len(g._user_id) == _MAX_USER_ID_CHARS
+        assert all(len(ev[1]) <= len("TranscriptionFrame:DOWNSTREAM:") + _MAX_EVENT_TEXT_CHARS for ev in g.events)
+
+        # Flush clamps joined text to _MAX_TEXT_CHARS
+        g._speaking = False
+        await g._flush(D)
+        flushed = [f for f in out if isinstance(f, TranscriptionFrame)]
+        assert len(flushed) == 1
+        assert len(flushed[0].text) <= _MAX_TEXT_CHARS
+
+        # Background timer task isolates push_frame exceptions and increments errors
+        async def boom_push(frame, direction=D):
+            raise RuntimeError("downstream boom")
+        g.push_frame = boom_push
+        g.grace_ms = 0
+        g._held = ["hello"]
+        await g._release_after(D, g._reset_gen)
+        assert g.errors == 1
+
+    asyncio.run(run())

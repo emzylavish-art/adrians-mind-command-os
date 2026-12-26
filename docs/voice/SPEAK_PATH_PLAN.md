@@ -5757,3 +5757,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 424.4 ms, `pipecat_ws`: 11.0 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 47.7 ms).
 - **Honest scope note**: Cycle 715 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 55.1% < 90%; not pushed).
 
+### Cycle 716 — Harden `server/whisper_loop/echo_cancel.py`, `echo_guard.py` & `turn_gate.py` Bounds and Error Isolation (2026-12-26)
+- **Changes**:
+  - `server/whisper_loop/echo_cancel.py`:
+    - Added `_MAX_PCM_BYTES = 10 * 1024 * 1024` (10 MB even-aligned PCM16 bound, aligned with `piper_tts.py`) and `_MAX_SEGS = 4096`.
+    - Clamped `_pcm16_bytes()` slices to `_MAX_PCM_BYTES`, bounded `PlaybackRef.segs` to `_MAX_SEGS` under bursty future writes, and isolated throwing `inner` callbacks inside `playback_tap()`.
+  - `server/whisper_loop/echo_guard.py`:
+    - Added `_MAX_PROCESS_SAMPLES = SR * 60` (960,000 samples / 60 s at 16 kHz).
+    - Pre-sliced oversized PCM byte buffers in `EchoGuard.push_playback()` to the ring-buffer tail before `np.frombuffer().astype(np.float32)`, and clamped `NlmsEchoGuard.process()` and `MdfEchoGuard.process()` inputs to `_MAX_PROCESS_SAMPLES`.
+  - `server/whisper_loop/turn_gate.py`:
+    - Added `_MAX_EVENTS_CAP = 10_000`, `_MAX_TEXT_CHARS = 32_768`, `_MAX_USER_ID_CHARS = 256`, `_MAX_HELD_ITEMS = 64`, `_MAX_EVENT_TEXT_CHARS = 256`, and `self.errors = 0`.
+    - Capped `max_events`, truncated logged event text to `_MAX_EVENT_TEXT_CHARS`, clamped incoming `TranscriptionFrame.text` and flushed merged text to `_MAX_TEXT_CHARS`, clamped `user_id` to `_MAX_USER_ID_CHARS`, bounded `_held` (including cancel-mode revocations) to `_MAX_HELD_ITEMS`, and isolated exceptions in `_release_after()` background timer flushes (incrementing `self.errors`).
+  - Unit tests: Added 3 Cycle 716 tests across `server/whisper_loop/test_echo_cancel.py`, `server/whisper_loop/test_echo_guard.py`, and `server/whisper_loop/test_turn_gate.py`.
+- **Tests & verification**:
+  - `server/pipecat/.venv/bin/python -m pytest server/whisper_loop -q`: **224 passed** (0 failures, 29.56 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 403.7 ms, `pipecat_ws`: 19.8 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.7 ms, `whisper_loop_fast`: 48.4 ms).
+- **Honest scope note**: Cycle 716 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 55.3% < 90%; not pushed).
+

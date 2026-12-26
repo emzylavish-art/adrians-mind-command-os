@@ -12,6 +12,7 @@ import math
 import numpy as np
 
 SR = 16000
+_MAX_PROCESS_SAMPLES = SR * 60  # 60 s at 16 kHz (960,000 samples)
 
 
 def _finite_float(val: object, default: float, lo: float | None = None, hi: float | None = None) -> float:
@@ -85,7 +86,12 @@ class EchoGuard:
             even_len = len(mv) - (len(mv) % 2)
             if even_len == 0:
                 return
-            x = np.frombuffer(mv[:even_len], dtype=np.int16).astype(np.float32)
+            max_bytes = len(self.ref) * 2
+            if even_len > max_bytes:
+                mv = mv[even_len - max_bytes:even_len]
+            else:
+                mv = mv[:even_len]
+            x = np.frombuffer(mv, dtype=np.int16).astype(np.float32)
         else:
             x = _sanitize_1d(pcm, np.float32)
             if len(x) == 0:
@@ -167,10 +173,15 @@ class NlmsEchoGuard:
 
     def process(self, mic: np.ndarray, ref: np.ndarray) -> np.ndarray:
         mic = _sanitize_1d(mic, np.float64)
+        if len(mic) > _MAX_PROCESS_SAMPLES:
+            mic = mic[-_MAX_PROCESS_SAMPLES:]
         n = len(mic)
         if n == 0:
             return np.zeros(0, dtype=np.float64)
-        ref = _align_ref(_sanitize_1d(ref, np.float64), n)
+        ref_arr = _sanitize_1d(ref, np.float64)
+        if len(ref_arr) > _MAX_PROCESS_SAMPLES:
+            ref_arr = ref_arr[-_MAX_PROCESS_SAMPLES:]
+        ref = _align_ref(ref_arr, n)
         e = np.empty_like(mic); eb = np.empty_like(mic)
         buf, w, wf, mu, dual = self.buf, self.w, self.wf, self.mu, self.dual
         for i in range(n):
@@ -350,10 +361,15 @@ class MdfEchoGuard:
     def process(self, mic: np.ndarray, ref: np.ndarray, allow_fg_reset: bool = True,
                 postfilter_scale: float = 1.0, allow_fg_copy: bool = True) -> np.ndarray:
         mic = _sanitize_1d(mic, np.float64)
+        if len(mic) > _MAX_PROCESS_SAMPLES:
+            mic = mic[-_MAX_PROCESS_SAMPLES:]
         n = len(mic)
         if n == 0:
             return np.zeros(0, dtype=np.float64)
-        ref = _align_ref(_sanitize_1d(ref, np.float64), n)
+        ref_arr = _sanitize_1d(ref, np.float64)
+        if len(ref_arr) > _MAX_PROCESS_SAMPLES:
+            ref_arr = ref_arr[-_MAX_PROCESS_SAMPLES:]
+        ref = _align_ref(ref_arr, n)
         safe_pf_scale = _finite_float(postfilter_scale, 0.0, lo=0.0, hi=1e6)
         if n % self.B == 0 and len(self._m_rem) == 0:
             out = np.empty(n, dtype=np.float64)
