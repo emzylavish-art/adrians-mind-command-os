@@ -16,12 +16,16 @@ import json
 import os
 import sys
 import time
+import types
 from pathlib import Path
 from typing import Sequence
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVER = ROOT / "server"
-MODES = {
+MAX_MODE_CHARS = 64
+MAX_ERROR_CHARS = 2048
+
+MODES = types.MappingProxyType({
     "pipecat": SERVER / "pipecat" / "pipeline.py",
     "pipecat_ws": SERVER / "pipecat" / "ws_server.py",
     "whisper_loop": SERVER / "whisper_loop" / "loop.py",
@@ -29,8 +33,12 @@ MODES = {
     # whisper_loop built with the real faster-whisper STT and VS_WHISPER_LOOP_PROFILE=fast;
     # passes only if FasterWhisperSTT (not the stub) was built with prefix commit + auto window.
     "whisper_loop_fast": SERVER / "whisper_loop" / "loop.py",
-}
-ENV = {"whisper_loop_fast": {"VS_WHISPER_STT": "faster", "VS_WHISPER_LOOP_PROFILE": "fast"}}
+})
+ENV = types.MappingProxyType({
+    "whisper_loop_fast": types.MappingProxyType(
+        {"VS_WHISPER_STT": "faster", "VS_WHISPER_LOOP_PROFILE": "fast"}
+    ),
+})
 ISOLATED_ENV_KEYS = (
     "VS_WHISPER_STT",
     "VS_WHISPER_LOOP_PROFILE",
@@ -39,15 +47,20 @@ ISOLATED_ENV_KEYS = (
     "VS_LLM_STRIP_END",
 )
 ISOLATED_MODES = frozenset({"whisper_loop", "whisper_loop_fast"})
-EXPECT_MODE = {"whisper_loop_fast": "whisper_loop", "pipecat_ws": "pipecat"}
+EXPECT_MODE = types.MappingProxyType({"whisper_loop_fast": "whisper_loop", "pipecat_ws": "pipecat"})
 
 
 def _load(mode: str, path: Path | str):
-    if not isinstance(mode, str) or not mode.strip():
-        raise ValueError(f"mode must be a non-empty str, got {mode!r}")
+    if (
+        not isinstance(mode, str)
+        or not mode.strip()
+        or len(mode) > MAX_MODE_CHARS
+        or any(ord(c) < 0x20 or ord(c) == 0x7F for c in mode)
+    ):
+        raise ValueError(f"mode must be a clean non-empty str <= {MAX_MODE_CHARS} chars, got {mode!r}")
     if isinstance(path, str):
-        if not path.strip():
-            raise ValueError(f"mode {mode!r} path must not be empty")
+        if not path.strip() or "\x00" in path:
+            raise ValueError(f"mode {mode!r} path must be a clean non-empty path")
         path = Path(path)
     elif not isinstance(path, Path):
         raise ValueError(f"mode {mode!r} path must be a Path or str, got {type(path).__name__}")
@@ -93,11 +106,11 @@ def run(modes: list[str]) -> dict:
         if m in ISOLATED_MODES:
             env_keys.update(ISOLATED_ENV_KEYS)
         saved = {k: os.environ.get(k) for k in env_keys}
-        if m in ISOLATED_MODES:
-            for k in ISOLATED_ENV_KEYS:
-                os.environ.pop(k, None)
-        os.environ.update(ENV.get(m, {}))
         try:
+            if m in ISOLATED_MODES:
+                for k in ISOLATED_ENV_KEYS:
+                    os.environ.pop(k, None)
+            os.environ.update(ENV.get(m, {}))
             with contextlib.redirect_stdout(io.StringIO()):
                 r = _load(m, MODES[m]).dry_construct()
             elapsed_ms = max(0.0, round((time.perf_counter() - t0) * 1000, 1))
@@ -139,9 +152,12 @@ def run(modes: list[str]) -> dict:
                 }
             results[m] = entry
         except Exception as e:  # report, never hide
+            err_msg = f"{type(e).__name__}: {e}"
+            if len(err_msg) > MAX_ERROR_CHARS:
+                err_msg = err_msg[: MAX_ERROR_CHARS - 3] + "..."
             results[m] = {
                 "ok": False,
-                "error": f"{type(e).__name__}: {e}",
+                "error": err_msg,
                 "ms": max(0.0, round((time.perf_counter() - t0) * 1000, 1)),
             }
         finally:

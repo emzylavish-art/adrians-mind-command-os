@@ -15,6 +15,10 @@ from typing import Any, Iterable
 KEY_ENV = "XAI_VOICE_API_KEY"
 DEFAULT_VOICE_BASE_URL = "https://api.x.ai"
 MAX_TIMEOUT_S = 300.0
+MAX_URL_CHARS = 4096
+MAX_HTTP_BODY_BYTES = 10 * 1024 * 1024
+MAX_SAMPLES = 1_000_000
+MAX_REDACT_DEPTH = 32
 
 
 def _has_bad_url_chars(url: str) -> bool:
@@ -31,6 +35,8 @@ def voice_base(raw: str | None = None) -> str:
     val = raw_val.strip()
     if not val:
         return DEFAULT_VOICE_BASE_URL
+    if len(val) > MAX_URL_CHARS:
+        raise ValueError(f"XAI_VOICE_BASE URL exceeds {MAX_URL_CHARS} chars")
     if _has_bad_url_chars(val):
         raise ValueError(f"invalid XAI_VOICE_BASE URL: {val!r}")
     parsed = urllib.parse.urlparse(val)
@@ -70,16 +76,29 @@ def redact_secret(text: Any) -> str:
     return s
 
 
-def _redact_value(value: Any) -> Any:
+def _redact_value(value: Any, _depth: int = 0, _seen: set[int] | None = None) -> Any:
     if isinstance(value, str):
         return redact_secret(value)
-    if isinstance(value, dict):
-        return {(redact_secret(k) if isinstance(k, str) else k): _redact_value(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_redact_value(v) for v in value]
-    if isinstance(value, tuple):
-        return tuple(_redact_value(v) for v in value)
-    return value
+    if not isinstance(value, (dict, list, tuple)):
+        return value
+    if _depth >= MAX_REDACT_DEPTH:
+        raise ValueError(f"payload nesting exceeds maximum depth {MAX_REDACT_DEPTH}")
+    seen = set() if _seen is None else _seen
+    obj_id = id(value)
+    if obj_id in seen:
+        raise ValueError("circular reference in probe payload")
+    seen.add(obj_id)
+    try:
+        if isinstance(value, dict):
+            return {
+                (redact_secret(k) if isinstance(k, str) else k): _redact_value(v, _depth + 1, seen)
+                for k, v in value.items()
+            }
+        if isinstance(value, list):
+            return [_redact_value(v, _depth + 1, seen) for v in value]
+        return tuple(_redact_value(v, _depth + 1, seen) for v in value)
+    finally:
+        seen.discard(obj_id)
 
 
 def _is_finite_number(v: Any) -> bool:
@@ -115,6 +134,8 @@ def summarize_ms(samples: Iterable[float]) -> dict[str, Any]:
         raise ValueError(f"samples must be iterable, got {type(samples).__name__}") from e
     vals: list[float] = []
     for s in it:
+        if len(vals) >= MAX_SAMPLES:
+            raise ValueError(f"samples exceeds maximum length {MAX_SAMPLES}")
         if not _is_finite_number(s) or s < 0:
             raise ValueError(f"invalid sample value: {s!r}")
         vals.append(float(s))
@@ -239,6 +260,8 @@ def timed_http(
     if not isinstance(url, str) or not url.strip() or any(ord(c) < 0x20 or ord(c) == 0x7F for c in url):
         raise ValueError(f"invalid HTTP URL: {url!r}")
     url = url.strip()
+    if len(url) > MAX_URL_CHARS:
+        raise ValueError(f"HTTP URL exceeds {MAX_URL_CHARS} chars")
     if _has_bad_url_chars(url):
         raise ValueError(f"invalid HTTP URL: {url!r}")
     parsed = urllib.parse.urlparse(url)
@@ -255,11 +278,17 @@ def timed_http(
     req_body: bytes | None = None
     if body is not None:
         if isinstance(body, (bytes, bytearray)):
+            if len(body) > MAX_HTTP_BODY_BYTES:
+                raise ValueError(f"request body exceeds maximum {MAX_HTTP_BODY_BYTES} bytes")
             req_body = bytes(body)
         elif isinstance(body, memoryview):
             try:
+                if body.nbytes > MAX_HTTP_BODY_BYTES:
+                    raise ValueError(f"request body exceeds maximum {MAX_HTTP_BODY_BYTES} bytes")
                 req_body = body.tobytes()
             except ValueError as e:
+                if "exceeds maximum" in str(e):
+                    raise
                 raise ValueError(f"invalid request body buffer: {e}") from e
         else:
             raise ValueError(f"body must be bytes-like or None, got {type(body).__name__}")
@@ -302,8 +331,8 @@ def auth_headers() -> dict[str, str]:
     key = os.environ.get(KEY_ENV, "").strip()
     if not key:
         raise ValueError(f"{KEY_ENV} is not set")
-    if any(c in key for c in ("\r", "\n")):
-        raise ValueError(f"{KEY_ENV} must not contain CR/LF characters")
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in key):
+        raise ValueError(f"{KEY_ENV} must not contain CR/LF or control characters")
     return {
         "Authorization": f"Bearer {key}",
         "Content-Type": "application/json",

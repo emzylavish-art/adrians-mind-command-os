@@ -2215,3 +2215,43 @@ def test_cycle681_dry_construct_all_isolates_whisper_loop_env(monkeypatch):
     assert os.environ["VS_LLM_STRIP_END"] == "0"
     assert os.environ["VS_WHISPER_LOOP_PROFILE"] == "invalid_ambient"
     assert os.environ["VS_WHISPER_STT"] == "ambient_override"
+
+
+def test_dry_construct_all_cycle718_immutability_bounds_and_env_restore(monkeypatch):
+    dca = _load_mod("test_dca_cycle718", "scripts/voice/dry_construct_all.py")
+
+    # 1. Config maps are immutable MappingProxyType
+    with pytest.raises(TypeError):
+        dca.MODES["injected"] = ROOT / "server" / "fake.py"  # type: ignore[index]
+    with pytest.raises(TypeError):
+        dca.ENV["injected"] = {}  # type: ignore[index]
+    with pytest.raises(TypeError):
+        dca.ENV["whisper_loop_fast"]["VS_WHISPER_STT"] = "stub"  # type: ignore[index]
+    with pytest.raises(TypeError):
+        dca.EXPECT_MODE["injected"] = "pipecat"  # type: ignore[index]
+
+    # 2. _load rejects control chars, oversized mode names, and NUL paths
+    with pytest.raises(ValueError, match="mode"):
+        dca._load("bad\x00mode", ROOT / "server" / "pipecat" / "pipeline.py")
+    with pytest.raises(ValueError, match="mode"):
+        dca._load("a" * (dca.MAX_MODE_CHARS + 1), ROOT / "server" / "pipecat" / "pipeline.py")
+    with pytest.raises(ValueError, match="path"):
+        dca._load("pipecat", "/tmp/bad\x00path.py")
+
+    # 3. Huge exception message is cleanly bounded to MAX_ERROR_CHARS
+    huge = "X" * (dca.MAX_ERROR_CHARS + 500)
+    monkeypatch.setattr(dca, "_load", lambda _m, _p: (_ for _ in ()).throw(RuntimeError(huge)))
+    res = dca.run(["pipecat"])
+    assert res["ok"] is False
+    err = res["modes"]["pipecat"]["error"]
+    assert len(err) == dca.MAX_ERROR_CHARS
+    assert err.endswith("...")
+
+    # 4. os.environ is restored even if env setup fails before _load runs
+    monkeypatch.setenv("VS_WHISPER_STT", "orig_stt")
+    monkeypatch.setenv("VS_WHISPER_LOOP_PROFILE", "orig_profile")
+    monkeypatch.setattr(dca, "ENV", types.MappingProxyType({"whisper_loop_fast": {"VS_WHISPER_STT": "bad\x00val"}}))
+    res_env = dca.run(["whisper_loop_fast"])
+    assert res_env["ok"] is False
+    assert os.environ["VS_WHISPER_STT"] == "orig_stt"
+    assert os.environ["VS_WHISPER_LOOP_PROFILE"] == "orig_profile"

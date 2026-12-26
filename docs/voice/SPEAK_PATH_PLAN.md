@@ -5790,3 +5790,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python -m pytest server/whisper_loop/test_loop_profile.py server/pipecat -q`: **93 passed** (0 failures, 50.51 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 395.4 ms, `pipecat_ws`: 10.0 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 46.1 ms).
 - **Honest scope note**: Cycle 717 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 55.4% < 90%; not pushed).
+
+
+### Cycle 718 — Harden `scripts/voice/probes/_common.py` & `scripts/voice/dry_construct_all.py` Bounds, Immutability & Env Restoration (2026-12-26)
+- **Changes**:
+  - `scripts/voice/probes/_common.py`:
+    - Added `MAX_URL_CHARS = 4096`, `MAX_HTTP_BODY_BYTES = 10 * 1024 * 1024`, `MAX_SAMPLES = 1_000_000`, and `MAX_REDACT_DEPTH = 32`.
+    - Enforced `MAX_URL_CHARS` in `voice_base()` and `timed_http()`, `MAX_HTTP_BODY_BYTES` in `timed_http()` (before copying `bytes`/`bytearray`/`memoryview`), and `MAX_SAMPLES` in `summarize_ms()`.
+    - Made `_redact_value()` cycle-safe and depth-bounded (raising `ValueError` cleanly instead of `RecursionError` on circular references or excessive nesting).
+    - Tightened `auth_headers()` to reject all ASCII control characters (`ord(c) < 0x20 or ord(c) == 0x7F`) rather than only CR/LF.
+  - `scripts/voice/dry_construct_all.py`:
+    - Froze `MODES`, `ENV` (including nested mode override maps), and `EXPECT_MODE` with `types.MappingProxyType`.
+    - Added `MAX_MODE_CHARS = 64` and `MAX_ERROR_CHARS = 2048`: rejected control characters/oversized mode names and NUL bytes in paths inside `_load()`, and truncated oversized exception strings in `run()`.
+    - Moved `os.environ` clearing/updating inside the `try ... finally` block in `run()` so ambient environment variables are restored even if env setup fails before `_load()`.
+  - Unit tests: Added Cycle 718 tests in `scripts/voice/probes/test_core_probes.py` and `scripts/voice/probes/test_dry_construct_and_ws_probes.py`.
+- **Tests & verification**:
+  - `server/pipecat/.venv/bin/python -m pytest scripts/voice/probes -q`: **125 passed** (0 failures, 7.19 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 405.5 ms, `pipecat_ws`: 9.9 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 48.1 ms).
+- **Honest scope note**: Cycle 718 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 55.8% < 90%; not pushed).

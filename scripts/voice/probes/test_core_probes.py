@@ -843,3 +843,43 @@ def test_cycle684_barge_in_and_v2v_probe_redaction_and_self_check_guards(monkeyp
     assert v2v_budget_probe.main() == 1
     out = json.loads(capsys.readouterr().out)
     assert out["status"] == "FAIL"
+
+
+def test_common_cycle718_bounds_control_chars_and_cycle_safe_redaction(monkeypatch):
+    # 1. auth_headers rejects NUL / control chars beyond CR/LF
+    for bad_key in ("abc\x07def", "abc\x1bdef", "abc\x7fdef"):
+        monkeypatch.setenv(_common.KEY_ENV, bad_key)
+        with pytest.raises(ValueError, match="control"):
+            _common.auth_headers()
+
+    # 2. voice_base and timed_http enforce MAX_URL_CHARS
+    oversized_url = "https://api.x.ai/" + ("a" * (_common.MAX_URL_CHARS + 1))
+    with pytest.raises(ValueError, match="exceeds"):
+        _common.voice_base(oversized_url)
+    with pytest.raises(ValueError, match="exceeds"):
+        _common.timed_http("GET", oversized_url)
+
+    # 3. timed_http enforces MAX_HTTP_BODY_BYTES for bytes and memoryview
+    monkeypatch.setattr(_common, "MAX_HTTP_BODY_BYTES", 8)
+    with pytest.raises(ValueError, match="exceeds maximum"):
+        _common.timed_http("POST", "https://api.x.ai/v1/models", body=b"012345678")
+    with pytest.raises(ValueError, match="exceeds maximum"):
+        _common.timed_http("POST", "https://api.x.ai/v1/models", body=memoryview(b"012345678"))
+
+    # 4. summarize_ms enforces MAX_SAMPLES
+    monkeypatch.setattr(_common, "MAX_SAMPLES", 3)
+    assert _common.summarize_ms([1.0, 2.0, 3.0])["n"] == 3
+    with pytest.raises(ValueError, match="exceeds maximum"):
+        _common.summarize_ms([1.0, 2.0, 3.0, 4.0])
+
+    # 5. _redact_value rejects circular references and excessive nesting cleanly
+    cyclic: dict = {}
+    cyclic["self"] = cyclic
+    with pytest.raises(ValueError, match="circular"):
+        _common._redact_value(cyclic)
+
+    deep: object = "leaf"
+    for _ in range(_common.MAX_REDACT_DEPTH + 2):
+        deep = [deep]
+    with pytest.raises(ValueError, match="maximum depth"):
+        _common._redact_value(deep)
