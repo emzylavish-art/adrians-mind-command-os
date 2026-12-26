@@ -57,6 +57,23 @@ describe("formatVoiceClientError", () => {
     assert.equal(shouldPersistVoiceMode("true" as unknown as boolean), false);
     assert.equal(shouldPersistVoiceMode(true), true);
   });
+  it("single-reads flipping message getters and bounds oversized raw error scanning (cycle 701)", () => {
+    let messageReads = 0;
+    const flipping: Record<string, unknown> = {};
+    Object.defineProperty(flipping, "message", {
+      get() {
+        messageReads += 1;
+        return messageReads === 1 ? "socket timeout" : "Permission denied";
+      },
+    });
+    assert.equal(formatVoiceClientError(flipping), "socket timeout");
+    assert.equal(messageReads, 1);
+
+    const padded = "x".repeat(5_000) + " permission denied";
+    const formatted = formatVoiceClientError(new Error(padded));
+    assert.equal(formatted.length, MAX_VOICE_ERROR_CHARS);
+    assert.equal(formatted, "x".repeat(MAX_VOICE_ERROR_CHARS));
+  });
 });
 
 describe("voice mode persistence hydrate gate", () => {

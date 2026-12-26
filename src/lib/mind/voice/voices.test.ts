@@ -101,4 +101,49 @@ describe("xAI voice picker allowlist", () => {
     };
     assert.equal(readStoredVoiceChoice(hostileRewrite as unknown as Storage), DEFAULT_XAI_VOICE);
   });
+  it("single-reads storage.getItem and storage.setItem via .call(storage) against flipping getters (cycle 701)", () => {
+    let getReads = 0;
+    let setReads = 0;
+    let savedValue = "";
+    const flippingStorage = {
+      tag: "ok",
+      get getItem() {
+        getReads += 1;
+        if (getReads > 1) throw new Error("TOCTOU getItem");
+        return function (this: { tag: string }) {
+          assert.equal(this.tag, "ok");
+          return "CORRUPT_VOICE";
+        };
+      },
+      get setItem() {
+        setReads += 1;
+        if (setReads > 1) throw new Error("TOCTOU setItem");
+        return function (this: { tag: string }, _key: string, value: string) {
+          assert.equal(this.tag, "ok");
+          savedValue = value;
+        };
+      },
+    };
+    assert.equal(readStoredVoiceChoice(flippingStorage as unknown as Storage), DEFAULT_XAI_VOICE);
+    assert.equal(getReads, 1);
+    assert.equal(setReads, 1);
+    assert.equal(savedValue, DEFAULT_XAI_VOICE);
+
+    let writeReads = 0;
+    let writtenValue = "";
+    const flippingWriteStorage = {
+      tag: "write-ok",
+      get setItem() {
+        writeReads += 1;
+        if (writeReads > 1) throw new Error("TOCTOU write setItem");
+        return function (this: { tag: string }, _key: string, value: string) {
+          assert.equal(this.tag, "write-ok");
+          writtenValue = value;
+        };
+      },
+    };
+    assert.equal(writeStoredVoiceChoice("leo", flippingWriteStorage as unknown as Storage), "leo");
+    assert.equal(writeReads, 1);
+    assert.equal(writtenValue, "leo");
+  });
 });

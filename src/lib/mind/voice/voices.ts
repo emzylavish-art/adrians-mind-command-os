@@ -59,18 +59,20 @@ export function resolveXaiVoiceId(raw: unknown, fallback: XaiBuiltinVoice = DEFA
 
 export function readStoredVoiceChoice(storage: Pick<Storage, "getItem" | "setItem"> | null | undefined): XaiBuiltinVoice {
   if (!storage || typeof storage !== "object") return DEFAULT_XAI_VOICE;
-  let raw: string | null = null;
+  let raw: unknown = null;
   try {
-    if (typeof storage.getItem !== "function") return DEFAULT_XAI_VOICE;
-    raw = storage.getItem(VOICE_CHOICE_STORAGE_KEY);
+    const getItem = storage.getItem;
+    if (typeof getItem !== "function") return DEFAULT_XAI_VOICE;
+    raw = getItem.call(storage, VOICE_CHOICE_STORAGE_KEY);
   } catch {
     return DEFAULT_XAI_VOICE;
   }
   const resolved = resolveXaiVoiceId(raw);
   if (raw != null && raw !== resolved) {
     try {
-      if (typeof storage.setItem === "function") {
-        storage.setItem(VOICE_CHOICE_STORAGE_KEY, resolved);
+      const setItem = storage.setItem;
+      if (typeof setItem === "function") {
+        setItem.call(storage, VOICE_CHOICE_STORAGE_KEY, resolved);
       }
     } catch {
       /* private mode */
@@ -86,8 +88,9 @@ export function writeStoredVoiceChoice(
   const resolved = resolveXaiVoiceId(voice);
   if (storage && typeof storage === "object") {
     try {
-      if (typeof storage.setItem === "function") {
-        storage.setItem(VOICE_CHOICE_STORAGE_KEY, resolved);
+      const setItem = storage.setItem;
+      if (typeof setItem === "function") {
+        setItem.call(storage, VOICE_CHOICE_STORAGE_KEY, resolved);
       }
     } catch {
       /* private mode */

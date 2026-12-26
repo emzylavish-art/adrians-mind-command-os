@@ -11,13 +11,14 @@ export type VoiceConnectStage =
   | "error";
 
 export type VoiceConnectState = {
-  stage: VoiceConnectStage;
-  status: string;
-  error: string | null;
+  readonly stage: VoiceConnectStage;
+  readonly status: string;
+  readonly error: string | null;
 };
 
 export const VOICE_STAGE_TIMEOUT_MS = 10_000;
 export const MAX_VOICE_STAGE_TIMEOUT_MS = 3_600_000;
+export const MAX_RAW_CONNECT_ERROR_CHARS = 4_096;
 
 export const VOICE_STAGE_LABEL: Readonly<Record<VoiceConnectStage, string>> = Object.freeze({
   idle: "Voice mode",
@@ -34,8 +35,16 @@ function labelForStage(stage: VoiceConnectStage, fallback: string): string {
     : fallback;
 }
 
+function sanitizeRawConnectError(raw: string): string {
+  const bounded =
+    raw.length > MAX_RAW_CONNECT_ERROR_CHARS
+      ? clampWithoutSplitSurrogate(raw, MAX_RAW_CONNECT_ERROR_CHARS)
+      : raw;
+  return stripControlChars(bounded).trim();
+}
+
 export function createVoiceConnectState(): VoiceConnectState {
-  return { stage: "idle", status: VOICE_STAGE_LABEL.idle, error: null };
+  return Object.freeze({ stage: "idle", status: VOICE_STAGE_LABEL.idle, error: null });
 }
 
 export function enterStage(stage: Exclude<VoiceConnectStage, "error">): VoiceConnectState {
@@ -45,20 +54,20 @@ export function enterStage(stage: Exclude<VoiceConnectStage, "error">): VoiceCon
     stage !== ("error" as string)
       ? stage
       : "idle";
-  return { stage: safeStage, status: VOICE_STAGE_LABEL[safeStage], error: null };
+  return Object.freeze({ stage: safeStage, status: VOICE_STAGE_LABEL[safeStage], error: null });
 }
 
 export function failStage(stage: VoiceConnectStage, error: string): VoiceConnectState {
   const stageLabel = stage === "error" ? VOICE_STAGE_LABEL.idle : labelForStage(stage, VOICE_STAGE_LABEL.idle);
-  const cleaned = typeof error === "string" ? stripControlChars(error).trim() : "";
+  const cleaned = typeof error === "string" ? sanitizeRawConnectError(error) : "";
   const cleanError = cleaned
     ? clampWithoutSplitSurrogate(cleaned, MAX_VOICE_ERROR_CHARS)
     : "Unknown error";
-  return {
+  return Object.freeze({
     stage: "error",
     status: VOICE_STAGE_LABEL.error,
     error: `${stageLabel} failed: ${cleanError}`,
-  };
+  });
 }
 
 export function stageTimeoutMessage(stage: VoiceConnectStage, timeoutMs = VOICE_STAGE_TIMEOUT_MS): string {
@@ -78,7 +87,8 @@ export function normalizeVoiceConnectError(caught: unknown): string {
   let raw = "";
   try {
     if (caught instanceof Error) {
-      raw = typeof caught.message === "string" ? caught.message : "";
+      const msg = caught.message;
+      raw = typeof msg === "string" ? msg : "";
     } else if (typeof caught === "string") {
       raw = caught;
     } else if (caught && typeof caught === "object" && "message" in caught) {
@@ -91,7 +101,7 @@ export function normalizeVoiceConnectError(caught: unknown): string {
   } catch {
     raw = "";
   }
-  const message = stripControlChars(raw).trim() || "Unknown error";
+  const message = sanitizeRawConnectError(raw) || "Unknown error";
   if (message === "Unauthorized" || /unauthorized/i.test(message)) {
     return "Sign in is required to start voice (local preview: set VITE_AUTH_ENABLED=false in .grok/app-env.json).";
   }

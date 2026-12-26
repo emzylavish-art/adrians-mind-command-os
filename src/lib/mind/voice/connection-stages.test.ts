@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  createVoiceConnectState,
   enterStage,
   failStage,
   normalizeVoiceConnectError,
@@ -74,5 +75,26 @@ describe("voice connection stages", () => {
     assert.match(stageTimeoutMessage("connecting", Number.MAX_VALUE), /timed out after 10s/);
     assert.match(stageTimeoutMessage("connecting", 0.0001), /timed out after 10s/);
     assert.match(stageTimeoutMessage("connecting", 1500), /timed out after 1\.5s/);
+  });
+  it("freezes returned states, single-reads Error.message, and bounds raw error scanning (cycle 701)", () => {
+    assert.equal(Object.isFrozen(createVoiceConnectState()), true);
+    assert.equal(Object.isFrozen(enterStage("connecting")), true);
+    assert.equal(Object.isFrozen(failStage("connecting", "reset")), true);
+
+    class FlippingError extends Error {
+      reads = 0;
+      get message() {
+        this.reads += 1;
+        return this.reads === 1 ? "transient reset" : "Unauthorized";
+      }
+    }
+    const err = new FlippingError();
+    assert.equal(normalizeVoiceConnectError(err), "transient reset");
+    assert.equal(err.reads, 1);
+
+    const padded = "a".repeat(5_000) + " unauthorized";
+    const normalized = normalizeVoiceConnectError(new Error(padded));
+    assert.equal(normalized.length, 500);
+    assert.equal(normalized, "a".repeat(500));
   });
 });

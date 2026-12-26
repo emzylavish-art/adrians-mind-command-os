@@ -5506,3 +5506,19 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 458.1 ms, `pipecat_ws`: 11.4 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 59.2 ms).
 - **Honest scope note**: Cycle 700 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 52.4% < 90%; not pushed).
 
+### Cycle 701 (20261226T022230Z) — Harden Errors, Connection-Stages & Voices Single-Read, Bounded-Scan & Freeze Guards
+- **Files hardened**:
+  - `src/lib/mind/voice/errors.ts`:
+    - Added `MAX_RAW_VOICE_ERROR_CHARS` (4,096) and `sanitizeRawErrorText()` to bound raw error strings (surrogate-safe) before control-char stripping and regex matching.
+    - Extracted `matchMicCaptureError()` so `formatVoiceClientError()` reads `err.message` at most once, blocking flipping-getter TOCTOU bypasses between mic classification and fallback formatting.
+  - `src/lib/mind/voice/connection-stages.ts`:
+    - Added `MAX_RAW_CONNECT_ERROR_CHARS` (4,096) and `sanitizeRawConnectError()` to bound raw error strings in `failStage()` and `normalizeVoiceConnectError()` prior to regex scanning.
+    - Single-read `caught.message` on `Error` instances in `normalizeVoiceConnectError()` to prevent double-read TOCTOU on hostile `Error` subclasses.
+    - Returned `Object.freeze(...)` state snapshots from `createVoiceConnectState()`, `enterStage()`, and `failStage()`.
+  - `src/lib/mind/voice/voices.ts`:
+    - Single-read `storage.getItem` and `storage.setItem` via `.call(storage, ...)` in `readStoredVoiceChoice()` and `writeStoredVoiceChoice()` to prevent TOCTOU failures from flipping storage getters.
+- **Tests & verification**:
+  - Added 3 Cycle 701 unit tests across `src/lib/mind/voice/errors.test.ts`, `src/lib/mind/voice/connection-stages.test.ts`, and `src/lib/mind/voice/voices.test.ts`.
+  - `node --test src/lib/mind/voice/errors.test.ts src/lib/mind/voice/connection-stages.test.ts src/lib/mind/voice/voices.test.ts`: **21 passed** (4 suites, 0 failures, 0.18 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 509.0 ms, `pipecat_ws`: 18.5 ms, `whisper_loop`: 2.7 ms, `xai_realtime`: 0.9 ms, `whisper_loop_fast`: 68.7 ms).
+- **Honest scope note**: Cycle 701 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 52.5% < 90%; not pushed).
