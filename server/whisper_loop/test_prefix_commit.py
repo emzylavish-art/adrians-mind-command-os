@@ -176,3 +176,15 @@ def test_faster_whisper_stt_reset_and_disconnect_interruption():
             await stt.cleanup()
 
     asyncio.run(run())
+
+
+def test_min_prefix_env_override(monkeypatch):
+    from whisper_stt import FasterWhisperSTT as _STT
+    monkeypatch.delenv("VS_WHISPER_MIN_PREFIX_MS", raising=False)
+    assert _STT(prefix=True).min_prefix_voiced_ms == 160.0
+    monkeypatch.setenv("VS_WHISPER_MIN_PREFIX_MS", "800")
+    assert _STT(prefix=True).min_prefix_voiced_ms == 800.0
+    assert _STT(prefix=True, min_prefix_voiced_ms=50.0).min_prefix_voiced_ms == 50.0  # explicit arg wins
+    for bad in ("-5", "abc", "1e9", "20000", ""):
+        monkeypatch.setenv("VS_WHISPER_MIN_PREFIX_MS", bad)
+        assert _STT(prefix=True).min_prefix_voiced_ms == 160.0

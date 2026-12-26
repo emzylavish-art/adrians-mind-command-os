@@ -245,7 +245,7 @@ def join_parts(parts: list[str]) -> str:
 class FasterWhisperSTT(FrameProcessor):
     def __init__(self, model: str | None = None, user_id: str = "user", prefix: bool | None = None,
                  pause_ms: float = 300.0, silence_rms: float = 400.0,
-                 min_prefix_voiced_ms: float = 160.0,
+                 min_prefix_voiced_ms: float | None = None,
                  max_no_speech_prob: float | None = None,
                  min_avg_logprob: float | None = None,
                  logprob_min_no_speech: float | None = None,
@@ -275,6 +275,12 @@ class FasterWhisperSTT(FrameProcessor):
         self.prefix = bool(prefix) if prefix is not None else setting("VS_WHISPER_PREFIX").strip() == "1"
         self.pause_ms = _finite_float(pause_ms, 300.0, lo=0.0)
         self.silence_rms = _finite_float(silence_rms, 400.0, lo=0.0)
+        # Minimum voiced audio before a pause/spec commit may cut a prefix. Explicit arg wins, then
+        # VS_WHISPER_MIN_PREFIX_MS (opt-in, 0..10000), else 160 ms. Longer values avoid splitting a short
+        # phrase at an early gap (cycle 775: JFK split at a 200 ms hangover raised WER to ~0.43).
+        if min_prefix_voiced_ms is None:
+            _mp = os.environ.get("VS_WHISPER_MIN_PREFIX_MS", "").strip()
+            min_prefix_voiced_ms = float(_mp) if _mp.isascii() and _mp.isdigit() and int(_mp) <= 10000 else 160.0
         self.min_prefix_voiced_ms = _finite_float(min_prefix_voiced_ms, 160.0, lo=0.0)
         self._commit = 0          # byte offset already handed to a prefix job
         self._silent_ms = 0.0

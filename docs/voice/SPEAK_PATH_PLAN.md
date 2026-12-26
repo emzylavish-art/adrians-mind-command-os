@@ -6740,3 +6740,12 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - 2 spec reuses per run in all three; barge-in 0.6–0.7 ms with 0 chunks after barge-in.
 - Reading: with ≥300 ms of total trailing silence, the pause commit finishes the whole transcription before the VAD stop. Post-stop STT drops to ~0 ms, so voice-to-voice time is LLM first clause plus Piper. The synth clip already has 300 ms of built-in trailing silence, so its "200" run had ~500 ms of real silence. Cycle 775's JFK at hangover 200 gave WER 3/7 ≈ 0.43 in that run. Here JFK at hangover 300 was clean on warm runs but had one cold miss (0.29). The accuracy risk is in the early-split path on the JFK clip; it is not solved by the hangover alone.
 - True end of speech to first audio for JFK, hangover 300: ~501 ms p50 (300 + 200.6).
+
+### Cycle 777 (20261226T214544Z) — Opt-in min-prefix guard + JFK accuracy sweep
+- `FasterWhisperSTT` now reads `VS_WHISPER_MIN_PREFIX_MS` (opt-in, 0..10000; an explicit arg wins; default stays 160 ms). This is the minimum voiced audio before a pause or spec commit can cut a prefix. New `test_min_prefix_env_override`; whisper_loop STT tests 61 passed.
+- JFK, fast profile, paced input, SPEC_MS=120 + PROMOTE, hangover 200, n=5 warm + 5 cold:
+  - **min 160**: VAD stop to first audio p50 273.0, max 714.8; STT p50 9.8 / max 404.6; WER warm [0.14, 0, 0, 0, 0], cold [0, 0.29, 0, 0, 0]; cold p50 344.0.
+  - **min 600**: p50 249.3, max 324.1; STT p50 1.8 / max 17.4; WER warm [0, 0.29, 0, 0, 0], cold [0, 0, 0, 0, 0.29]; cold p50 301.9; first turn 788.5.
+  - **min 1200**: p50 447.1, max 479.3; STT p50 242.8 (end-of-speech spec hit lost: hits 0); WER warm all 0, cold [0, 0, 0, 0.29, 0.43]; cold p50 561.7 / max 904.5.
+  - Barge-in 0.6–0.7 ms in all three, with 0 chunks after barge-in.
+- Reading: transcription errors still show up at every min-prefix value, including 1200, where the late split costs ~200 ms of latency. Prefix length is not the main cause of the JFK misses. More likely they are tiny.en run-to-run variation on this clip (unverified). The guard stays opt-in and the default is unchanged. min 600 was the best latency trade here, but it did not reduce errors.
