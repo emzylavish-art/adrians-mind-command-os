@@ -8,6 +8,7 @@ fixture (honest: reports what's measurable).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import math
 import os
 import sys
@@ -21,6 +22,10 @@ PROBE = "barge_in"
 TARGET_MS = 150.0
 MAX_ITERATIONS = 100_000
 MAX_RUNS = 1_000
+
+
+def _is_pos_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
 def _require_pos_int(value: int, name: str, max_value: int | None = None) -> int:
@@ -360,28 +365,43 @@ def main() -> int:
         "bus_xai_realtime": bus_xai,
         "mode_switch_router": router_switch,
     }
-    if not isinstance(scripted, dict) or scripted.get("guard_correct") is not True:
+    if not isinstance(scripted, Mapping) or scripted.get("guard_correct") is not True:
         return fail(PROBE, "scripted XaiRealtimeAdapter echo-guard self-check failed", extra=common_extra)
-    if not isinstance(bus_xai, dict) or bus_xai.get("cancel_returned") != bus_xai.get("runs"):
+    xai_runs = bus_xai.get("runs") if isinstance(bus_xai, Mapping) else None
+    xai_cancelled = bus_xai.get("cancel_returned") if isinstance(bus_xai, Mapping) else None
+    if (
+        not isinstance(bus_xai, Mapping)
+        or not _is_pos_int(xai_runs)
+        or isinstance(xai_cancelled, bool)
+        or xai_cancelled != xai_runs
+    ):
         return fail(PROBE, "bus_xai_realtime_timing cancel_returned mismatch", extra=common_extra)
     for label, item in (("bus_feeder_pipecat", bus), ("bus_feeder_whisper_loop", bus_wl)):
-        if (
-            isinstance(item, dict)
-            and "runs" in item
-            and item.get("kind") != "UNAVAILABLE"
-            and item.get("stopped") != item.get("runs")
-        ):
-            return fail(
-                PROBE,
-                f"{label} stopped mismatch ({item.get('stopped')}/{item.get('runs')})",
-                extra=common_extra,
-            )
-    if isinstance(router_switch, dict) and "runs" in router_switch and router_switch.get("kind") != "UNAVAILABLE":
+        if isinstance(item, Mapping) and "runs" in item and item.get("kind") != "UNAVAILABLE":
+            i_runs = item.get("runs")
+            i_stopped = item.get("stopped")
+            if not _is_pos_int(i_runs) or isinstance(i_stopped, bool) or i_stopped != i_runs:
+                return fail(
+                    PROBE,
+                    f"{label} stopped mismatch ({i_stopped}/{i_runs})",
+                    extra=common_extra,
+                )
+    if isinstance(router_switch, Mapping) and "runs" in router_switch and router_switch.get("kind") != "UNAVAILABLE":
         r_runs = router_switch.get("runs")
-        sw_stopped = (router_switch.get("switch_to_outgoing_tts_stop") or {}).get("stopped")
-        bg_stopped = (router_switch.get("bargein_to_incoming_tts_stop") or {}).get("stopped")
+        sw_obj = router_switch.get("switch_to_outgoing_tts_stop")
+        bg_obj = router_switch.get("bargein_to_incoming_tts_stop")
+        sw_stopped = sw_obj.get("stopped") if isinstance(sw_obj, Mapping) else None
+        bg_stopped = bg_obj.get("stopped") if isinstance(bg_obj, Mapping) else None
         kept = router_switch.get("incoming_kept_speaking_through_switch")
-        if sw_stopped != r_runs or bg_stopped != r_runs or kept != r_runs:
+        if (
+            not _is_pos_int(r_runs)
+            or isinstance(sw_stopped, bool)
+            or isinstance(bg_stopped, bool)
+            or isinstance(kept, bool)
+            or sw_stopped != r_runs
+            or bg_stopped != r_runs
+            or kept != r_runs
+        ):
             return fail(
                 PROBE,
                 f"mode_switch_router self-check mismatch (switch={sw_stopped}/{r_runs}, bargein={bg_stopped}/{r_runs}, kept={kept}/{r_runs})",

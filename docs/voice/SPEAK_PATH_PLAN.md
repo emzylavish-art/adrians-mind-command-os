@@ -5972,3 +5972,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/pytest -q` on `scripts/voice/probes/test_core_probes.py` and `test_standalone_probes.py`: **37 passed** (0 failures, 1.03s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 403.0 ms, `pipecat_ws`: 10.2 ms, `whisper_loop`: 2.2 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 59.0 ms).
 - **Honest scope note**: Cycle 728 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 57.6% < 90%; not pushed).
+
+### Cycle 729 (20261226T092215Z) — Harden `barge_in_probe.py`, `v2v_budget_probe.py` & `live_xai_realtime_probe.py` Mapping, Bounds & Control-Char Guards
+- **Changes**:
+  - `scripts/voice/probes/barge_in_probe.py`:
+    - Updated `main()` self-checks to accept any `collections.abc.Mapping` (including `MappingProxyType`) for `scripted`, `bus_xai`, `bus_feeder_pipecat`, `bus_feeder_whisper_loop`, and `mode_switch_router`.
+    - Added `_is_pos_int()` and non-`bool` checks on `runs`, `cancel_returned`, `stopped`, and `incoming_kept_speaking_through_switch` so `bool == int` (e.g., `True == 1`) or missing/non-positive `runs` cannot bypass self-check assertions.
+    - Guarded `switch_to_outgoing_tts_stop` and `bargein_to_incoming_tts_stop` with `isinstance(..., Mapping)` before `.get("stopped")` so non-Mapping router fields fail cleanly instead of raising `AttributeError`.
+  - `scripts/voice/probes/v2v_budget_probe.py`:
+    - Updated `last_network()` and `main()` to accept any `collections.abc.Mapping`.
+  - `scripts/voice/probes/live_xai_realtime_probe.py`:
+    - Added an ASCII control-character / NUL guard (`ord < 32` or `ord == 127`) on `VS_PROBE_PCM` before `os.path.isfile()` so malformed env paths return a clean `FAIL` instead of an uncaught `ValueError`.
+    - Updated `run_session()` (`msg`, `err_obj`) and `main()` (`m`) to accept any `collections.abc.Mapping`, and applied `redact_secret()` to `_live()` exception and `m["error"]` failure strings.
+  - Unit tests: Added `test_cycle729_barge_in_and_v2v_mapping_and_bounds_guards` in `scripts/voice/probes/test_core_probes.py` and `test_cycle729_live_xai_mapping_and_clip_control_char_guards` in `scripts/voice/probes/test_live_xai_realtime_probe.py`.
+- **Tests & verification**:
+  - `server/pipecat/.venv/bin/pytest -q` on `scripts/voice/probes/test_core_probes.py`, `test_live_xai_realtime_probe.py`, and `test_standalone_probes.py`: **48 passed** (0 failures, 1.20s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 393.1 ms, `pipecat_ws`: 10.2 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 46.4 ms).
+- **Honest scope note**: Cycle 729 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 57.8% < 90%; not pushed).

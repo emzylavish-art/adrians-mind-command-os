@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from typing import Iterable
+from collections.abc import Iterable, Mapping
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -69,7 +69,7 @@ def last_network() -> dict | None:
     try:
         with open(path, encoding="utf-8") as f:
             d = json.load(f)
-        if not isinstance(d, dict):
+        if not isinstance(d, Mapping):
             return None
         summary = {"status": d.get("status"), "timings_ms": d.get("timings_ms"), "ts_unix_ms": d.get("ts_unix_ms")}
         # json.load accepts NaN/Infinity literals; skip() would then crash on allow_nan=False.
@@ -91,7 +91,7 @@ def main() -> int:
         )
     extra = {"target_ms": TARGET_MS, "scripted": scripted, "last_network_probe": net}
     if (
-        not isinstance(scripted, dict)
+        not isinstance(scripted, Mapping)
         or scripted.get("adapter_measured_equals_fixture") is not True
         or scripted.get("verdict_logic_expected_fail") is not True
     ):

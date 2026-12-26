@@ -20,6 +20,7 @@ ephemeral client secret instead). Unverified until the key exists on the box.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import asyncio
 import base64
 import json
@@ -219,7 +220,7 @@ async def run_session(ws, pcm: bytes, clock=time.perf_counter, pace: bool = True
             except (json.JSONDecodeError, TypeError, ValueError):
                 m["ignored_frames"] = m.get("ignored_frames", 0) + 1
                 continue
-            if not isinstance(msg, dict):
+            if not isinstance(msg, Mapping):
                 m["ignored_frames"] = m.get("ignored_frames", 0) + 1
                 continue
             raw_typ = msg.get("type", "")
@@ -228,7 +229,7 @@ async def run_session(ws, pcm: bytes, clock=time.perf_counter, pace: bool = True
             m["server_types"][typ] = m["server_types"].get(typ, 0) + 1
             if typ == "error":
                 err_obj = msg.get("error")
-                if isinstance(err_obj, dict):
+                if isinstance(err_obj, Mapping):
                     raw_err = str(err_obj.get("message") or "realtime error")
                 elif isinstance(err_obj, str) and err_obj.strip():
                     raw_err = err_obj.strip()
@@ -327,7 +328,10 @@ def main() -> int:
         endpoint = _resolve_endpoint()
     except ValueError as e:
         return fail(PROBE, f"ValueError: {e}")
-    clip = os.environ.get("VS_PROBE_PCM", "").strip() or DEFAULT_CLIP
+    raw_clip = os.environ.get("VS_PROBE_PCM", "")
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in raw_clip):
+        return fail(PROBE, "VS_PROBE_PCM must not contain control characters")
+    clip = raw_clip.strip() or DEFAULT_CLIP
     base = {"clip": os.path.relpath(clip, os.getcwd()) if os.path.isfile(clip) else None,
             "endpoint": endpoint, "targets_ms": {"v2v": 1000, "bargein_cancel_to_mute": 150}}
     if not key_present():
@@ -349,11 +353,11 @@ def main() -> int:
     try:
         m = asyncio.run(_live(pcm, endpoint=endpoint))
     except Exception as e:
-        return fail(PROBE, f"{type(e).__name__}: {e}")
-    if not isinstance(m, dict):
+        return fail(PROBE, redact_secret(f"{type(e).__name__}: {e}"))
+    if not isinstance(m, Mapping):
         return fail(PROBE, f"invalid live session result: {type(m).__name__}")
     if "error" in m:
-        return fail(PROBE, str(m["error"]))
+        return fail(PROBE, redact_secret(str(m["error"])))
     if "v2v_ms" not in m:
         if m.get("closed_early"):
             return fail(PROBE, "websocket closed before voice-to-voice measurement completed")

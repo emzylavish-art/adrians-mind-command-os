@@ -544,3 +544,48 @@ def test_cycle682_live_probe_ignores_empty_audio_deltas_and_redacts_server_error
     assert secret not in err_metrics["error"]
     assert "[REDACTED]" in err_metrics["error"]
     assert len(err_metrics["error"]) <= 200
+
+
+def test_cycle729_live_xai_mapping_and_clip_control_char_guards(monkeypatch, capsys, tmp_path):
+    """Cycle 729: live_xai_realtime_probe rejects control chars in VS_PROBE_PCM and accepts Mapping results."""
+    from types import MappingProxyType
+    import live_xai_realtime_probe as probe
+
+    # 1. Control chars / NUL in VS_PROBE_PCM return clean FAILED instead of uncaught ValueError
+    monkeypatch.setenv("XAI_VOICE_API_KEY", "xai-key-729")
+    for bad_clip in ("clip\n.pcm", "clip\r.pcm", "clip\x7f.pcm"):
+        monkeypatch.setenv("VS_PROBE_PCM", bad_clip)
+        rc = probe.main()
+        assert rc == 1
+        out = json.loads(capsys.readouterr().out)
+        assert out["status"] == "FAIL"
+        assert "control characters" in out["error"]
+    monkeypatch.setattr(probe.os, "environ", {"XAI_VOICE_API_KEY": "xai-key-729", "VS_PROBE_PCM": "clip\x00.pcm"})
+    rc = probe.main()
+    assert rc == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "FAIL"
+    assert "control characters" in out["error"]
+    monkeypatch.undo()
+    monkeypatch.setenv("XAI_VOICE_API_KEY", "xai-key-729")
+
+    # 2. main() accepts MappingProxyType from _live()
+    pcm_file = tmp_path / "clip.pcm"
+    pcm_file.write_bytes(b"\x00\x00" * 48)
+    monkeypatch.setenv("VS_PROBE_PCM", str(pcm_file))
+
+    async def _fake_live(pcm, endpoint=None):
+        return MappingProxyType({
+            "connect_ms": 12.5,
+            "v2v_ms": 340.0,
+            "bargein_to_cancel_sent_ms": 1.2,
+            "cancel_to_done_ms": 45.0,
+            "server_types": MappingProxyType({"response.done": 1}),
+        })
+
+    monkeypatch.setattr(probe, "_live", _fake_live)
+    rc = probe.main()
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "OK"
+    assert out["timings_ms"]["v2v_ms"] == 340.0

@@ -943,3 +943,96 @@ def test_cycle728_probes_common_mapping_and_control_char_guards(monkeypatch, cap
     )
     assert status == 200 and body == "ok"
     assert captured_headers.get("X-test") == "ok"
+
+
+def test_cycle729_barge_in_and_v2v_mapping_and_bounds_guards(monkeypatch, capsys):
+    """Cycle 729: barge_in_probe and v2v_budget_probe accept Mapping results and reject bool/non-positive/malformed router fields."""
+    from types import MappingProxyType
+    import barge_in_probe
+    import v2v_budget_probe
+
+    monkeypatch.delenv("XAI_VOICE_API_KEY", raising=False)
+
+    # 1. barge_in_probe accepts MappingProxyType results across all self-checks
+    monkeypatch.setattr(barge_in_probe, "local_cancel_loop_ms", lambda: 0.01)
+    monkeypatch.setattr(
+        barge_in_probe,
+        "scripted_adapter_timeline",
+        lambda: MappingProxyType({"guard_correct": True}),
+    )
+    monkeypatch.setattr(
+        barge_in_probe,
+        "bus_feeder_pipeline_timing",
+        lambda mode="pipecat": MappingProxyType({"kind": "IN-PROCESS", "runs": 3, "stopped": 3}),
+    )
+    monkeypatch.setattr(
+        barge_in_probe,
+        "bus_xai_realtime_timing",
+        lambda: MappingProxyType({"runs": 5, "cancel_returned": 5}),
+    )
+    monkeypatch.setattr(
+        barge_in_probe,
+        "mode_switch_router_timing",
+        lambda: MappingProxyType({
+            "kind": "IN-PROCESS",
+            "runs": 2,
+            "switch_to_outgoing_tts_stop": MappingProxyType({"stopped": 2}),
+            "bargein_to_incoming_tts_stop": MappingProxyType({"stopped": 2}),
+            "incoming_kept_speaking_through_switch": 2,
+        }),
+    )
+    rc = barge_in_probe.main()
+    assert rc == 0  # SKIPPED (key absent), not FAILED
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "SKIPPED"
+
+    # 2. barge_in_probe rejects bool runs / None==None bypass and non-Mapping router sub-objects
+    monkeypatch.setattr(
+        barge_in_probe,
+        "bus_xai_realtime_timing",
+        lambda: {"runs": True, "cancel_returned": 1},
+    )
+    rc = barge_in_probe.main()
+    assert rc == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "FAIL" and "bus_xai_realtime_timing" in out["error"]
+
+    monkeypatch.setattr(
+        barge_in_probe,
+        "bus_xai_realtime_timing",
+        lambda: {"runs": 5, "cancel_returned": 5},
+    )
+    monkeypatch.setattr(
+        barge_in_probe,
+        "mode_switch_router_timing",
+        lambda: {
+            "kind": "IN-PROCESS",
+            "runs": 2,
+            "switch_to_outgoing_tts_stop": "not-a-mapping",
+            "bargein_to_incoming_tts_stop": {"stopped": 2},
+            "incoming_kept_speaking_through_switch": 2,
+        },
+    )
+    rc = barge_in_probe.main()
+    assert rc == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "FAIL" and "mode_switch_router" in out["error"]
+
+    # 3. v2v_budget_probe accepts MappingProxyType from scripted_self_check and last_network
+    monkeypatch.setattr(
+        v2v_budget_probe,
+        "scripted_self_check",
+        lambda: MappingProxyType({
+            "adapter_measured_equals_fixture": True,
+            "verdict_logic_expected_fail": True,
+        }),
+    )
+    monkeypatch.setattr(
+        v2v_budget_probe,
+        "last_network",
+        lambda: MappingProxyType({"status": "OK", "timings_ms": {"tls_ms": 12.3}, "ts_unix_ms": 1}),
+    )
+    rc = v2v_budget_probe.main()
+    assert rc == 0  # SKIPPED (key absent)
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "SKIPPED"
