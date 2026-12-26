@@ -6,6 +6,8 @@ export const MIN_AUDIO_DECODED_BYTES = 32;
 export const SPEAK_TEXT_HARD_MAX = 8_000; // reject before trim
 export const SPEAK_TEXT_SEND_MAX = 500;
 export const MAX_FILENAME_CHARS = 64;
+export const MAX_RAW_FILENAME_CHARS = 1_024;
+export const MAX_AUDIO_MIME_CHARS = 256;
 
 const CONTROL_CHARS_RE =
   /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
@@ -44,13 +46,14 @@ function sliceWithoutSplitSurrogate(text: string, max: number): string {
 
 export function audioMimeBase(mime: string): string {
   if (typeof mime !== "string") return "";
-  return mime.replace(CONTROL_CHARS_RE, "").trim().toLowerCase().split(";", 1)[0]!.trim();
+  const bounded = mime.length > MAX_AUDIO_MIME_CHARS ? mime.slice(0, MAX_AUDIO_MIME_CHARS) : mime;
+  return bounded.replace(CONTROL_CHARS_RE, "").trim().toLowerCase().split(";", 1)[0]!.trim();
 }
 
 export function isAllowedAudioMime(mime: unknown): mime is string {
-  if (typeof mime !== "string" || !mime.trim()) return false;
+  if (typeof mime !== "string") return false;
   const base = audioMimeBase(mime);
-  return (ALLOWED_AUDIO_MIME_BASES as readonly string[]).includes(base);
+  return Boolean(base) && (ALLOWED_AUDIO_MIME_BASES as readonly string[]).includes(base);
 }
 
 /** Strip paths/control chars; keep a short safe basename. */
@@ -65,7 +68,9 @@ export function sanitizeAudioFilename(filename: unknown, mimeFallback: string): 
   })();
   const fallback = `dictation.${extFromMime}`;
   if (typeof filename !== "string") return fallback;
-  const stripped = filename.replace(CONTROL_CHARS_RE, "").trim();
+  const boundedFilename =
+    filename.length > MAX_RAW_FILENAME_CHARS ? filename.slice(-MAX_RAW_FILENAME_CHARS) : filename;
+  const stripped = boundedFilename.replace(CONTROL_CHARS_RE, "").trim();
   if (!stripped) return fallback;
   const base = stripped.replace(/\\/g, "/").split("/").pop() || fallback;
   const cleaned = base

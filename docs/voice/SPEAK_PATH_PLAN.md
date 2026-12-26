@@ -6373,3 +6373,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --experimental-strip-types --test src/lib/mind/voice/hold-to-talk.test.ts src/lib/mind/voice/voice-chat-turn.test.ts src/lib/mind/voice/listen-guard.test.ts src/lib/mind/voice/speak-control.test.ts`: **34 passed** (0 failures, 874.6 ms).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 514.4 ms, `pipecat_ws`: 10.7 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 59.1 ms).
 - **Honest scope note**: Cycle 751 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 62.2% < 90%; not pushed).
+
+
+### Cycle 752 — Harden Shortcut Single-Read/Bounds & Voice-Input MIME/Filename Bounds (`shortcut.ts`, `voice-input.ts`) (2026-12-26)
+- **Changes**:
+  - `src/lib/mind/voice/shortcut.ts`:
+    - Hardened `tagNameOf()` to single-read `el.tagName` and `el.nodeName` and bound tag/node name strings to `MAX_TAG_NAME_CHARS = 64` before `.trim().toUpperCase()`.
+    - Bounded `contentEditable` (`MAX_CONTENT_EDITABLE_CHARS = 32`), `event.key` (exact length match to `VOICE_TOGGLE_SHORTCUT.key.length`), and `platform` (`MAX_PLATFORM_CHARS = 128`) before case-folding to prevent O(N) allocations on oversized strings.
+  - `src/lib/mind/voice/voice-input.ts`:
+    - Exported `MAX_AUDIO_MIME_CHARS = 256` and `MAX_RAW_FILENAME_CHARS = 1_024`.
+    - Bounded `audioMimeBase()` to `MAX_AUDIO_MIME_CHARS` before regex/trim/lower/split and removed the redundant unbounded `mime.trim()` scan in `isAllowedAudioMime()`.
+    - Bounded `sanitizeAudioFilename()` to the trailing `MAX_RAW_FILENAME_CHARS` characters before control-char stripping and path splitting so multi-MB paths preserve their basename without O(N) regex work.
+  - **Audit note**: Audited `src/lib/mind/voice/live-transcript.ts` and `src/lib/mind/voice/transcript-routing.ts` — both already enforce bounded raw scans (`MAX_RAW_VOICE_TRANSCRIPT_CHARS`), BiDi/control-char stripping, surrogate-pair-safe clamping, single-read hostile-getter guards, and frozen routing snapshots; their suites remained green.
+  - **Tests**: Added Cycle 752 regression tests in `src/lib/mind/voice/shortcut.test.ts` and `src/lib/mind/voice/voice-input.test.ts`.
+- **Tests & verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice/shortcut.test.ts src/lib/mind/voice/voice-input.test.ts src/lib/mind/voice/live-transcript.test.ts src/lib/mind/voice/transcript-routing.test.ts`: **31 passed** (0 failures, 175.9 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 482.5 ms, `pipecat_ws`: 13.1 ms, `whisper_loop`: 2.5 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 79.5 ms).
+- **Honest scope note**: Cycle 752 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 62.4% < 90%; not pushed).
+

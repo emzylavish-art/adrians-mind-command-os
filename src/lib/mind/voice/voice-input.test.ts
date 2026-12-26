@@ -9,7 +9,10 @@ import {
   validateSpeakTextInput,
   validateTranscribeAudioInput,
   ALLOWED_AUDIO_MIME_BASES,
+  MAX_AUDIO_MIME_CHARS,
+  MAX_RAW_FILENAME_CHARS,
   audioMimeBase,
+  isAllowedAudioMime,
 } from "./voice-input.ts";
 
 describe("voice-input H11", () => {
@@ -147,5 +150,21 @@ describe("voice-input H11", () => {
     assert.equal(decOk.ok, true);
     assert.equal(Object.isFrozen(decOk), true);
     assert.equal(Object.isFrozen(decErr), true);
+  });
+
+  it("bounds oversized mime and filename strings before regex normalization (Cycle 752)", () => {
+    assert.equal(MAX_AUDIO_MIME_CHARS, 256);
+    assert.equal(MAX_RAW_FILENAME_CHARS, 1_024);
+
+    const hugeMime = "audio/webm; codecs=" + "x".repeat(100_000);
+    assert.equal(audioMimeBase(hugeMime), "audio/webm");
+    assert.equal(isAllowedAudioMime(hugeMime), true);
+
+    const hugeInvalidMime = " ".repeat(1_000) + "audio/webm";
+    assert.equal(audioMimeBase(hugeInvalidMime), "");
+    assert.equal(isAllowedAudioMime(hugeInvalidMime), false);
+
+    const hugePathFilename = "dir/".repeat(50_000) + "voice-clip.wav";
+    assert.equal(sanitizeAudioFilename(hugePathFilename, "audio/wav"), "voice-clip.wav");
   });
 });

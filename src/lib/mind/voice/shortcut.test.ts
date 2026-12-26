@@ -164,4 +164,50 @@ describe("voice toggle shortcut", () => {
     assert.equal(isEditableKeyboardTarget(singleReadClosest as unknown as EventTarget), true);
     assert.equal(closestReads, 1);
   });
+
+  it("single-reads tagName/nodeName and bounds oversized tag, contentEditable, key, and platform strings (Cycle 752)", () => {
+    let tagReads = 0;
+    const singleReadTag = {
+      get tagName() {
+        tagReads += 1;
+        if (tagReads > 1) throw new Error("second tagName read");
+        return "INPUT";
+      },
+    };
+    assert.equal(isEditableKeyboardTarget(singleReadTag as unknown as EventTarget), true);
+    assert.equal(tagReads, 1);
+
+    let nodeReads = 0;
+    const singleReadNode = {
+      get tagName() {
+        return undefined;
+      },
+      get nodeName() {
+        nodeReads += 1;
+        if (nodeReads > 1) throw new Error("second nodeName read");
+        return "textarea";
+      },
+    };
+    assert.equal(isEditableKeyboardTarget(singleReadNode as unknown as EventTarget), true);
+    assert.equal(nodeReads, 1);
+
+    assert.equal(
+      isEditableKeyboardTarget({
+        tagName: "DIV",
+        contentEditable: "true" + "x".repeat(10_000),
+      } as unknown as EventTarget),
+      false,
+    );
+    assert.equal(
+      matchesVoiceToggleShortcut({
+        key: "v" + "x".repeat(10_000),
+        shiftKey: true,
+        ctrlKey: true,
+        metaKey: false,
+      }),
+      false,
+    );
+    assert.equal(voiceMicShortcutHint("x".repeat(10_000) + "Mac"), "Ctrl+Shift+V");
+    assert.equal(voiceMicShortcutHint("MacIntel " + "x".repeat(10_000)), "⌘⇧V");
+  });
 });
