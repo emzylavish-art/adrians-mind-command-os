@@ -1,20 +1,28 @@
 /** Pure helpers for persisting voice-mode turns into the chat thread. */
 
-const CONTROL_CHARS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/g;
+import {
+  MAX_RAW_VOICE_TRANSCRIPT_CHARS,
+  clampWithoutSplitSurrogate,
+  stripControlChars,
+} from "./limits.ts";
+
+export const MAX_VOICE_TURN_META_CHARS = 256;
 
 let fallbackIdSeq = 0;
 
 export type VoiceChatMessage = {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  at: string;
-  model?: string;
+  readonly id: string;
+  readonly role: "user" | "assistant";
+  readonly content: string;
+  readonly at: string;
+  readonly model?: string;
 };
 
-function cleanTurnText(value: unknown): string {
+function cleanTurnText(value: unknown, maxRawChars = MAX_RAW_VOICE_TRANSCRIPT_CHARS): string {
   if (typeof value !== "string") return "";
-  return value.replace(CONTROL_CHARS_RE, "").trim();
+  const bounded =
+    value.length > maxRawChars ? clampWithoutSplitSurrogate(value, maxRawChars) : value;
+  return stripControlChars(bounded).trim();
 }
 
 function safeReadField<T>(fn: () => T, fallback: T): T {
@@ -43,23 +51,29 @@ export function buildVoiceChatTurn(input: {
   model?: string;
   nowIso?: string;
   idFactory?: () => string;
-}): { user: VoiceChatMessage; assistant: VoiceChatMessage } | null {
+}): Readonly<{ user: VoiceChatMessage; assistant: VoiceChatMessage }> | null {
   if (!input || typeof input !== "object") return null;
   const userText = cleanTurnText(safeReadField(() => input.userText, ""));
   const assistantText = cleanTurnText(safeReadField(() => input.assistantText, ""));
   if (!userText || !assistantText) return null;
-  const cleanNowIso = cleanTurnText(safeReadField(() => input.nowIso, ""));
-  const at = cleanNowIso || new Date().toISOString();
-  const cleanModel = cleanTurnText(safeReadField(() => input.model, ""));
-  const model = cleanModel || "voice-direct";
-  const idFactory = safeReadField(
-    () => (typeof input.idFactory === "function" ? input.idFactory : undefined),
-    undefined,
+  const cleanNowIso = cleanTurnText(
+    safeReadField(() => input.nowIso, ""),
+    MAX_VOICE_TURN_META_CHARS,
   );
+  const at = cleanNowIso || new Date().toISOString();
+  const cleanModel = cleanTurnText(
+    safeReadField(() => input.model, ""),
+    MAX_VOICE_TURN_META_CHARS,
+  );
+  const model = cleanModel || "voice-direct";
+  const idFactory = safeReadField(() => {
+    const fn = input.idFactory;
+    return typeof fn === "function" ? fn : undefined;
+  }, undefined);
   const nextId = (avoid?: string): string => {
     if (idFactory) {
       try {
-        const cleaned = cleanTurnText(idFactory());
+        const cleaned = cleanTurnText(idFactory(), MAX_VOICE_TURN_META_CHARS);
         if (cleaned && cleaned !== avoid) return cleaned;
       } catch {
         /* fall back to generated UUID */
@@ -73,16 +87,16 @@ export function buildVoiceChatTurn(input: {
   };
   const userId = nextId();
   const assistantId = nextId(userId);
-  return {
-    user: { id: userId, role: "user", content: userText, at },
-    assistant: {
+  return Object.freeze({
+    user: Object.freeze({ id: userId, role: "user" as const, content: userText, at }),
+    assistant: Object.freeze({
       id: assistantId,
-      role: "assistant",
+      role: "assistant" as const,
       content: assistantText,
       at,
       model,
-    },
-  };
+    }),
+  });
 }
 
 /** PCM16 mono duration from raw byte length. */

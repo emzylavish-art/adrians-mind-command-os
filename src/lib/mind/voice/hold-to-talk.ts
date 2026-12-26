@@ -37,24 +37,44 @@ const BLOCKED_ROLE_SET = new Set<string>(HOLD_TO_TALK_BLOCKED_ROLES);
 export const HOLD_TO_TALK_BLOCKED_CLOSEST =
   "button, a, summary, input, textarea, select, [contenteditable='true'], [contenteditable=''], [contenteditable='plaintext-only'], [role='button'], [role='link'], [role='tab'], [role='option'], [role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio'], [role='checkbox'], [role='radio'], [role='switch'], [role='slider'], [role='spinbutton'], [role='listbox'], [role='combobox'], [role='treeitem'], [role='gridcell'], [role='summary'], [role='searchbox'], [role='textbox'], [aria-modal='true'], [role='dialog'], [role='alertdialog']";
 
+const MAX_DOM_TAG_CHARS = 64;
+const MAX_DOM_ROLE_CHARS = 256;
+const MODAL_ROLE_SET = new Set<string>(["dialog", "alertdialog"]);
+
 function tagNameOf(target: EventTarget | null): string {
   if (!target || typeof target !== "object") return "";
+  const el = target as { tagName?: unknown; nodeName?: unknown };
   try {
-    const el = target as { tagName?: unknown; nodeName?: unknown };
-    const raw = typeof el.tagName === "string" ? el.tagName : typeof el.nodeName === "string" ? el.nodeName : "";
-    return raw.toUpperCase();
+    const rawTag = el.tagName;
+    if (typeof rawTag === "string" && rawTag.length > 0) {
+      return (rawTag.length > MAX_DOM_TAG_CHARS ? rawTag.slice(0, MAX_DOM_TAG_CHARS) : rawTag).trim().toUpperCase();
+    }
   } catch {
-    return "";
+    /* ignore hostile tagName getter */
   }
+  try {
+    const rawNode = el.nodeName;
+    if (typeof rawNode === "string" && rawNode.length > 0) {
+      return (rawNode.length > MAX_DOM_TAG_CHARS ? rawNode.slice(0, MAX_DOM_TAG_CHARS) : rawNode).trim().toUpperCase();
+    }
+  } catch {
+    /* ignore hostile nodeName getter */
+  }
+  return "";
 }
 
-function roleOf(el: { getAttribute?: (name: string) => string | null }): string {
+function rolesOf(el: { getAttribute?: (name: string) => string | null }): string[] {
   try {
-    if (typeof el.getAttribute !== "function") return "";
-    const raw = el.getAttribute("role");
-    return typeof raw === "string" ? raw.trim().toLowerCase() : "";
+    const getAttr = el.getAttribute;
+    if (typeof getAttr !== "function") return [];
+    const raw = getAttr.call(el, "role");
+    if (typeof raw !== "string" || raw.length === 0) return [];
+    const bounded = raw.length > MAX_DOM_ROLE_CHARS ? raw.slice(0, MAX_DOM_ROLE_CHARS) : raw;
+    const trimmed = bounded.trim().toLowerCase();
+    if (!trimmed) return [];
+    return trimmed.split(/\s+/);
   } catch {
-    return "";
+    return [];
   }
 }
 
@@ -67,9 +87,10 @@ export function isVoiceModalOpen(doc: {
 } | null = typeof document !== "undefined" ? document : null): boolean {
   if (!doc || typeof doc !== "object") return false;
   try {
-    if (typeof doc.querySelector !== "function") return false;
+    const querySelector = doc.querySelector;
+    if (typeof querySelector !== "function") return false;
     return Boolean(
-      doc.querySelector("[aria-modal='true'], [role='dialog'], [role='alertdialog']"),
+      querySelector.call(doc, "[aria-modal='true'], [role='dialog'], [role='alertdialog']"),
     );
   } catch {
     return false;
@@ -100,10 +121,13 @@ export function isHoldToTalkBlockedTarget(target: EventTarget | null): boolean {
   } catch {
     /* ignore hostile getter */
   }
-  const ownRole = roleOf(el);
-  if (ownRole && BLOCKED_ROLE_SET.has(ownRole)) return true;
+  const ownRoles = rolesOf(el);
+  for (const role of ownRoles) {
+    if (BLOCKED_ROLE_SET.has(role) || MODAL_ROLE_SET.has(role)) return true;
+  }
   try {
-    if (typeof el.closest === "function" && el.closest(HOLD_TO_TALK_BLOCKED_CLOSEST)) {
+    const closest = el.closest;
+    if (typeof closest === "function" && closest.call(el, HOLD_TO_TALK_BLOCKED_CLOSEST)) {
       return true;
     }
   } catch {
@@ -149,6 +173,7 @@ export function shouldBeginHoldToTalk(
   let altKey = false;
   let shiftKey = false;
   let key = "";
+  let code = "";
   let target: EventTarget | null = null;
   try {
     isComposing = Boolean(event.isComposing);
@@ -157,7 +182,10 @@ export function shouldBeginHoldToTalk(
     metaKey = Boolean(event.metaKey);
     altKey = Boolean(event.altKey);
     shiftKey = Boolean(event.shiftKey);
-    key = typeof event.key === "string" ? event.key : "";
+    const rawKey = event.key;
+    key = typeof rawKey === "string" ? rawKey : "";
+    const rawCode = event.code;
+    code = typeof rawCode === "string" ? rawCode : "";
     target = event.target ?? null;
   } catch {
     return false;
@@ -172,7 +200,7 @@ export function shouldBeginHoldToTalk(
   })) {
     return false;
   }
-  if (!isHoldToTalkSpaceKey(event)) return false;
+  if (!isHoldToTalkSpaceKey({ key, code })) return false;
   if (repeat) return false;
   if (ctrlKey || metaKey || altKey) return false;
   if (isVoiceModalOpen(doc)) return false;
@@ -326,8 +354,10 @@ export function createHoldToTalkController(input: {
 
   const safePreventDefault = (event: KeyboardEvent) => {
     try {
-      if (event && typeof event.preventDefault === "function") {
-        event.preventDefault();
+      if (!event || typeof event !== "object") return;
+      const preventDefault = event.preventDefault;
+      if (typeof preventDefault === "function") {
+        preventDefault.call(event);
       }
     } catch {
       /* ignore synthetic event throw */
@@ -368,7 +398,7 @@ export function createHoldToTalkController(input: {
         return;
       }
       const elapsed = current - downAt;
-      if (!heldLongEnough(downAt, downAt + elapsed, threshold)) {
+      if (!heldLongEnough(downAt, current, threshold)) {
         const remaining = threshold - elapsed;
         if (retriesLeft > 0 && Number.isFinite(remaining) && remaining > 0) {
           const maxRetryDelay = Math.max(1, Math.ceil(threshold));
@@ -413,14 +443,15 @@ export function createHoldToTalkController(input: {
     (thresholdTimer as { unref?: () => void }).unref?.();
   };
 
-  return {
+  return Object.freeze({
     onKeyDown(event) {
-      if (disposed) return;
+      if (disposed || downAt != null) return;
       if (!shouldBeginHoldToTalk(event, safeGetDocument())) return;
-      if (downAt != null) return;
+      if (disposed || downAt != null) return;
       const startedAt = safeNow();
-      if (!Number.isFinite(startedAt)) return;
+      if (disposed || downAt != null || !Number.isFinite(startedAt)) return;
       safePreventDefault(event);
+      if (disposed || downAt != null) return;
       downAt = startedAt;
       armed = true;
       holdStarted = false;
@@ -449,5 +480,5 @@ export function createHoldToTalkController(input: {
     isHolding() {
       return holdStarted;
     },
-  };
+  });
 }

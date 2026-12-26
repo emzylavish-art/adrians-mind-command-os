@@ -150,4 +150,34 @@ describe("voice chat turn", () => {
     assert.equal(pcm16MonoDurationMs(Number.MAX_VALUE, 1e-300), 0);
   });
 
+
+  it("bounds raw turn text & metadata, strips LRM/RLM/ALM BiDi marks, single-reads idFactory, and freezes output (Cycle 751)", () => {
+    let factoryReads = 0;
+    let seq = 0;
+    const hugeUser = "a".repeat(70_000);
+    const hugeModel = "m".repeat(500);
+    const hugeIso = "2026-12-26T15:00:00Z" + "x".repeat(500);
+    const turn = buildVoiceChatTurn({
+      userText: hugeUser,
+      assistantText: "ok\u061C\u200E\u200F!",
+      model: hugeModel,
+      nowIso: hugeIso,
+      get idFactory() {
+        factoryReads += 1;
+        return () => `id-${++seq}-${"z".repeat(400)}`;
+      },
+    });
+    assert.ok(turn);
+    assert.equal(factoryReads, 1);
+    assert.equal(turn!.user.content.length, 65_536);
+    assert.equal(turn!.assistant.content, "ok!");
+    assert.equal(turn!.assistant.model!.length, 256);
+    assert.equal(turn!.user.at.length, 256);
+    assert.equal(turn!.user.id.length, 256);
+    assert.equal(turn!.assistant.id.length, 256);
+    assert.notEqual(turn!.user.id, turn!.assistant.id);
+    assert.equal(Object.isFrozen(turn), true);
+    assert.equal(Object.isFrozen(turn!.user), true);
+    assert.equal(Object.isFrozen(turn!.assistant), true);
+  });
 });

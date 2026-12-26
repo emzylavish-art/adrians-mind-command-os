@@ -6356,3 +6356,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 538.6 ms, `pipecat_ws`: 12.9 ms, `whisper_loop`: 2.5 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 94.5 ms).
 - **Honest scope note**: Cycle 750 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 62% < 90%; not pushed).
 
+
+### Cycle 751 — Harden Hold-to-Talk Single-Read/Re-entrancy & Voice-Chat-Turn Bounds/Freeze (`hold-to-talk.ts`, `voice-chat-turn.ts`) (2026-12-26)
+- **Changes**:
+  - `src/lib/mind/voice/hold-to-talk.ts`:
+    - Hardened `tagNameOf()`, `rolesOf()`, `isVoiceModalOpen()`, `isHoldToTalkBlockedTarget()`, `shouldBeginHoldToTalk()`, and `safePreventDefault()` to single-read DOM/event properties (`tagName`, `nodeName`, `getAttribute`, `querySelector`, `closest`, `key`, `code`, `preventDefault`) and bound tag/role string lengths before normalization.
+    - Updated `rolesOf()` to split whitespace-separated ARIA role tokens and match modal roles (`dialog`, `alertdialog`) alongside `BLOCKED_ROLE_SET` so minimal DOM stubs without `closest()` still block Space hold-to-talk.
+    - Hardened `createHoldToTalkController()` `onKeyDown()` to re-check `disposed || downAt != null` after `shouldBeginHoldToTalk()`, `safeNow()`, and `safePreventDefault()` so re-entrant `dispose()` calls cannot leak a live threshold timer; passed `current` directly to `heldLongEnough()`; froze the returned controller with `Object.freeze()`.
+  - `src/lib/mind/voice/voice-chat-turn.ts`:
+    - Exported `MAX_VOICE_TURN_META_CHARS = 256`.
+    - Replaced local control-char regex with `stripControlChars()`, `clampWithoutSplitSurrogate()`, and `MAX_RAW_VOICE_TRANSCRIPT_CHARS` from `./limits.ts`, bounding raw `userText`/`assistantText` to `65_536` chars (surrogate-pair safe) and `model`/`nowIso`/`idFactory()` metadata to `256` chars while also stripping LRM/RLM/ALM (`\u061C\u200E\u200F`) BiDi marks.
+    - Single-read `input.idFactory` and froze returned `{ user, assistant }` turn and message snapshots with `Object.freeze()`.
+  - **Audit note**: Audited `src/lib/mind/voice/listen-guard.ts` and `src/lib/mind/voice/speak-control.ts` — both already enforce single-read hostile-getter guards, frozen guard object, strict boolean/safe-integer validation, and isolated teardown; their suites remained green.
+  - **Tests**: Added Cycle 751 regression tests in `src/lib/mind/voice/hold-to-talk.test.ts` and `src/lib/mind/voice/voice-chat-turn.test.ts`.
+- **Tests & verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice/hold-to-talk.test.ts src/lib/mind/voice/voice-chat-turn.test.ts src/lib/mind/voice/listen-guard.test.ts src/lib/mind/voice/speak-control.test.ts`: **34 passed** (0 failures, 874.6 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 514.4 ms, `pipecat_ws`: 10.7 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 59.1 ms).
+- **Honest scope note**: Cycle 751 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 62.2% < 90%; not pushed).

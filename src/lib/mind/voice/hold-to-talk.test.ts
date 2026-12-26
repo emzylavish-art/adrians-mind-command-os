@@ -419,4 +419,98 @@ describe("hold-to-talk Space", () => {
     jumpCtl.dispose();
   });
 
+
+  it("single-reads event/DOM getters, handles multi-token ARIA roles, freezes controller, and prevents re-entrant preventDefault timer leaks (Cycle 751)", async () => {
+    // Single-read event.key / event.code in shouldBeginHoldToTalk
+    let keyReads = 0;
+    let codeReads = 0;
+    const singleReadEvent = {
+      get key() {
+        keyReads += 1;
+        return keyReads === 1 ? " " : "x";
+      },
+      get code() {
+        codeReads += 1;
+        return codeReads === 1 ? "Space" : "KeyX";
+      },
+      repeat: false,
+      target: { tagName: "DIV", getAttribute: () => null, closest: () => null } as unknown as EventTarget,
+    };
+    assert.equal(shouldBeginHoldToTalk(singleReadEvent, null), true);
+    assert.equal(keyReads, 1);
+    assert.equal(codeReads, 1);
+
+    // Multi-token ARIA role and modal role without closest()
+    assert.equal(
+      isHoldToTalkBlockedTarget({
+        tagName: "DIV",
+        getAttribute: (name: string) => (name === "role" ? "presentation button" : null),
+      } as unknown as EventTarget),
+      true,
+    );
+    assert.equal(
+      isHoldToTalkBlockedTarget({
+        tagName: "DIV",
+        getAttribute: (name: string) => (name === "role" ? "dialog" : null),
+      } as unknown as EventTarget),
+      true,
+    );
+
+    // Single-read getAttribute / closest / querySelector
+    let getAttrReads = 0;
+    let closestReads = 0;
+    const domTarget = {
+      tagName: "DIV",
+      get getAttribute() {
+        getAttrReads += 1;
+        return (name: string) => (name === "role" ? "presentation" : null);
+      },
+      get closest() {
+        closestReads += 1;
+        return () => null;
+      },
+    } as unknown as EventTarget;
+    assert.equal(isHoldToTalkBlockedTarget(domTarget), false);
+    assert.equal(getAttrReads, 1);
+    assert.equal(closestReads, 2); // 1 in isEditableKeyboardTarget + 1 single-read in isHoldToTalkBlockedTarget
+
+    let qsReads = 0;
+    const singleQsDoc = {
+      get querySelector() {
+        qsReads += 1;
+        return () => null;
+      },
+    };
+    assert.equal(isVoiceModalOpen(singleQsDoc), false);
+    assert.equal(qsReads, 1);
+
+    // Re-entrant dispose() inside event.preventDefault() must not schedule a timer or call start()
+    let starts = 0;
+    let t = 1000;
+    const ctl = createHoldToTalkController({
+      start: () => {
+        starts += 1;
+      },
+      stop: () => {},
+      isListening: () => false,
+      now: () => t,
+      thresholdMs: 20,
+      getDocument: () => null,
+    });
+    assert.equal(Object.isFrozen(ctl), true);
+
+    ctl.onKeyDown({
+      key: " ",
+      code: "Space",
+      repeat: false,
+      target: { tagName: "DIV", getAttribute: () => null, closest: () => null } as unknown as EventTarget,
+      preventDefault() {
+        ctl.dispose();
+      },
+    } as unknown as KeyboardEvent);
+    t = 1050;
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(starts, 0);
+    assert.equal(ctl.isHolding(), false);
+  });
 });
