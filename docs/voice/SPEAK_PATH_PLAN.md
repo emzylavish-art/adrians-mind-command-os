@@ -5906,3 +5906,19 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/pytest -q server/speak_state/`: **57 passed** (0 failures, 0.81s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 405.5 ms, `pipecat_ws`: 10.7 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 48.9 ms).
 - **Honest scope note**: Cycle 724 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 56.8% < 90%; not pushed).
+
+
+### Cycle 725 (20261226T083222Z) — Harden `server/pipecat/pipeline.py` & `ws_server.py` Metadata, Epoch, & Control-Char Guards
+- **Changes**:
+  - `server/pipecat/pipeline.py`:
+    - Tightened `_valid_frame_id()` to bound frame IDs to `0 <= val <= sys.maxsize`.
+    - Added `_is_stale_turn()` accepting any `collections.abc.Mapping` (including `MappingProxyType`) for `TURN_SRC_KEY` in both `StubLLM` and `StubTTS`, preserving fallback-to-frame-id semantics while dropping untagged frames with invalid/oversized frame IDs after an interruption.
+  - `server/pipecat/ws_server.py`:
+    - Added `_has_control_chars()` rejecting ASCII control characters / NUL (`ord < 32` or `ord == 127`) in `RawPcmSpeakSerializer` inbound `bargein`/`interrupt` IDs, `text`/`transcription` `timestamp` & `user_id` (falling back safely), and outbound `InterruptionFrame` `source` / `bargein_id` wire metadata.
+    - Hardened `RawPcmSpeakSerializer.serialize()` to accept `Mapping` metadata and drop frames with malformed (`not int` or `bool`) or mismatched `session_epoch`.
+    - Hardened `BotSpeechMonitor._is_stale()` to accept `Mapping` metadata and treat untagged frames with missing/invalid `frame.id` as stale after `_cut_below_id > 0`.
+  - Unit tests: Added `test_cycle725_pipeline_and_ws_server_turn_src_epoch_and_control_char_guards` in `server/pipecat/test_ws_server.py`.
+- **Tests & verification**:
+  - `server/pipecat/.venv/bin/pytest -q server/pipecat/`: **85 passed** (0 failures, 48.84s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 396.6 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 47.6 ms).
+- **Honest scope note**: Cycle 725 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 57% < 90%; not pushed).

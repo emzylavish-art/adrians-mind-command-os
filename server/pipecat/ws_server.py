@@ -97,6 +97,10 @@ def _is_pos_int(val: Any) -> bool:
     return isinstance(val, int) and not isinstance(val, bool) and 0 < val <= sys.maxsize
 
 
+def _has_control_chars(val: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in val)
+
+
 def _to_finite_float(val: Any) -> float | None:
     if isinstance(val, bool) or not isinstance(val, (int, float)):
         return None
@@ -252,12 +256,12 @@ class RawPcmSpeakSerializer(FrameSerializer):
         if self.should_ignore_frame(frame):
             return None
         frame_meta = getattr(frame, "metadata", None)
-        if isinstance(frame_meta, dict):
+        if isinstance(frame_meta, Mapping) and "session_epoch" in frame_meta:
             frame_epoch = frame_meta.get("session_epoch")
             if (
-                isinstance(frame_epoch, int)
-                and not isinstance(frame_epoch, bool)
-                and frame_epoch != self._session_epoch
+                not isinstance(frame_epoch, int)
+                or isinstance(frame_epoch, bool)
+                or frame_epoch != self._session_epoch
             ):
                 return None
         if isinstance(frame, OutputAudioRawFrame):
@@ -309,15 +313,18 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 except Exception:
                     pass
             meta = getattr(frame, "metadata", None)
-            src = meta.get("source") if isinstance(meta, dict) else None
+            is_meta_map = isinstance(meta, Mapping)
+            src = meta.get("source") if is_meta_map else None
             if src == "disconnect":
                 return None
             payload: dict[str, Any] = {"type": "interrupted"}
             if src:
-                payload["source"] = str(src)
-            elif isinstance(meta, dict) and "bargein_id" in meta:
+                src_s = str(src)
+                if not _has_control_chars(src_s):
+                    payload["source"] = src_s
+            elif is_meta_map and "bargein_id" in meta:
                 bid = meta.get("bargein_id")
-                if isinstance(bid, str) and bid:
+                if isinstance(bid, str) and bid and not _has_control_chars(bid):
                     payload["id"] = bid
                     try:
                         self._pending_bargein_ids.remove(bid)
@@ -381,7 +388,7 @@ class RawPcmSpeakSerializer(FrameSerializer):
                     bid_s = str(bid)
                 else:
                     bid_s = ""
-                if len(bid_s) > _MAX_BARGEIN_ID_CHARS:
+                if len(bid_s) > _MAX_BARGEIN_ID_CHARS or _has_control_chars(bid_s):
                     bid_s = ""
                 if bid_s:
                     if len(self._pending_bargein_ids) >= _MAX_PENDING_BARGEIN_IDS:
@@ -456,12 +463,16 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 ts_clean = raw_ts.strip() if isinstance(raw_ts, str) else ""
                 ts = (
                     ts_clean
-                    if ts_clean and len(ts_clean) <= _MAX_TIMESTAMP_CHARS
+                    if ts_clean and len(ts_clean) <= _MAX_TIMESTAMP_CHARS and not _has_control_chars(ts_clean)
                     else datetime.datetime.now(datetime.timezone.utc).isoformat()
                 )
                 raw_uid = msg.get("user_id")
                 uid_clean = raw_uid.strip() if isinstance(raw_uid, str) else ""
-                uid = uid_clean if uid_clean and len(uid_clean) <= _MAX_USER_ID_CHARS else "ws-user"
+                uid = (
+                    uid_clean
+                    if uid_clean and len(uid_clean) <= _MAX_USER_ID_CHARS and not _has_control_chars(uid_clean)
+                    else "ws-user"
+                )
                 return TranscriptionFrame(
                     text=text,
                     user_id=uid,
@@ -620,11 +631,11 @@ class BotSpeechMonitor:
         if self._cut_below_id <= 0:
             return False
         meta = getattr(frame, "metadata", None)
-        src_id = _valid_frame_id(meta.get("vs_turn_src_id")) if isinstance(meta, dict) else None
+        src_id = _valid_frame_id(meta.get("vs_turn_src_id")) if isinstance(meta, Mapping) else None
         if src_id is not None:
             return src_id < self._cut_below_id
         fid = _valid_frame_id(getattr(frame, "id", None))
-        return fid is not None and fid < self._cut_below_id
+        return fid is None or fid < self._cut_below_id
 
     def on_frame(self, frame: Frame) -> bool:
         now = _safe_clock(self._clock)

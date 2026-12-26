@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, List
 
@@ -40,9 +41,20 @@ _MAX_TEXT_CHARS = 32_768
 
 
 def _valid_frame_id(val: Any) -> int | None:
-    if isinstance(val, int) and not isinstance(val, bool) and val >= 0:
+    if isinstance(val, int) and not isinstance(val, bool) and 0 <= val <= sys.maxsize:
         return val
     return None
+
+
+def _is_stale_turn(frame: Frame, fid: int | None, cut_below_id: int) -> tuple[bool, int | None]:
+    meta = getattr(frame, "metadata", None)
+    src = _valid_frame_id(meta.get(TURN_SRC_KEY)) if isinstance(meta, Mapping) else None
+    stale = (
+        (src is not None and src < cut_below_id)
+        or (src is None and fid is not None and fid < cut_below_id)
+        or (src is None and fid is None and cut_below_id > 0)
+    )
+    return stale, src
 
 
 class StubTransportInput(FrameProcessor):
@@ -110,13 +122,8 @@ class StubLLM(FrameProcessor):
             await self.push_frame(reply, direction)
             return
         if isinstance(frame, TextFrame):
-            meta = getattr(frame, "metadata", None)
-            src = _valid_frame_id(meta.get(TURN_SRC_KEY)) if isinstance(meta, dict) else None
-            if (
-                (src is not None and src < self.cut_below_id)
-                or (src is None and fid is not None and fid < self.cut_below_id)
-                or (src is None and fid is None and self.cut_below_id > 0)
-            ):
+            stale, src = _is_stale_turn(frame, fid, self.cut_below_id)
+            if stale:
                 self.dropped_turns += 1
                 return
             text = frame.text[:_MAX_TEXT_CHARS] if isinstance(frame.text, str) else ""
@@ -177,13 +184,8 @@ class StubTTS(FrameProcessor):
             and isinstance(frame, TextFrame)
             and not isinstance(frame, (InterimTranscriptionFrame, TranscriptionFrame))
         ):
-            meta = getattr(frame, "metadata", None)
-            src = _valid_frame_id(meta.get(TURN_SRC_KEY)) if isinstance(meta, dict) else None
-            if (
-                (src is not None and src < self.cut_below_id)
-                or (src is None and fid is not None and fid < self.cut_below_id)
-                or (src is None and fid is None and self.cut_below_id > 0)
-            ):
+            stale, _ = _is_stale_turn(frame, fid, self.cut_below_id)
+            if stale:
                 self.dropped_replies += 1
                 return  # stale reply from an interrupted turn
             self.speaking = True

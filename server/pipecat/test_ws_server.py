@@ -4775,3 +4775,134 @@ def test_cycle717_ws_server_defaults_playback_bounds_and_reset_isolation():
         assert vad._vad_controller._vad_state == VADState.QUIET
 
     asyncio.run(_run())
+
+
+def test_cycle725_pipeline_and_ws_server_turn_src_epoch_and_control_char_guards():
+    """Cycle 725: StubLLM/StubTTS/BotSpeechMonitor handle MappingProxyType metadata,
+    reject oversized frame IDs (> sys.maxsize), and drop untagged missing-fid frames after
+    interruption; RawPcmSpeakSerializer rejects malformed session_epoch and control-char IDs."""
+    from types import MappingProxyType
+    from pipecat.frames.frames import (
+        InterruptionFrame,
+        OutputTransportMessageUrgentFrame,
+        TextFrame,
+        TranscriptionFrame,
+        TTSStartedFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+    import pipeline as pipe_mod
+    import ws_server as ws_mod
+
+    # 1. StubLLM & StubTTS: MappingProxyType metadata + >sys.maxsize frame id rejection
+    async def _run_pipeline_checks():
+        assert pipe_mod._valid_frame_id(sys.maxsize) == sys.maxsize
+        assert pipe_mod._valid_frame_id(sys.maxsize + 1) is None
+
+        llm = pipe_mod.StubLLM()
+        tts = pipe_mod.StubTTS()
+        llm_out: list = []
+        tts_out: list = []
+
+        async def _llm_push(frame, direction=FrameDirection.DOWNSTREAM):
+            llm_out.append(frame)
+
+        async def _tts_push(frame, direction=FrameDirection.DOWNSTREAM):
+            tts_out.append(frame)
+
+        llm.push_frame = _llm_push  # type: ignore[method-assign]
+        tts.push_frame = _tts_push  # type: ignore[method-assign]
+
+        llm.reset(100)
+        tts.reset(100)
+
+        # MappingProxyType with stale vs_turn_src_id=50 (even though frame.id > 100)
+        stale_map_frame = TextFrame(text="old reply")
+        stale_map_frame.id = 200
+        stale_map_frame.metadata = MappingProxyType({pipe_mod.TURN_SRC_KEY: 50})
+        await llm.process_frame(stale_map_frame, FrameDirection.DOWNSTREAM)
+        await tts.process_frame(stale_map_frame, FrameDirection.DOWNSTREAM)
+        assert llm.dropped_turns == 1
+        assert tts.dropped_replies == 1
+        assert tts.speaking is False
+
+        # Oversized frame.id (> sys.maxsize) without valid turn_src is treated as invalid fid -> dropped
+        huge_frame = TextFrame(text="huge id")
+        huge_frame.id = sys.maxsize + 99
+        await llm.process_frame(huge_frame, FrameDirection.DOWNSTREAM)
+        await tts.process_frame(huge_frame, FrameDirection.DOWNSTREAM)
+        assert llm.dropped_turns == 2
+        assert tts.dropped_replies == 2
+        assert tts.speaking is False
+
+        # Valid newer MappingProxyType turn_src passes through
+        ok_frame = TextFrame(text="fresh reply")
+        ok_frame.id = 210
+        ok_frame.metadata = MappingProxyType({pipe_mod.TURN_SRC_KEY: 150})
+        await llm.process_frame(ok_frame, FrameDirection.DOWNSTREAM)
+        await tts.process_frame(ok_frame, FrameDirection.DOWNSTREAM)
+        assert len(llm_out) == 1 and llm_out[0].text == "[stub-llm] fresh reply"
+        assert len(tts_out) == 1 and tts.speaking is True
+
+    asyncio.run(_run_pipeline_checks())
+
+    # 2. BotSpeechMonitor._is_stale: MappingProxyType and missing/invalid fid after cut
+    mon = ws_mod.BotSpeechMonitor()
+    mon.mark_interrupted(100)
+
+    f_map_stale = TTSStartedFrame()
+    f_map_stale.id = 200
+    f_map_stale.metadata = MappingProxyType({"vs_turn_src_id": 40})
+    assert mon.on_frame(f_map_stale) is False
+
+    f_no_fid = TTSStartedFrame()
+    f_no_fid.id = -5  # invalid fid -> treated as stale after cut
+    assert mon.on_frame(f_no_fid) is False
+    assert mon.stale_frames_ignored == 2
+    assert mon.speaking is False
+
+    # 3. RawPcmSpeakSerializer: malformed session_epoch & MappingProxyType + control-char IDs
+    async def _run_ser_checks():
+        ser = ws_mod.RawPcmSpeakSerializer()
+        # Malformed session_epoch is dropped
+        for bad_epoch in ("0", True, None, -1):
+            msg_frame = OutputTransportMessageUrgentFrame(message={"type": "ping"})
+            msg_frame.metadata = MappingProxyType({"session_epoch": bad_epoch})
+            assert await ser.serialize(msg_frame) is None
+
+        # Matching MappingProxyType session_epoch passes
+        ok_msg = OutputTransportMessageUrgentFrame(message={"type": "ping"})
+        ok_msg.metadata = MappingProxyType({"session_epoch": 0})
+        assert await ser.serialize(ok_msg) == '{"type": "ping"}'
+
+        # Control chars in bargein id are stripped/rejected on deserialize
+        inter = await ser.deserialize(json.dumps({"type": "bargein", "id": "bad\x00id\n"}))
+        assert isinstance(inter, InterruptionFrame)
+        assert inter.metadata["bargein_id"] == ""
+        assert ser._pending_bargein_ids == []
+
+        # Control chars in InterruptionFrame metadata source / bargein_id are not leaked on wire
+        dirty_src = InterruptionFrame()
+        dirty_src.metadata = MappingProxyType({"source": "vad\r\n"})
+        out_dirty_src = json.loads(await ser.serialize(dirty_src))
+        assert out_dirty_src == {"type": "interrupted"}
+
+        dirty_bid = InterruptionFrame()
+        dirty_bid.metadata = MappingProxyType({"bargein_id": "id\x07bell"})
+        out_dirty_bid = json.loads(await ser.serialize(dirty_bid))
+        assert out_dirty_bid == {"type": "interrupted"}
+
+        # Control chars in text timestamp / user_id fall back safely
+        tf = await ser.deserialize(
+            json.dumps({
+                "type": "text",
+                "text": "hello world",
+                "timestamp": "2026-12-26\nT00:00:00Z",
+                "user_id": "user\x00evil",
+            })
+        )
+        assert isinstance(tf, TranscriptionFrame)
+        assert tf.text == "hello world"
+        assert tf.user_id == "ws-user"
+        assert "\n" not in tf.timestamp and "\x00" not in tf.timestamp
+
+    asyncio.run(_run_ser_checks())
