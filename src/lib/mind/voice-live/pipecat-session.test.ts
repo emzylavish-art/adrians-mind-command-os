@@ -15,6 +15,10 @@ import {
 import {
   DEFAULT_PIPECAT_SAMPLE_RATE,
   DEFAULT_PIPECAT_WS_URL,
+  MAX_PIPECAT_WS_URL_SCAN_LEN,
+  MAX_PIPECAT_TEXT_SCAN_LEN,
+  MAX_PIPECAT_BARGE_IN_ID_SCAN_LEN,
+  MAX_PIPECAT_ERROR_LEN,
   PipecatVoiceSession,
   type PipecatSocketLike,
   type PipelineMode,
@@ -3103,5 +3107,96 @@ describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py
     sessionC.stop();
     setLiveVoiceOccupied(false);
   });
-});
 
+  it("hardens constructor/playback array rejection, hostile global WebSocket/AudioContext getters, and pre-trim scan bounds (cycle 763)", async () => {
+    setLiveVoiceOccupied(false);
+
+    // 1. Constructor rejects array handlers & array deps cleanly
+    const arrSession = new PipecatVoiceSession(
+      [] as unknown as Record<string, never>,
+      [] as unknown as Record<string, never>,
+    );
+    assert.equal(arrSession.currentPhase, "off");
+    assert.equal(arrSession.wireSampleRate, DEFAULT_PIPECAT_SAMPLE_RATE);
+
+    // 2. Hostile globalThis.AudioContext getter & array depPlayback do not crash start()
+    const origAudioDesc = Object.getOwnPropertyDescriptor(globalThis, "AudioContext");
+    const origWsDesc = Object.getOwnPropertyDescriptor(globalThis, "WebSocket");
+    try {
+      Object.defineProperty(globalThis, "AudioContext", {
+        configurable: true,
+        get() {
+          throw new Error("hostile AudioContext getter");
+        },
+      });
+
+      let ws: FakePipecatSocket | null = null;
+      const arrPlayback = Object.assign([] as unknown[], {
+        isPlaying: true,
+        interrupt: () => {
+          throw new Error("array playback should not be used");
+        },
+      }) as unknown as LivePlayback;
+
+      // Oversized padded URL falls back to DEFAULT_PIPECAT_WS_URL without scanning huge string
+      const paddedUrl = " ".repeat(MAX_PIPECAT_WS_URL_SCAN_LEN + 10) + "ws://127.0.0.1:9999";
+      let capturedUrl = "";
+      const session = new PipecatVoiceSession(
+        {},
+        {
+          url: paddedUrl,
+          skipMic: true,
+          playback: arrPlayback,
+          socketFactory: (u) => {
+            capturedUrl = u;
+            ws = new FakePipecatSocket();
+            queueMicrotask(() => ws!.openNow());
+            return ws;
+          },
+        },
+      );
+      assert.equal(await session.start(), true);
+      assert.equal(capturedUrl, DEFAULT_PIPECAT_WS_URL);
+
+      // Oversized text rejected before trim()
+      const hugeText = " ".repeat(MAX_PIPECAT_TEXT_SCAN_LEN + 5) + "hi";
+      assert.equal(session.sendText(hugeText), false);
+
+      // Oversized barge-in id is sliced safely before trim()
+      const hugeBargeId = "b".repeat(MAX_PIPECAT_BARGE_IN_ID_SCAN_LEN + 100);
+      const sentId = session.sendBargeIn(hugeBargeId);
+      assert.ok(sentId !== null && sentId.length <= 256);
+
+      session.stop();
+
+      // 3. Hostile globalThis.WebSocket getter fails start() cleanly with bounded error message
+      Object.defineProperty(globalThis, "WebSocket", {
+        configurable: true,
+        get() {
+          throw new Error("hostile WebSocket getter");
+        },
+      });
+      const errors: string[] = [];
+      const wsFailSession = new PipecatVoiceSession(
+        { onError: (m) => errors.push(m) },
+        { skipMic: true },
+      );
+      assert.equal(await wsFailSession.start(), false);
+      assert.ok(errors.length >= 1);
+      assert.ok(errors[0].length <= MAX_PIPECAT_ERROR_LEN);
+      wsFailSession.stop();
+    } finally {
+      if (origAudioDesc) {
+        Object.defineProperty(globalThis, "AudioContext", origAudioDesc);
+      } else {
+        delete (globalThis as Record<string, unknown>).AudioContext;
+      }
+      if (origWsDesc) {
+        Object.defineProperty(globalThis, "WebSocket", origWsDesc);
+      } else {
+        delete (globalThis as Record<string, unknown>).WebSocket;
+      }
+      setLiveVoiceOccupied(false);
+    }
+  });
+});

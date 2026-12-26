@@ -12,6 +12,9 @@ import {
   isValidPipecatWireSampleRate,
   pipelineModeBadge,
   MAX_PIPECAT_WS_URL_LEN,
+  MAX_PIPECAT_WS_URL_SCAN_LEN,
+  MAX_VOICE_SECRET_TOKEN_LEN,
+  MAX_TRANSPORT_ERROR_MESSAGE_LEN,
   probePipecatWsHealth,
   sanitizePipecatWsUrl,
   PIPELINE_MODE_STORAGE_KEY,
@@ -9334,5 +9337,84 @@ describe("VoiceTransportController fallback & occupancy hygiene (cycle 620)", ()
     assert.equal(canceledRes.ok, false);
     assert.equal(canceledRes.error, "Health check canceled.");
   });
-});
 
+  it("hardens storage/options/deps array rejection, strict boolean aborted signal, and pre-trim scan bounds (cycle 763)", async () => {
+    // 1. Array-as-storage is rejected for read/write helpers
+    const arrStorage = Object.assign([] as unknown[], {
+      getItem: () => "8000",
+      setItem: () => {
+        throw new Error("should not call array storage setItem");
+      },
+    }) as unknown as Storage;
+    assert.equal(readStoredPipecatWireSampleRate(arrStorage, 16_000), 16_000);
+    assert.equal(readStoredPipecatWsUrl(arrStorage), DEFAULT_PIPECAT_WS_URL);
+    assert.equal(writeStoredPipecatWsUrl("ws://127.0.0.1:8765", arrStorage), "ws://127.0.0.1:8765");
+
+    // 2. Oversized pre-trim URL and sample rate strings are rejected cleanly
+    const paddedUrl = " ".repeat(MAX_PIPECAT_WS_URL_SCAN_LEN) + "ws://127.0.0.1:8765";
+    assert.equal(sanitizePipecatWsUrl(paddedUrl), DEFAULT_PIPECAT_WS_URL);
+    const probeRes = await probePipecatWsHealth(paddedUrl);
+    assert.equal(probeRes.ok, false);
+    assert.match(probeRes.error ?? "", /exceeds/);
+
+    const hugeRateStorage = {
+      getItem: () => " ".repeat(100) + "8000",
+    } as unknown as Pick<Storage, "getItem">;
+    assert.equal(readStoredPipecatWireSampleRate(hugeRateStorage, 16_000), 16_000);
+
+    // 3. Array-as-options in resolveInitialLiveVoiceConfig & probePipecatWsHealth
+    const arrOpts = Object.assign([] as unknown[], {
+      pipelineMode: "whisper_loop",
+      wireSampleRate: 8000,
+    }) as unknown as { pipelineMode?: unknown; wireSampleRate?: unknown };
+    const cfg = resolveInitialLiveVoiceConfig(arrOpts, null);
+    assert.equal(cfg.pipelineMode, "xai_realtime");
+    assert.equal(cfg.wireSampleRate, 16_000);
+
+    // 4. Strict boolean aborted check: truthy non-boolean "false" or array signal is NOT treated as aborted
+    let fetched = 0;
+    const minter = createSafeVoiceSecretMinter(async () => {
+      fetched++;
+      return { ok: true, value: "tok_cycle763", expiresAt: 999999 };
+    });
+    const nonBoolSignal = { aborted: "false" } as unknown as AbortSignal;
+    const minted1 = await minter(nonBoolSignal);
+    assert.equal(minted1.ok, true);
+    assert.equal(fetched, 1);
+
+    const arrSignal = Object.assign([] as unknown[], { aborted: true }) as unknown as AbortSignal;
+    const minted2 = await minter(arrSignal);
+    assert.equal(minted2.ok, true);
+    assert.equal(fetched, 2);
+
+    // 5. Secret token length bound & oversized error message cap
+    const hugeTokenMinter = createSafeVoiceSecretMinter(async () => ({
+      ok: true,
+      value: "a".repeat(MAX_VOICE_SECRET_TOKEN_LEN + 10),
+    }));
+    const hugeTokRes = await hugeTokenMinter();
+    assert.equal(hugeTokRes.ok, false);
+
+    const hugeErrMinter = createSafeVoiceSecretMinter(async () => {
+      throw new Error("E".repeat(MAX_TRANSPORT_ERROR_MESSAGE_LEN + 500));
+    });
+    const hugeErrRes = await hugeErrMinter();
+    assert.equal(hugeErrRes.ok, false);
+    if (!hugeErrRes.ok) {
+      assert.ok(hugeErrRes.error.length <= MAX_TRANSPORT_ERROR_MESSAGE_LEN);
+    }
+
+    // 6. VoiceTransportController rejects array handlers, array deps, and array speaker
+    const arrSpeaker = Object.assign([] as unknown[], {
+      setVolume: () => {
+        throw new Error("array speaker should not be used");
+      },
+    }) as unknown as LiveSpeakerGain;
+    const ctrl = new VoiceTransportController(
+      [] as unknown as Record<string, never>,
+      { speaker: arrSpeaker } as unknown as ConstructorParameters<typeof VoiceTransportController>[1],
+    );
+    assert.equal(ctrl.isActive, false);
+    ctrl.end();
+  });
+});

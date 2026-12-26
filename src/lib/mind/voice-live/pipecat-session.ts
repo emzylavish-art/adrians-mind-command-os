@@ -115,8 +115,12 @@ const TRY_AGAIN_RETRY_DELAY_MS = 60;
 const MAX_PIPECAT_SAMPLE_RATE = 384_000;
 const MAX_PENDING_BARGE_INS = 64;
 const MAX_PIPECAT_WS_URL_LEN = 2048;
+export const MAX_PIPECAT_WS_URL_SCAN_LEN = MAX_PIPECAT_WS_URL_LEN * 4;
 const MAX_PIPECAT_TEXT_LEN = 32_768;
+export const MAX_PIPECAT_TEXT_SCAN_LEN = MAX_PIPECAT_TEXT_LEN * 2;
 const MAX_PIPECAT_BARGE_IN_ID_LEN = 256;
+export const MAX_PIPECAT_BARGE_IN_ID_SCAN_LEN = MAX_PIPECAT_BARGE_IN_ID_LEN * 4;
+export const MAX_PIPECAT_ERROR_LEN = 2048;
 const MAX_PIPECAT_INBOUND_JSON_LEN = 65_536;
 const MAX_PIPECAT_PCM_FRAME_BYTES = 1_048_576;
 
@@ -134,11 +138,14 @@ function safeReadProp(obj: unknown, key: string): unknown {
 function safeFormatError(err: unknown, fallback = "Pipecat voice session error"): string {
   if (err instanceof Error) {
     const msg = safeReadProp(err, "message");
-    if (typeof msg === "string" && msg.length > 0) return msg;
+    if (typeof msg === "string" && msg.length > 0) {
+      return msg.length > MAX_PIPECAT_ERROR_LEN ? msg.slice(0, MAX_PIPECAT_ERROR_LEN) : msg;
+    }
   }
   try {
     const text = String(err);
-    return text.length > 0 ? text : fallback;
+    if (text.length === 0) return fallback;
+    return text.length > MAX_PIPECAT_ERROR_LEN ? text.slice(0, MAX_PIPECAT_ERROR_LEN) : text;
   } catch {
     return fallback;
   }
@@ -172,8 +179,8 @@ function safeInterruptPlayback(pb: LivePlayback | null): void {
 }
 
 function safeIsPlaybackPlaying(pb: LivePlayback | null): boolean {
-  if (!pb) return false;
-  return Boolean(safeReadProp(pb, "isPlaying"));
+  if (!pb || typeof pb !== "object" || Array.isArray(pb)) return false;
+  return safeReadProp(pb, "isPlaying") === true;
 }
 
 function toArrayBuffer(data: unknown): ArrayBuffer | null {
@@ -229,8 +236,9 @@ export class PipecatVoiceSession {
   private stopped = false;
 
   constructor(handlers: PipecatSessionHandlers = {}, deps: PipecatSessionDeps = {}) {
-    this.handlers = handlers && typeof handlers === "object" ? handlers : {};
-    const safeDeps = deps && typeof deps === "object" ? deps : {};
+    this.handlers =
+      handlers && typeof handlers === "object" && !Array.isArray(handlers) ? handlers : {};
+    const safeDeps = deps && typeof deps === "object" && !Array.isArray(deps) ? deps : {};
     this.deps = safeDeps;
     const rawRate = safeReadProp(safeDeps, "wireSampleRate");
     this.currentWireSampleRate =
@@ -340,7 +348,10 @@ export class PipecatVoiceSession {
     this.setPhase("connecting");
 
     const rawUrl = safeReadProp(this.deps, "url");
-    const trimmedUrl = typeof rawUrl === "string" ? rawUrl.trim() : "";
+    const trimmedUrl =
+      typeof rawUrl === "string" && rawUrl.length <= MAX_PIPECAT_WS_URL_SCAN_LEN
+        ? rawUrl.trim()
+        : "";
     const url =
       trimmedUrl.length > 0 && trimmedUrl.length <= MAX_PIPECAT_WS_URL_LEN
         ? trimmedUrl
@@ -466,11 +477,11 @@ export class PipecatVoiceSession {
       }
 
       const depPlayback = safeReadProp(this.deps, "playback") as LivePlayback | undefined;
-      if (depPlayback && typeof depPlayback === "object") {
+      if (depPlayback && typeof depPlayback === "object" && !Array.isArray(depPlayback)) {
         this.disposeOwnedPlayback();
         this.playback = depPlayback;
         this.ownsPlayback = false;
-      } else if (typeof AudioContext !== "undefined" && !this.playback) {
+      } else if (typeof safeReadProp(globalThis, "AudioContext") === "function" && !this.playback) {
         this.playback = createLivePlayback();
         this.ownsPlayback = true;
       }
@@ -767,7 +778,7 @@ export class PipecatVoiceSession {
 
   /** Inject a text turn (ws_server.py converts to TranscriptionFrame). */
   sendText(text: string): boolean {
-    if (typeof text !== "string") return false;
+    if (typeof text !== "string" || text.length > MAX_PIPECAT_TEXT_SCAN_LEN) return false;
     const trimmed = text.trim();
     if (
       !trimmed ||
@@ -873,7 +884,13 @@ export class PipecatVoiceSession {
     ) {
       return null;
     }
-    const trimmedId = typeof id === "string" ? id.trim() : "";
+    const boundedId =
+      typeof id === "string"
+        ? id.length > MAX_PIPECAT_BARGE_IN_ID_SCAN_LEN
+          ? id.slice(0, MAX_PIPECAT_BARGE_IN_ID_SCAN_LEN)
+          : id
+        : "";
+    const trimmedId = boundedId.trim();
     const cleanId =
       trimmedId.length > 0 ? trimmedId.slice(0, MAX_PIPECAT_BARGE_IN_ID_LEN) : null;
     const bargeId = cleanId ?? `bi-${++this.bargeInSeq}`;
@@ -951,10 +968,11 @@ export class PipecatVoiceSession {
     if (typeof factory === "function") {
       return (factory as (u: string) => PipecatSocketLike).call(this.deps, url);
     }
-    if (typeof WebSocket !== "function") {
+    const WsCtor = safeReadProp(globalThis, "WebSocket");
+    if (typeof WsCtor !== "function") {
       throw new Error("WebSocket is not available in this environment.");
     }
-    return new WebSocket(url) as unknown as PipecatSocketLike;
+    return new (WsCtor as typeof WebSocket)(url) as unknown as PipecatSocketLike;
   }
 
   private cleanupTransport() {

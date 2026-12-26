@@ -46,8 +46,9 @@ function freezeResult<T extends object>(value: T): T {
 
 function safeStorageGetItem(storage: Pick<Storage, "getItem"> | null | undefined, key: string): unknown {
   try {
+    if (!storage || typeof storage !== "object" || Array.isArray(storage)) return null;
     const getItem = safeReadProp<Storage["getItem"]>(storage, "getItem");
-    if (!storage || typeof getItem !== "function") return null;
+    if (typeof getItem !== "function") return null;
     return getItem.call(storage, key);
   } catch {
     return null;
@@ -60,8 +61,9 @@ function safeStorageSetItem(
   value: string,
 ): void {
   try {
+    if (!storage || typeof storage !== "object" || Array.isArray(storage)) return;
     const setItem = safeReadProp<Storage["setItem"]>(storage, "setItem");
-    if (storage && typeof setItem === "function") {
+    if (typeof setItem === "function") {
       setItem.call(storage, key, value);
     }
   } catch {
@@ -72,8 +74,9 @@ function safeStorageSetItem(
 function getSafeLocalStorage(): Storage | null {
   try {
     const storage = safeReadProp<Storage>(globalThis, "localStorage");
+    if (!storage || typeof storage !== "object" || Array.isArray(storage)) return null;
     const getItem = safeReadProp<Storage["getItem"]>(storage, "getItem");
-    if (!storage || typeof getItem !== "function") return null;
+    if (typeof getItem !== "function") return null;
     return storage;
   } catch {
     return null;
@@ -82,17 +85,26 @@ function getSafeLocalStorage(): Storage | null {
 
 function safeIsSignalAborted(signal?: AbortSignal | null): boolean {
   try {
-    return Boolean(safeReadProp<boolean>(signal, "aborted"));
+    if (!signal || typeof signal !== "object" || Array.isArray(signal)) return false;
+    return safeReadProp<unknown>(signal, "aborted") === true;
   } catch {
     return false;
   }
 }
 
+export const MAX_TRANSPORT_ERROR_MESSAGE_LEN = 2048;
+
 function safeErrorMessage(caught: unknown, fallback: string): string {
   try {
     if (caught instanceof Error) {
       const msg = safeReadProp<unknown>(caught, "message");
-      if (typeof msg === "string" && msg.trim()) return msg;
+      if (typeof msg === "string") {
+        const bounded =
+          msg.length > MAX_TRANSPORT_ERROR_MESSAGE_LEN
+            ? msg.slice(0, MAX_TRANSPORT_ERROR_MESSAGE_LEN)
+            : msg;
+        if (bounded.trim()) return bounded;
+      }
     }
   } catch {
     /* ignore hostile Error getters */
@@ -165,9 +177,13 @@ const CONTROL_AND_BIDI_RE =
   /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 const INVALID_WS_TOKEN_RE = /[\u0000-\u001f\u007f\s,]/;
 export const MAX_PIPECAT_WS_URL_LEN = 2048;
+export const MAX_PIPECAT_WS_URL_SCAN_LEN = MAX_PIPECAT_WS_URL_LEN * 4;
+export const MAX_VOICE_SECRET_TOKEN_LEN = 4096;
+export const MAX_VOICE_SECRET_TOKEN_SCAN_LEN = MAX_VOICE_SECRET_TOKEN_LEN * 4;
+export const MAX_IMAGE_CAPTION_SCAN_LEN = 65_536;
 
 function isSafeWsUrl(raw: unknown): raw is string {
-  if (typeof raw !== "string") return false;
+  if (typeof raw !== "string" || raw.length > MAX_PIPECAT_WS_URL_SCAN_LEN) return false;
   const trimmed = raw.trim();
   if (!trimmed || trimmed.length > MAX_PIPECAT_WS_URL_LEN || CONTROL_AND_BIDI_RE.test(trimmed)) {
     return false;
@@ -222,7 +238,7 @@ export function readStoredPipecatWireSampleRate(
     ? fallback
     : DEFAULT_PIPECAT_SAMPLE_RATE;
   const rawVal = safeStorageGetItem(storage, PIPECAT_WIRE_SAMPLE_RATE_STORAGE_KEY);
-  const raw = typeof rawVal === "string" ? rawVal.trim() : "";
+  const raw = typeof rawVal === "string" && rawVal.length <= 64 ? rawVal.trim() : "";
   if (!raw) return safeFallback;
   const parsed = Number(raw);
   return isValidPipecatWireSampleRate(parsed) ? parsed : safeFallback;
@@ -240,7 +256,7 @@ export function resolveInitialLiveVoiceConfig(
   pipecatWsUrl: string;
   wireSampleRate: PipecatWireSampleRate;
 } {
-  const opts = options && typeof options === "object" ? options : {};
+  const opts = options && typeof options === "object" && !Array.isArray(options) ? options : {};
   const rawMode = safeReadProp<unknown>(opts, "pipelineMode");
   const rawWsUrl = safeReadProp<unknown>(opts, "pipecatWsUrl");
   const rawRate = safeReadProp<unknown>(opts, "wireSampleRate");
@@ -274,8 +290,11 @@ export function createSafeVoiceSecretMinter(
         return freezeResult({ ok: false, error: formatVoiceClientError(secret) });
       }
       const rawValue = safeReadProp<unknown>(secret, "value");
-      const value = typeof rawValue === "string" ? rawValue.trim() : "";
-      if (!value || INVALID_WS_TOKEN_RE.test(value)) {
+      const value =
+        typeof rawValue === "string" && rawValue.length <= MAX_VOICE_SECRET_TOKEN_SCAN_LEN
+          ? rawValue.trim()
+          : "";
+      if (!value || value.length > MAX_VOICE_SECRET_TOKEN_LEN || INVALID_WS_TOKEN_RE.test(value)) {
         return freezeResult({ ok: false, error: "Voice secret service returned no token." });
       }
       const rawExpiresAt = safeReadProp<unknown>(secret, "expiresAt");
@@ -326,6 +345,14 @@ export async function probePipecatWsHealth(
       error: "URL must be a string.",
     });
   }
+  if (url.length > MAX_PIPECAT_WS_URL_SCAN_LEN) {
+    return freezeResult({
+      ok: false,
+      url: url.slice(0, MAX_PIPECAT_WS_URL_LEN).trim(),
+      latencyMs: 0,
+      error: `WebSocket URL exceeds ${MAX_PIPECAT_WS_URL_LEN} characters.`,
+    });
+  }
   const trimmed = url.trim();
   if (trimmed.length > MAX_PIPECAT_WS_URL_LEN) {
     return freezeResult({
@@ -368,7 +395,7 @@ export async function probePipecatWsHealth(
     return freezeResult({ ok: false, url: trimmed, latencyMs: 0, error: "Invalid WebSocket URL." });
   }
 
-  const opts = options && typeof options === "object" ? options : {};
+  const opts = options && typeof options === "object" && !Array.isArray(options) ? options : {};
   const rawWsImpl = safeReadProp<typeof WebSocket>(opts, "WebSocketImpl");
   const WsCtor =
     rawWsImpl ??
@@ -661,12 +688,19 @@ export class VoiceTransportController {
   private readonly occupancyOwner = `voice-transport-${++transportOccupancyOwnerSeq}`;
 
   constructor(handlers: VoiceTransportHandlers = {}, deps: VoiceTransportDeps) {
-    const safeHandlers = handlers && typeof handlers === "object" ? handlers : {};
+    const safeHandlers =
+      handlers && typeof handlers === "object" && !Array.isArray(handlers) ? handlers : {};
     const safeDeps =
-      deps && typeof deps === "object" ? deps : ({} as VoiceTransportDeps);
+      deps && typeof deps === "object" && !Array.isArray(deps)
+        ? deps
+        : ({} as VoiceTransportDeps);
     this.handlers = safeHandlers;
     this.deps = safeDeps;
-    const providedSpeaker = safeReadProp<LiveSpeakerGain>(safeDeps, "speaker");
+    const rawSpeaker = safeReadProp<unknown>(safeDeps, "speaker");
+    const providedSpeaker =
+      rawSpeaker && typeof rawSpeaker === "object" && !Array.isArray(rawSpeaker)
+        ? (rawSpeaker as LiveSpeakerGain)
+        : undefined;
     this.ownsSpeaker = !providedSpeaker;
     this.speaker =
       providedSpeaker ??
@@ -1155,7 +1189,13 @@ export class VoiceTransportController {
       return this.xaiSession.attachImageContext(jpegBase64, caption);
     }
     void jpegBase64;
-    const trimmed = typeof caption === "string" ? caption.trim() : "";
+    const boundedCaption =
+      typeof caption === "string"
+        ? caption.length > MAX_IMAGE_CAPTION_SCAN_LEN
+          ? caption.slice(0, MAX_IMAGE_CAPTION_SCAN_LEN)
+          : caption
+        : "";
+    const trimmed = boundedCaption.trim();
     if (trimmed) {
       const captionSent = this.sendText(`(Attached image) ${trimmed}`);
       if (!captionSent) {
