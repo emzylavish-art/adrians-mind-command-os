@@ -6188,3 +6188,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/pytest -q server/pipecat/test_pipecat_streaming.py server/xai_realtime/test_adapter.py server/speak_state/test_speak_state_bridge.py server/speak_state/test_bus_feeder.py server/speak_state/test_mode_router.py`: **101 passed** (0 failures, 1.22s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 600.6 ms, `pipecat_ws`: 11.8 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 54.2 ms).
 - **Honest scope note**: Cycle 740 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 59.9% < 90%; not pushed).
+### Cycle 741 — Harden `ws_server.py`, `whisper_loop/loop.py`, `piper_tts.py` & `local_llm.py` Mapping, CLI Argv, Strict-Bool & Path Guards (2026-12-26)
+- **Changes**:
+  - `server/pipecat/ws_server.py`:
+    - Generalized `RawPcmSpeakSerializer.serialize()` (with `_normalize_json_mappings()`), `SpeakStateForwarder.record()`, `SpeakStateForwarder.process_frame()` (`meta.get("source")`), and `AcousticBargeIn.process_frame()` (`meta.get("vs_dt_rms")`) from `dict` to `collections.abc.Mapping` so read-only `MappingProxyType` messages and frame metadata serialize and route cleanly.
+    - Guarded `main(argv)` against `str`/`bytes`/`bytearray`/`memoryview` inputs (exit 2) and enforced strict `isinstance(result, Mapping) and result.get("ok") is True` exit-code checking.
+  - `server/whisper_loop/loop.py`:
+    - Hardened `run_file(pcm_path)` to reject `bytes`/`bytearray`/`memoryview`, empty/whitespace, >4096-char, and ASCII control-char (`\x00`..`\x1f`, `\x7f`) paths before filesystem access, and opened the validated `pcm_file` directly.
+    - Guarded `main(argv)` against `str`/`bytes`/`bytearray`/`memoryview` inputs (exit 2) and enforced strict `isinstance(result, Mapping) and result.get("ok") is True` exit-code checking for `--run-file` and `--dry-construct`.
+  - `server/whisper_loop/piper_tts.py` & `server/whisper_loop/local_llm.py`:
+    - Added `_validate_path_str()` (`<= 4096` chars, no ASCII control chars/NUL) and `bytes`/`bytearray`/`memoryview` rejection to `_resolve_voice_path()` and `_resolve_model_path()` (covering explicit args and `VS_PIPER_VOICE`/`VS_LLM_GGUF` env vars), and caught `(ValueError, OSError)` in `voice_available()` / `model_available()` so malformed paths return `False` cleanly.
+  - **Tests**: Added Cycle 741 unit tests across `server/pipecat/test_ws_server.py`, `server/whisper_loop/test_whisper_loop.py`, `server/whisper_loop/test_piper_tts.py`, and `server/whisper_loop/test_local_llm.py`.
+- **Tests & verification**:
+  - `server/pipecat/.venv/bin/pytest -q server/pipecat/test_ws_server.py server/whisper_loop/test_whisper_loop.py server/whisper_loop/test_piper_tts.py server/whisper_loop/test_local_llm.py`: **123 passed** (0 failures, 63.49s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 443.5 ms, `pipecat_ws`: 10.8 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 50.2 ms).
+- **Honest scope note**: Cycle 741 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 60.2% < 90%; not pushed).

@@ -32,7 +32,7 @@ import os
 import sys
 import time
 from pathlib import Path
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Mapping, MutableMapping, Sequence
 from types import MappingProxyType
 from typing import Any, Callable, List
 
@@ -334,14 +334,16 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 payload["id"] = self._pending_bargein_ids.pop(0)
             return json.dumps(payload, allow_nan=False)
         if isinstance(frame, (OutputTransportMessageFrame, OutputTransportMessageUrgentFrame)):
+            msg = frame.message
             if (
-                isinstance(frame.message, dict)
-                and frame.message.get("type") == "pipeline.mode"
-                and frame.message.get("mode") == self._pending_mode
+                isinstance(msg, Mapping)
+                and msg.get("type") == "pipeline.mode"
+                and msg.get("mode") == self._pending_mode
             ):
                 self._pending_mode = None
             try:
-                return json.dumps(frame.message, allow_nan=False)
+                payload_msg = _normalize_json_mappings(msg) if isinstance(msg, Mapping) and not isinstance(msg, dict) else msg
+                return json.dumps(payload_msg, allow_nan=False)
             except (TypeError, ValueError):
                 return None
         return None
@@ -506,8 +508,8 @@ class SpeakStateForwarder(FrameProcessor):
         self._last_mode_event: dict[str, Any] | None = None
         self.dropped_overflow: int = 0
 
-    def record(self, event: dict[str, Any]) -> None:
-        if not isinstance(event, dict):
+    def record(self, event: Mapping[str, Any]) -> None:
+        if not isinstance(event, Mapping):
             return
         ev_copy = dict(event)
         emit = self._emit
@@ -561,7 +563,7 @@ class SpeakStateForwarder(FrameProcessor):
             return
         if isinstance(frame, InterruptionFrame):
             meta = getattr(frame, "metadata", None)
-            src = meta.get("source") if isinstance(meta, dict) else None
+            src = meta.get("source") if isinstance(meta, Mapping) else None
             if src == "disconnect":
                 self._pending.clear()
                 await self.push_frame(frame, direction)
@@ -784,7 +786,7 @@ class AcousticBargeIn(FrameProcessor):
                 await self.push_frame(inter, direction)
             elif self.fast_dt_frames > 0 and isinstance(frame, InputAudioRawFrame):
                 meta = getattr(frame, "metadata", None)
-                raw_rms = meta.get("vs_dt_rms") if isinstance(meta, dict) else None
+                raw_rms = meta.get("vs_dt_rms") if isinstance(meta, Mapping) else None
                 val = _to_finite_float(raw_rms)
                 dt_rms: float | None = val if (val is not None and val >= 0.0) else None
                 if dt_rms is not None and dt_rms >= self.fast_dt_min_rms:
@@ -1331,7 +1333,20 @@ async def run_ws_server(
     await runner.run()
 
 
-def main(argv: list[str] | None = None) -> int:
+def _normalize_json_mappings(obj: Any) -> Any:
+    if isinstance(obj, Mapping):
+        return {k: _normalize_json_mappings(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_normalize_json_mappings(v) for v in obj]
+    if isinstance(obj, tuple):
+        return [_normalize_json_mappings(v) for v in obj]
+    return obj
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    if isinstance(argv, (str, bytes, bytearray, memoryview)):
+        print("usage: ws_server.py [options] (argv must be a sequence of args, not str/bytes)", file=sys.stderr)
+        return 2
     parser = argparse.ArgumentParser(description="Voice Stream Pipecat WebSocket audio server")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
@@ -1342,7 +1357,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-preload", action="store_true", help="Skip startup model preloading when --real-local is enabled")
     parser.add_argument("--no-warmup", action="store_true", help="Skip faster-whisper first-inference warmup during startup preloading")
     parser.add_argument("--dry-construct", action="store_true", help="Build only; no socket")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(list(argv) if argv is not None else None)
     if args.dry_construct:
         result = dry_construct(
             mode=args.mode,
@@ -1351,7 +1366,7 @@ def main(argv: list[str] | None = None) -> int:
             hands_free=args.hands_free,
         )
         print(json.dumps(result, indent=2, allow_nan=False))
-        return 0 if result.get("ok") else 1
+        return 0 if isinstance(result, Mapping) and result.get("ok") is True else 1
     asyncio.run(
         run_ws_server(
             host=args.host,

@@ -45,17 +45,33 @@ _CACHE_LOCK = threading.Lock()
 _MODEL_LOCKS: dict[str, threading.Lock] = {}
 
 
+_MAX_PATH_CHARS = 4096
+
+
+def _validate_path_str(raw: str, label: str) -> Path:
+    if len(raw) > _MAX_PATH_CHARS:
+        raise ValueError(f"{label} exceeds {_MAX_PATH_CHARS} characters (len={len(raw)})")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        raise ValueError(f"{label} contains ASCII control characters: {raw!r}")
+    return Path(raw)
+
+
 def _resolve_model_path(model_path: Path | str | None = None) -> Path:
+    if isinstance(model_path, (bytes, bytearray, memoryview)):
+        raise ValueError("model_path must be a Path or str, not bytes")
     if isinstance(model_path, Path):
-        return model_path
+        return _validate_path_str(str(model_path), "model_path")
     if isinstance(model_path, str) and model_path.strip():
-        return Path(model_path.strip())
+        return _validate_path_str(model_path.strip(), "model_path")
     env_path = (os.environ.get("VS_LLM_GGUF") or "").strip()
-    return Path(env_path) if env_path else MODEL
+    return _validate_path_str(env_path, "VS_LLM_GGUF") if env_path else MODEL
 
 
 def model_available(path: Path | str | None = None) -> bool:
-    return _resolve_model_path(path).is_file()
+    try:
+        return _resolve_model_path(path).is_file()
+    except (ValueError, OSError):
+        return False
 
 
 def _lock_for(path: Path = MODEL) -> threading.Lock:

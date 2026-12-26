@@ -4906,3 +4906,86 @@ def test_cycle725_pipeline_and_ws_server_turn_src_epoch_and_control_char_guards(
         assert "\n" not in tf.timestamp and "\x00" not in tf.timestamp
 
     asyncio.run(_run_ser_checks())
+
+
+def test_cycle741_ws_server_mapping_and_cli_hardening(monkeypatch):
+    """Cycle 741: MappingProxyType messages/metadata + main(argv) str/bytes & strict-ok guards."""
+    import ws_server
+    from types import MappingProxyType
+    from pipecat.processors.frame_processor import FrameDirection
+    from pipecat.frames.frames import (
+        InputAudioRawFrame,
+        InterruptionFrame,
+        OutputTransportMessageUrgentFrame,
+    )
+
+    async def _run():
+        # 1. Serializer handles MappingProxyType OutputTransportMessageUrgentFrame + clears _pending_mode
+        ser = ws_server.RawPcmSpeakSerializer()
+        ser._pending_mode = "whisper_loop"
+        msg = MappingProxyType({"type": "pipeline.mode", "mode": "whisper_loop", "meta": MappingProxyType({"ok": True})})
+        frame = OutputTransportMessageUrgentFrame(message=msg)
+        raw = await ser.serialize(frame)
+        assert raw is not None
+        parsed = json.loads(raw)
+        assert parsed == {"type": "pipeline.mode", "mode": "whisper_loop", "meta": {"ok": True}}
+        assert ser._pending_mode is None
+
+        # 2. SpeakStateWireSink.record accepts MappingProxyType and process_frame reads Mapping metadata
+        emitted = []
+        sink = ws_server.SpeakStateForwarder(emit=emitted.append)
+        sink.record(MappingProxyType({"type": "pipeline.mode", "mode": "pipecat"}))
+        sink.record(MappingProxyType({"type": "agent.speaking", "seq": 1}))
+        assert len(emitted) == 2
+        assert len(sink._pending) == 2
+
+        pushed = []
+
+        async def _capture(f, d=FrameDirection.DOWNSTREAM):
+            pushed.append(f)
+
+        sink.push_frame = _capture
+        ms_intr = InterruptionFrame()
+        ms_intr.metadata = MappingProxyType({"source": "mode_switch"})
+        await sink.process_frame(ms_intr, FrameDirection.DOWNSTREAM)
+        # mode_switch keeps & flushes pipeline.mode events and drops stale non-mode events
+        flushed_msgs = [f.message for f in pushed if isinstance(f, OutputTransportMessageUrgentFrame)]
+        assert [m["type"] for m in flushed_msgs] == ["pipeline.mode"]
+        assert sink._pending == []
+
+        sink.record(MappingProxyType({"type": "pipeline.mode", "mode": "pipecat"}))
+        pushed.clear()
+        dc_intr = InterruptionFrame()
+        dc_intr.metadata = MappingProxyType({"source": "disconnect"})
+        await sink.process_frame(dc_intr, FrameDirection.DOWNSTREAM)
+        assert sink._pending == []
+        assert not any(isinstance(f, OutputTransportMessageUrgentFrame) for f in pushed)
+
+        # 3. AcousticBargeInTrigger reads vs_dt_rms from MappingProxyType metadata
+        mon = ws_server.BotSpeechMonitor()
+        mon.speaking = True
+        trig = ws_server.AcousticBargeIn(mon, fast_dt_frames=1, fast_dt_min_rms=100.0)
+        trig_out = []
+
+        async def _trig_push(f, d=FrameDirection.DOWNSTREAM):
+            trig_out.append(f)
+
+        trig.push_frame = _trig_push
+        audio = InputAudioRawFrame(audio=b"\x00\x00" * 160, sample_rate=16000, num_channels=1)
+        audio.metadata = MappingProxyType({"vs_dt_rms": 500.0})
+        await trig.process_frame(audio, FrameDirection.DOWNSTREAM)
+        assert trig.bargeins == 1
+        assert any(isinstance(f, InterruptionFrame) for f in trig_out)
+
+    asyncio.run(_run())
+
+    # 4. main(argv) rejects str/bytes/bytearray/memoryview and checks strict ok is True
+    for bad_argv in ("--dry-construct", b"--dry-construct", bytearray(b"--dry-construct"), memoryview(b"--dry-construct")):
+        assert ws_server.main(bad_argv) == 2
+
+    monkeypatch.setattr(ws_server, "dry_construct", lambda **kw: {"ok": 1})
+    assert ws_server.main(["--dry-construct"]) == 1
+    monkeypatch.setattr(ws_server, "dry_construct", lambda **kw: {"ok": "yes"})
+    assert ws_server.main(["--dry-construct"]) == 1
+    monkeypatch.setattr(ws_server, "dry_construct", lambda **kw: {"ok": True})
+    assert ws_server.main(["--dry-construct"]) == 0

@@ -748,3 +748,25 @@ def test_cycle727_local_llm_mapping_metadata_and_bounded_cut_id(monkeypatch):
         assert replies[0].metadata.get(local_llm.TURN_SRC_KEY) == 15
 
     asyncio.run(_run())
+
+
+def test_cycle741_local_llm_path_control_char_and_bounds_guards(monkeypatch):
+    """Cycle 741: _resolve_model_path rejects bytes/control-chars/overlong paths; model_available returns False."""
+    import local_llm
+
+    for bad in (
+        b"/tmp/model.gguf",
+        bytearray(b"/tmp/model.gguf"),
+        "/tmp/model\x00.gguf",
+        "/tmp/model\r.gguf",
+        Path("/tmp/model\x07.gguf"),
+        "/tmp/" + "m" * 4100 + ".gguf",
+    ):
+        with pytest.raises(ValueError):
+            local_llm._resolve_model_path(bad)
+        assert local_llm.model_available(bad) is False
+
+    monkeypatch.setenv("VS_LLM_GGUF", "/tmp/env\n.gguf")
+    with pytest.raises(ValueError):
+        local_llm._resolve_model_path()
+    assert local_llm.model_available() is False

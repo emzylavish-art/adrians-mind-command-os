@@ -793,3 +793,31 @@ def test_cycle728_loop_cut_id_bounds():
         assert [f for f in out if isinstance(f, TextFrame)] == [fresh]
 
     asyncio.run(check())
+
+
+def test_cycle741_loop_run_file_path_and_cli_hardening(monkeypatch):
+    """Cycle 741: run_file pcm_path control-char/bytes/length guards and main(argv) strict-ok guards."""
+    import asyncio
+    import pytest
+    import loop as wl
+    for bad_path in (
+        b"/tmp/audio.pcm",
+        bytearray(b"/tmp/audio.pcm"),
+        "",
+        "   ",
+        "/tmp/bad\x00.pcm",
+        "/tmp/bad\n.pcm",
+        "/tmp/" + "a" * 4100 + ".pcm",
+    ):
+        with pytest.raises(ValueError):
+            asyncio.run(wl.run_file(bad_path))
+
+    for bad_argv in ("--dry-construct", b"--dry-construct", bytearray(b"--dry-construct"), memoryview(b"--dry-construct")):
+        assert wl.main(bad_argv) == 2
+
+    monkeypatch.setattr(wl, "dry_construct", lambda: {"ok": 1})
+    assert wl.main(["--dry-construct"]) == 1
+    monkeypatch.setattr(wl, "dry_construct", lambda: {"ok": "true"})
+    assert wl.main(["--dry-construct"]) == 1
+    monkeypatch.setattr(wl, "dry_construct", lambda: {"ok": True})
+    assert wl.main(["--dry-construct"]) == 0

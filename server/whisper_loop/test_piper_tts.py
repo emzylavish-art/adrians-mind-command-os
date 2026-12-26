@@ -651,3 +651,25 @@ def test_cycle727_piper_tts_mapping_metadata_and_bounded_cut_id(monkeypatch):
         assert audio[0].metadata.get(piper_tts.TURN_SRC_KEY) == 12
 
     asyncio.run(_run())
+
+
+def test_cycle741_piper_tts_path_control_char_and_bounds_guards(monkeypatch):
+    """Cycle 741: _resolve_voice_path rejects bytes/control-chars/overlong paths; voice_available returns False."""
+    import piper_tts
+
+    for bad in (
+        b"/tmp/voice.onnx",
+        bytearray(b"/tmp/voice.onnx"),
+        "/tmp/voice\x00.onnx",
+        "/tmp/voice\n.onnx",
+        Path("/tmp/voice\x07.onnx"),
+        "/tmp/" + "v" * 4100 + ".onnx",
+    ):
+        with pytest.raises(ValueError):
+            piper_tts._resolve_voice_path(bad)
+        assert piper_tts.voice_available(bad) is False
+
+    monkeypatch.setenv("VS_PIPER_VOICE", "/tmp/env\n.onnx")
+    with pytest.raises(ValueError):
+        piper_tts._resolve_voice_path()
+    assert piper_tts.voice_available() is False

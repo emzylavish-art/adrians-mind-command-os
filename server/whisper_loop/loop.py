@@ -12,6 +12,7 @@ import argparse
 from collections.abc import Mapping
 import math
 import sys
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, List
 
@@ -720,7 +721,16 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
             raise ValueError(f"bargein_after_s must be None or a finite non-negative number, got {bargein_after_s!r}")
         bargein_after_s = bargein_f
 
-    pcm_file = Path(os.fspath(pcm_path))
+    if isinstance(pcm_path, (bytes, bytearray, memoryview)):
+        raise ValueError("pcm_path must be a str or os.PathLike[str], not bytes")
+    raw_pcm_path = os.fspath(pcm_path)
+    if not isinstance(raw_pcm_path, str) or not raw_pcm_path.strip():
+        raise ValueError(f"pcm_path must be a non-empty string path, got {pcm_path!r}")
+    if len(raw_pcm_path) > 4096:
+        raise ValueError(f"pcm_path exceeds 4096 characters (len={len(raw_pcm_path)})")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_pcm_path):
+        raise ValueError(f"pcm_path contains ASCII control characters: {raw_pcm_path!r}")
+    pcm_file = Path(raw_pcm_path)
     if not pcm_file.exists():
         raise FileNotFoundError(f"pcm_path does not exist: {pcm_path!r}")
     if not pcm_file.is_file():
@@ -839,7 +849,7 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
     feeder = SpeakStateBusFeeder(bridge)
     worker = build_worker(Pipeline(processors))
     runner = WorkerRunner(handle_sigint=False)
-    with open(pcm_path, "rb") as _f:
+    with open(pcm_file, "rb") as _f:
         pcm = _f.read()
     if len(pcm) & 1:
         pcm = pcm[:-1]
@@ -1074,7 +1084,10 @@ def dry_construct() -> dict[str, Any]:
     }
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
+    if isinstance(argv, (str, bytes, bytearray, memoryview)):
+        print("usage: loop.py [options] (argv must be a sequence of args, not str/bytes)", file=sys.stderr)
+        return 2
     parser = argparse.ArgumentParser(description="Voice Stream whisper_loop skeleton")
     parser.add_argument(
         "--dry-construct",
@@ -1088,14 +1101,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--unpaced", action="store_true", help="With --run-file, feed input as fast as possible")
     parser.add_argument("--bargein-after", type=float, metavar="S",
                         help="With --run-file, barge in S seconds after the first audio out")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(list(argv) if argv is not None else None)
     if args.run_file:
         import asyncio
         import json
 
         result = asyncio.run(run_file(args.run_file, paced=not args.unpaced, bargein_after_s=args.bargein_after))
         print(json.dumps(result, indent=2, allow_nan=False))
-        return 0 if result.get("ok") else 1
+        return 0 if isinstance(result, Mapping) and result.get("ok") is True else 1
     if args.preload:
         import json
 
@@ -1106,7 +1119,7 @@ def main(argv: list[str] | None = None) -> int:
 
         result = dry_construct()
         print(json.dumps(result, indent=2, allow_nan=False))
-        return 0 if result.get("ok") else 1
+        return 0 if isinstance(result, Mapping) and result.get("ok") is True else 1
     print(
         "Live run not wired yet. Use: python -m loop --dry-construct",
         file=sys.stderr,

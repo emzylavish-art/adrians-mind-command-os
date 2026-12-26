@@ -95,17 +95,33 @@ def _meta_dict(frame: object) -> Mapping:
     return meta if isinstance(meta, Mapping) else {}
 
 
+_MAX_PATH_CHARS = 4096
+
+
+def _validate_path_str(raw: str, label: str) -> Path:
+    if len(raw) > _MAX_PATH_CHARS:
+        raise ValueError(f"{label} exceeds {_MAX_PATH_CHARS} characters (len={len(raw)})")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        raise ValueError(f"{label} contains ASCII control characters: {raw!r}")
+    return Path(raw)
+
+
 def _resolve_voice_path(voice_path: Path | str | None = None) -> Path:
+    if isinstance(voice_path, (bytes, bytearray, memoryview)):
+        raise ValueError("voice_path must be a Path or str, not bytes")
     if isinstance(voice_path, Path):
-        return voice_path
+        return _validate_path_str(str(voice_path), "voice_path")
     if isinstance(voice_path, str) and voice_path.strip():
-        return Path(voice_path.strip())
+        return _validate_path_str(voice_path.strip(), "voice_path")
     env_voice = (os.environ.get("VS_PIPER_VOICE") or "").strip()
-    return Path(env_voice) if env_voice else VOICE
+    return _validate_path_str(env_voice, "VS_PIPER_VOICE") if env_voice else VOICE
 
 
 def voice_available(path: Path | str | None = None) -> bool:
-    return _resolve_voice_path(path).is_file()
+    try:
+        return _resolve_voice_path(path).is_file()
+    except (ValueError, OSError):
+        return False
 
 
 def _lock_for(path: Path | str | None = None) -> threading.Lock:
