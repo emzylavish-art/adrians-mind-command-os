@@ -7,7 +7,7 @@ import {
   MAX_DICTATION_AUDIO_BYTES,
   MAX_DICTATION_CHUNKS,
   preferredDictationMime,
-} from "./dictation.ts";
+  MAX_DICTATION_TEXT_CHARS, MAX_DICTATION_MIME_CHARS } from "./dictation.ts";
 
 function makeFakeStream() {
   let stoppedCount = 0;
@@ -644,6 +644,77 @@ describe("dictation helpers", () => {
     } finally {
       (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = origMR;
       (globalThis as unknown as { Blob: unknown }).Blob = origBlob;
+    }
+  });
+
+  it("guards hostile globals, array inputs, and unbounded dictation text/mime (cycle 767)", async () => {
+    const origMRDesc = Object.getOwnPropertyDescriptor(globalThis, "MediaRecorder");
+    const origNavDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    const origBtoaDesc = Object.getOwnPropertyDescriptor(globalThis, "btoa");
+    try {
+      Object.defineProperty(globalThis, "MediaRecorder", {
+        configurable: true,
+        get() {
+          throw new Error("hostile MediaRecorder");
+        },
+      });
+      assert.equal(preferredDictationMime(), "audio/webm");
+
+      // Missing/hostile MediaRecorder stops acquired mic tracks before throwing
+      let tracksStopped = 0;
+      await assert.rejects(
+        () =>
+          createDictationRecorder({
+            getUserMedia: async () =>
+              ({
+                getTracks: () => [{ stop: () => { tracksStopped += 1; } }],
+              }) as unknown as MediaStream,
+          }),
+        /MediaRecorder is not available/,
+      );
+      assert.equal(tracksStopped, 1);
+
+      // Hostile navigator getter fails cleanly via rejected promise
+      Object.defineProperty(globalThis, "navigator", {
+        configurable: true,
+        get() {
+          throw new Error("hostile navigator");
+        },
+      });
+      await assert.rejects(
+        () => createDictationRecorder([] as unknown as Parameters<typeof createDictationRecorder>[0]),
+        /Microphone access is not available/,
+      );
+
+      // Array-as-blob is rejected cleanly
+      const fakeArrayBlob = Object.assign([], { arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer });
+      assert.equal(await blobToBase64(fakeArrayBlob as unknown as Blob), "");
+
+      // Hostile global btoa falls back cleanly to Buffer
+      Object.defineProperty(globalThis, "btoa", {
+        configurable: true,
+        get() {
+          throw new Error("hostile btoa");
+        },
+      });
+      const b64 = await blobToBase64(new Blob([new Uint8Array([65, 66, 67])]));
+      assert.equal(b64, "QUJD");
+
+      // appendDictationText bounds oversized inputs without splitting surrogate pairs
+      const huge = "a".repeat(MAX_DICTATION_TEXT_CHARS - 1) + "\u{1F600}tail";
+      const appended = appendDictationText(huge, "ok");
+      assert.equal(appended.startsWith("a".repeat(MAX_DICTATION_TEXT_CHARS - 1)), true);
+      const beforeSpace = appended.slice(0, appended.lastIndexOf(" "));
+      const lastCode = beforeSpace.charCodeAt(beforeSpace.length - 1);
+      assert.equal(lastCode >= 0xd800 && lastCode <= 0xdbff, false);
+      assert.equal(MAX_DICTATION_MIME_CHARS, 128);
+    } finally {
+      if (origMRDesc) Object.defineProperty(globalThis, "MediaRecorder", origMRDesc);
+      else delete (globalThis as Record<string, unknown>).MediaRecorder;
+      if (origNavDesc) Object.defineProperty(globalThis, "navigator", origNavDesc);
+      else delete (globalThis as Record<string, unknown>).navigator;
+      if (origBtoaDesc) Object.defineProperty(globalThis, "btoa", origBtoaDesc);
+      else delete (globalThis as Record<string, unknown>).btoa;
     }
   });
 });

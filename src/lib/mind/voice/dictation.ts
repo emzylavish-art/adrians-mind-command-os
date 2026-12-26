@@ -1,5 +1,6 @@
 /** Browser-side mic capture helpers for composer dictation (no auto-send). */
 
+import { clampWithoutSplitSurrogate } from "./limits.ts";
 import { MAX_AUDIO_DECODED_BYTES } from "./voice-input.ts";
 
 export type DictationRecorder = {
@@ -12,7 +13,26 @@ export type DictationRecorder = {
 
 export const MAX_DICTATION_AUDIO_BYTES = MAX_AUDIO_DECODED_BYTES;
 export const MAX_DICTATION_CHUNKS = 4_096;
+export const MAX_DICTATION_TEXT_CHARS = 32_768;
+export const MAX_DICTATION_MIME_CHARS = 128;
 const MAX_STOP_TIMEOUT_MS = 600_000;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function safeReadGlobal(key: string): unknown {
+  try {
+    return (globalThis as Record<string, unknown>)[key];
+  } catch {
+    return undefined;
+  }
+}
+
+function clampMime(raw: string): string {
+  const bounded = raw.length > MAX_DICTATION_MIME_CHARS ? clampWithoutSplitSurrogate(raw, MAX_DICTATION_MIME_CHARS) : raw;
+  return bounded.trim();
+}
 
 function safeReadOption<T>(fn: () => T, fallback: T): T {
   try {
@@ -23,12 +43,23 @@ function safeReadOption<T>(fn: () => T, fallback: T): T {
 }
 
 export function preferredDictationMime(): string {
-  if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
+  const MediaRecorderCtor = safeReadGlobal("MediaRecorder") as
+    | { isTypeSupported?: (mime: string) => boolean }
+    | undefined;
+  let isTypeSupported: ((mime: string) => boolean) | undefined;
+  try {
+    if (typeof MediaRecorderCtor === "function" && typeof MediaRecorderCtor.isTypeSupported === "function") {
+      isTypeSupported = MediaRecorderCtor.isTypeSupported.bind(MediaRecorderCtor);
+    }
+  } catch {
+    return "audio/webm";
+  }
+  if (!isTypeSupported) {
     return "audio/webm";
   }
   const safeSupported = (mime: string): boolean => {
     try {
-      return MediaRecorder.isTypeSupported(mime);
+      return isTypeSupported(mime) === true;
     } catch {
       return false;
     }
@@ -40,8 +71,19 @@ export function preferredDictationMime(): string {
 }
 
 export function appendDictationText(current: string, transcript: string): string {
-  const baseRaw = typeof current === "string" ? current : "";
-  const next = typeof transcript === "string" ? transcript.trim() : "";
+  const baseRaw =
+    typeof current === "string"
+      ? current.length > MAX_DICTATION_TEXT_CHARS
+        ? clampWithoutSplitSurrogate(current, MAX_DICTATION_TEXT_CHARS)
+        : current
+      : "";
+  const nextRaw =
+    typeof transcript === "string"
+      ? transcript.length > MAX_DICTATION_TEXT_CHARS
+        ? clampWithoutSplitSurrogate(transcript, MAX_DICTATION_TEXT_CHARS)
+        : transcript
+      : "";
+  const next = nextRaw.trim();
   if (!next) return baseRaw;
   const base = baseRaw.trimEnd();
   if (!base) return next;
@@ -53,7 +95,7 @@ export async function blobToBase64(
   blob: Blob,
   maxBytes: number = MAX_DICTATION_AUDIO_BYTES,
 ): Promise<string> {
-  if (!blob || typeof blob.arrayBuffer !== "function") return "";
+  if (!isPlainObject(blob) || typeof blob.arrayBuffer !== "function") return "";
   const limit =
     typeof maxBytes === "number" && Number.isFinite(maxBytes) && maxBytes > 0
       ? Math.min(MAX_DICTATION_AUDIO_BYTES, Math.trunc(maxBytes))
@@ -85,15 +127,18 @@ export async function blobToBase64(
   if (bytes.length > limit) {
     throw new Error(`Dictation audio is too large (${bytes.length} bytes; max ${limit}).`);
   }
-  if (typeof btoa === "function") {
+  const btoaFn = safeReadGlobal("btoa");
+  if (typeof btoaFn === "function") {
     let binary = "";
     const chunk = 0x8000;
     for (let i = 0; i < bytes.length; i += chunk) {
       binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
     }
-    return btoa(binary);
+    return (btoaFn as (s: string) => string)(binary);
   }
-  const BufferCtor = (globalThis as { Buffer?: { from: (data: Uint8Array) => { toString: (enc: string) => string } } }).Buffer;
+  const BufferCtor = safeReadGlobal("Buffer") as
+    | { from?: (data: Uint8Array) => { toString: (enc: string) => string } }
+    | undefined;
   if (BufferCtor && typeof BufferCtor.from === "function") {
     return BufferCtor.from(bytes).toString("base64");
   }
@@ -109,16 +154,17 @@ export async function createDictationRecorder(options?: {
   mimeType?: string;
   stopTimeoutMs?: number;
 }): Promise<DictationRecorder> {
+  const safeOptions = isPlainObject(options) ? options : null;
   const customGetUserMedia = safeReadOption(
-    () => (options && typeof options === "object" && typeof options.getUserMedia === "function" ? options.getUserMedia : undefined),
+    () => (safeOptions && typeof safeOptions.getUserMedia === "function" ? (safeOptions.getUserMedia as (constraints: MediaStreamConstraints) => Promise<MediaStream>) : undefined),
     undefined,
   );
   const requestedMime = safeReadOption(
-    () => (options && typeof options === "object" && typeof options.mimeType === "string" ? options.mimeType.trim() : ""),
+    () => (safeOptions && typeof safeOptions.mimeType === "string" ? clampMime(safeOptions.mimeType) : ""),
     "",
   );
   const rawStopTimeoutMs = safeReadOption(
-    () => (options && typeof options === "object" ? options.stopTimeoutMs : undefined),
+    () => (safeOptions ? safeOptions.stopTimeoutMs : undefined),
     undefined,
   );
   const stopTimeoutMs =
@@ -131,10 +177,17 @@ export async function createDictationRecorder(options?: {
   const getUserMedia =
     customGetUserMedia ??
     ((constraints: MediaStreamConstraints) => {
-      if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      try {
+        const nav = safeReadGlobal("navigator") as { mediaDevices?: { getUserMedia?: (c: MediaStreamConstraints) => Promise<MediaStream> } } | undefined;
+        const devices = nav && typeof nav === "object" ? nav.mediaDevices : undefined;
+        const fn = devices && typeof devices === "object" ? devices.getUserMedia : undefined;
+        if (typeof fn !== "function") {
+          return Promise.reject(new Error("Microphone access is not available in this browser."));
+        }
+        return fn.call(devices, constraints);
+      } catch {
         return Promise.reject(new Error("Microphone access is not available in this browser."));
       }
-      return navigator.mediaDevices.getUserMedia(constraints);
     });
 
   const stream = await getUserMedia({ audio: true, video: false });
@@ -162,12 +215,17 @@ export async function createDictationRecorder(options?: {
   const chunks: BlobPart[] = [];
   let totalChunkBytes = 0;
   let chunkCapExceeded = false;
+  const MediaRecorderCtor = safeReadGlobal("MediaRecorder") as (new (s: MediaStream, opts?: MediaRecorderOptions) => MediaRecorder) | undefined;
+  if (typeof MediaRecorderCtor !== "function") {
+    stopTracks();
+    throw new Error("MediaRecorder is not available in this browser.");
+  }
   let recorder: MediaRecorder;
   try {
-    recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+    recorder = new MediaRecorderCtor(stream, mimeType ? { mimeType } : undefined);
   } catch {
     try {
-      recorder = new MediaRecorder(stream);
+      recorder = new MediaRecorderCtor(stream);
     } catch (error) {
       stopTracks();
       throw error;
@@ -199,10 +257,10 @@ export async function createDictationRecorder(options?: {
   };
 
   try {
-    const AudioCtxCtor =
-      typeof AudioContext !== "undefined"
-        ? AudioContext
-        : (globalThis as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    const rawAudioCtx = safeReadGlobal("AudioContext");
+    const AudioCtxCtor = (
+      typeof rawAudioCtx === "function" ? rawAudioCtx : safeReadGlobal("webkitAudioContext")
+    ) as (new () => AudioContext) | undefined;
     if (typeof AudioCtxCtor === "function") {
       audioCtx = new AudioCtxCtor();
       if (typeof audioCtx.resume === "function") {
@@ -241,7 +299,7 @@ export async function createDictationRecorder(options?: {
 
   const resolveMime = (): string => {
     try {
-      const recMime = typeof recorder.mimeType === "string" ? recorder.mimeType.trim() : "";
+      const recMime = typeof recorder.mimeType === "string" ? clampMime(recorder.mimeType) : "";
       if (recMime) return recMime;
     } catch {
       /* ignore */

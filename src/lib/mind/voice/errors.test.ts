@@ -113,4 +113,10 @@ describe("voice mode persistence hydrate gate", () => {
     assert.equal(readStoredVoiceMode(storage), "direct");
     assert.equal(store.get("amcos.voice.mode.v1"), "direct");
   });
+
+  it("ignores array inputs with attached error properties (cycle 767)", () => {
+    const arrErr = Object.assign([], { ok: false, error: "Unauthorized", name: "NotAllowedError", message: "denied" });
+    assert.equal(formatVoiceClientError(arrErr), VOICE_START_FAILED);
+    assert.equal(formatMicCaptureError(arrErr), null);
+  });
 });

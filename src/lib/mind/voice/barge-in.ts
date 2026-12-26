@@ -41,6 +41,10 @@ function safeAddMs(a: number, b: number): number {
   return Number.isFinite(sum) && sum <= Number.MAX_SAFE_INTEGER ? sum : Number.MAX_SAFE_INTEGER;
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
 function safeRead<T>(obj: unknown, key: string): T | undefined {
   try {
     return (obj as Record<string, unknown>)[key] as T;
@@ -70,20 +74,20 @@ export function createBargeInState(): BargeInState {
 }
 
 export function isInEchoGuard(state: BargeInState): boolean {
-  if (!state || typeof state !== "object") return false;
+  if (!isPlainObject(state)) return false;
   return safeRead<unknown>(state, "phase") === "speaking" &&
     safeNonNegMs(safeRead<unknown>(state, "speakingElapsedMs")) < BARGE_IN_ECHO_GUARD_MS;
 }
 
 export function speakingMinVisibleMet(state: BargeInState): boolean {
-  if (!state || typeof state !== "object") return false;
+  if (!isPlainObject(state)) return false;
   return safeRead<unknown>(state, "phase") === "speaking" &&
     safeNonNegMs(safeRead<unknown>(state, "speakingElapsedMs")) >= SPEAKING_MIN_VISIBLE_MS;
 }
 
 export function reduceBargeIn(state: BargeInState, action: BargeInAction): BargeInState {
-  if (!state || typeof state !== "object") return createBargeInState();
-  if (!action || typeof action !== "object") return state;
+  if (!isPlainObject(state)) return createBargeInState();
+  if (!isPlainObject(action)) return state;
 
   const actionType = safeRead<unknown>(action, "type");
   const phase = safeRead<unknown>(state, "phase");
@@ -174,6 +178,6 @@ export function reduceBargeIn(state: BargeInState, action: BargeInAction): Barge
 
 /** True when the machine just crossed into interrupted and playback must be cut. */
 export function shouldCutPlayback(prev: BargeInState, next: BargeInState): boolean {
-  if (!prev || typeof prev !== "object" || !next || typeof next !== "object") return false;
+  if (!isPlainObject(prev) || !isPlainObject(next)) return false;
   return safeRead<unknown>(prev, "phase") === "speaking" && safeRead<unknown>(next, "phase") === "interrupted";
 }

@@ -253,4 +253,28 @@ describe("barge-in cutoff state machine", () => {
     );
     assert.equal(blankStatus.status, "Speaking…");
   });
+
+  it("rejects array inputs passed as state or action (cycle 767)", () => {
+    const arrState = Object.assign([], { phase: "speaking", status: "Speaking…", hotMs: 0, speakingElapsedMs: 100 });
+    const arrAction = Object.assign([], { type: "session_speaking" });
+    assert.equal(isInEchoGuard(arrState as unknown as ReturnType<typeof createBargeInState>), false);
+    assert.equal(speakingMinVisibleMet(arrState as unknown as ReturnType<typeof createBargeInState>), false);
+    assert.deepEqual(
+      reduceBargeIn(arrState as unknown as ReturnType<typeof createBargeInState>, { type: "session_speaking" }),
+      createBargeInState(),
+    );
+    const listening = reduceBargeIn(createBargeInState(), { type: "session_listening" });
+    assert.equal(
+      reduceBargeIn(listening, arrAction as unknown as Parameters<typeof reduceBargeIn>[1]),
+      listening,
+    );
+    const arrCut = Object.assign([], { phase: "interrupted" });
+    assert.equal(
+      shouldCutPlayback(
+        arrState as unknown as ReturnType<typeof createBargeInState>,
+        arrCut as unknown as ReturnType<typeof createBargeInState>,
+      ),
+      false,
+    );
+  });
 });

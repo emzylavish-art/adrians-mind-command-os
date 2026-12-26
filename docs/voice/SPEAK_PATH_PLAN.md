@@ -6632,3 +6632,22 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --experimental-strip-types --test src/lib/mind/voice/audio-output.test.ts src/lib/mind/voice/client-secret.test.ts src/lib/mind/voice/connection-stages.test.ts src/lib/mind/voice/dictation-machine.test.ts`: **50 passed** (0 failures, 620.7 ms).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 483.4 ms, `pipecat_ws`: 13.2 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 69.8 ms).
 - **Honest scope note**: Cycle 766 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 64.5% < 90%; not pushed).
+
+### Cycle 767 (20261226T190937Z) — Harden dictation, barge-in, hold-to-talk & errors Hostile-Global/Array/Text-Bound Guards
+- **Changes**:
+  - `src/lib/mind/voice/dictation.ts`:
+    - Exported `MAX_DICTATION_TEXT_CHARS` (32,768) and `MAX_DICTATION_MIME_CHARS` (128), and bounded `appendDictationText()` inputs and `mimeType`/`recorder.mimeType` via `clampWithoutSplitSurrogate()` before `.trim()`/`.trimEnd()`.
+    - Isolated `globalThis.MediaRecorder`, `globalThis.navigator`, `globalThis.btoa`, `globalThis.Buffer`, `globalThis.AudioContext`, and `globalThis.webkitAudioContext` reads behind `safeReadGlobal()` so hostile global getters fail cleanly and acquired mic tracks are always stopped when `MediaRecorder` is unavailable.
+    - Rejected `Array.isArray()` on `blob` in `blobToBase64()` and `options` in `createDictationRecorder()`.
+  - `src/lib/mind/voice/barge-in.ts`:
+    - Rejected `Array.isArray()` on `state`, `action`, `prev`, and `next` across `isInEchoGuard()`, `speakingMinVisibleMet()`, `reduceBargeIn()`, and `shouldCutPlayback()`.
+  - `src/lib/mind/voice/hold-to-talk.ts`:
+    - Isolated `globalThis.document` reads behind `safeGlobalDocument()` in `isVoiceModalOpen()` and `createHoldToTalkController()` so hostile document getters never throw.
+    - Rejected `Array.isArray()` on `doc`, `event`, and `input` across `isVoiceModalOpen()`, `isHoldToTalkSpaceKey()`, `shouldBeginHoldToTalk()`, `shouldToggleVoiceShortcut()`, and `createHoldToTalkController()`.
+  - `src/lib/mind/voice/errors.ts`:
+    - Rejected `Array.isArray(obj)` in `safeReadProp()` so arrays with attached properties are not treated as error/response objects.
+  - **Tests**: Added Cycle 767 regression tests in `dictation.test.ts`, `barge-in.test.ts`, `hold-to-talk.test.ts`, and `errors.test.ts`.
+- **Tests & verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice/dictation.test.ts src/lib/mind/voice/errors.test.ts src/lib/mind/voice/hold-to-talk.test.ts src/lib/mind/voice/barge-in.test.ts`: **52 passed** (0 failures, 882.5 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 563.0 ms, `pipecat_ws`: 11.2 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 107.1 ms).
+- **Honest scope note**: Cycle 767 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 64.6% < 90%; not pushed).

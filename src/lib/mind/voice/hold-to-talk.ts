@@ -41,6 +41,19 @@ const MAX_DOM_TAG_CHARS = 64;
 const MAX_DOM_ROLE_CHARS = 256;
 const MODAL_ROLE_SET = new Set<string>(["dialog", "alertdialog"]);
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function safeGlobalDocument(): { querySelector?: (selectors: string) => unknown } | null {
+  try {
+    const doc = (globalThis as Record<string, unknown>).document;
+    return isPlainObject(doc) ? (doc as { querySelector?: (selectors: string) => unknown }) : null;
+  } catch {
+    return null;
+  }
+}
+
 function tagNameOf(target: EventTarget | null): string {
   if (!target || typeof target !== "object") return "";
   const el = target as { tagName?: unknown; nodeName?: unknown };
@@ -82,15 +95,16 @@ function rolesOf(el: { getAttribute?: (name: string) => string | null }): string
  * True when the document has an open modal dialog (Cmd-K palette, confirms, sheets).
  * Safe for jsdom/node stubs when document/querySelector is missing.
  */
-export function isVoiceModalOpen(doc: {
-  querySelector?: (selectors: string) => unknown;
-} | null = typeof document !== "undefined" ? document : null): boolean {
-  if (!doc || typeof doc !== "object") return false;
+export function isVoiceModalOpen(
+  doc?: { querySelector?: (selectors: string) => unknown } | null,
+): boolean {
+  const targetDoc = doc === undefined ? safeGlobalDocument() : doc;
+  if (!isPlainObject(targetDoc)) return false;
   try {
-    const querySelector = doc.querySelector;
+    const querySelector = targetDoc.querySelector;
     if (typeof querySelector !== "function") return false;
     return Boolean(
-      querySelector.call(doc, "[aria-modal='true'], [role='dialog'], [role='alertdialog']"),
+      querySelector.call(targetDoc, "[aria-modal='true'], [role='dialog'], [role='alertdialog']"),
     );
   } catch {
     return false;
@@ -137,7 +151,7 @@ export function isHoldToTalkBlockedTarget(target: EventTarget | null): boolean {
 }
 
 export function isHoldToTalkSpaceKey(event: { key?: string; code?: string }): boolean {
-  if (!event || typeof event !== "object") return false;
+  if (!isPlainObject(event)) return false;
   try {
     const key = typeof event.key === "string" ? event.key : "";
     const code = typeof event.code === "string" ? event.code : "";
@@ -165,7 +179,7 @@ export function shouldBeginHoldToTalk(
   },
   doc?: { querySelector?: (selectors: string) => unknown } | null,
 ): boolean {
-  if (!event || typeof event !== "object") return false;
+  if (!isPlainObject(event)) return false;
   let isComposing = false;
   let repeat = false;
   let ctrlKey = false;
@@ -240,7 +254,7 @@ export function shouldToggleVoiceShortcut(
   },
   doc?: { querySelector?: (selectors: string) => unknown } | null,
 ): boolean {
-  if (!event || typeof event !== "object") return false;
+  if (!isPlainObject(event)) return false;
   let repeat = false;
   let isComposing = false;
   let target: EventTarget | null = null;
@@ -294,7 +308,7 @@ export function createHoldToTalkController(input: {
   thresholdMs?: number;
   getDocument?: () => { querySelector?: (selectors: string) => unknown } | null;
 }): HoldToTalkController {
-  const safeInput = input && typeof input === "object" ? input : null;
+  const safeInput = isPlainObject(input) ? input : null;
   const readOpt = <T>(fn: () => T, fallback: T): T => {
     try {
       return fn();
@@ -317,9 +331,9 @@ export function createHoldToTalkController(input: {
   const getDocument = readOpt(
     () =>
       typeof safeInput?.getDocument === "function"
-        ? safeInput.getDocument
-        : () => (typeof document !== "undefined" ? document : null),
-    () => (typeof document !== "undefined" ? document : null),
+        ? (safeInput.getDocument as () => { querySelector?: (selectors: string) => unknown } | null)
+        : safeGlobalDocument,
+    safeGlobalDocument,
   );
   let downAt: number | null = null;
   let armed = false;

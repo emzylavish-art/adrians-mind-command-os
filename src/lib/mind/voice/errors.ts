@@ -20,7 +20,7 @@ export const VOICE_CONNECTION_DROPPED =
   "Voice connection dropped. The mic was released. Press Start voice to try again.";
 
 function safeReadProp(obj: unknown, key: string): unknown {
-  if (!obj || typeof obj !== "object") return undefined;
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return undefined;
   try {
     return (obj as Record<string, unknown>)[key];
   } catch {

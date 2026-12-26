@@ -7,6 +7,7 @@ import {
   heldLongEnough,
   isHoldToTalkBlockedTarget,
   isVoiceModalOpen,
+  isHoldToTalkSpaceKey,
   shouldBeginHoldToTalk,
   shouldEndHoldToTalk,
   shouldToggleVoiceShortcut,
@@ -512,5 +513,34 @@ describe("hold-to-talk Space", () => {
     await new Promise((r) => setTimeout(r, 40));
     assert.equal(starts, 0);
     assert.equal(ctl.isHolding(), false);
+  });
+
+  it("guards hostile global document getter and array inputs (cycle 767)", () => {
+    const origDocDesc = Object.getOwnPropertyDescriptor(globalThis, "document");
+    try {
+      Object.defineProperty(globalThis, "document", {
+        configurable: true,
+        get() {
+          throw new Error("hostile document");
+        },
+      });
+      assert.equal(isVoiceModalOpen(), false);
+
+      const arrDoc = Object.assign([], { querySelector: () => ({}) });
+      assert.equal(isVoiceModalOpen(arrDoc as unknown as Parameters<typeof isVoiceModalOpen>[0]), false);
+
+      const arrEvent = Object.assign([], { key: " ", code: "Space", shiftKey: true, ctrlKey: true, metaKey: false });
+      assert.equal(isHoldToTalkSpaceKey(arrEvent as unknown as Parameters<typeof isHoldToTalkSpaceKey>[0]), false);
+      assert.equal(shouldBeginHoldToTalk(arrEvent as unknown as Parameters<typeof shouldBeginHoldToTalk>[0], null), false);
+      assert.equal(shouldToggleVoiceShortcut(arrEvent as unknown as Parameters<typeof shouldToggleVoiceShortcut>[0], null), false);
+
+      const arrInput = Object.assign([], { start: () => {}, stop: () => {}, isListening: () => false });
+      const ctl = createHoldToTalkController(arrInput as unknown as Parameters<typeof createHoldToTalkController>[0]);
+      assert.equal(ctl.isHolding(), false);
+      ctl.dispose();
+    } finally {
+      if (origDocDesc) Object.defineProperty(globalThis, "document", origDocDesc);
+      else delete (globalThis as Record<string, unknown>).document;
+    }
   });
 });
