@@ -6409,3 +6409,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 506.4 ms, `pipecat_ws`: 14.1 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 69.5 ms).
 - **Honest scope note**: Cycle 753 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 62.5% < 90%; not pushed).
 
+
+
+### Cycle 754 — Harden Mic-Probe Error/Slot/Abort-Flip Guards & Barge-In Status Bounds (`mic-probe.ts`, `barge-in.ts`) (2026-12-26)
+- **Changes**:
+  - `src/lib/mind/voice/mic-probe.ts`:
+    - Exported `MAX_MIC_ERROR_RAW_CHARS = 4_096`, `MAX_MIC_ERROR_NAME_CHARS = 128`, and `MAX_MIC_ERROR_MESSAGE_CHARS = 300`.
+    - Bounded raw error `name` and `message` strings in `extractErrorName()` and `extractErrorMessage()` with `clampWithoutSplitSurrogate()` before control-char stripping and regex matching, and capped fallback `other` error messages to `MAX_MIC_ERROR_MESSAGE_CHARS` without splitting UTF-16 surrogate pairs.
+    - Guarded sparse-array holes (`i in devices` / `i in tracks`) and per-index throwing array slot getters inside `hasAudioInputDevice()` and `stopStreamTracks()` so one hostile array entry never aborts scanning or stopping remaining tracks.
+    - Added a local `probeAborted` latch in `probeMicrophone()` so a late-resolving `getUserMedia` stream is still stopped even if a hostile `signal.aborted` getter flips back to `false` after abort.
+  - `src/lib/mind/voice/barge-in.ts`:
+    - Exported `MAX_BARGE_IN_STATUS_CHARS = 160` and added `sanitizeStatus()` (using `clampWithoutSplitSurrogate()` + `stripControlChars()`) so `tick` and `local_rms` never propagate unbounded or control/BiDi-laden `status` strings into newly frozen states.
+  - **Audit note**: Audited `src/lib/mind/voice/level.ts` and `src/lib/mind/voice/levels.ts` — both already enforce `MAX_SAMPLES = 1_048_576`, `MAX_BARS = 128`, `MAX_FLOAT_SAMPLE = 1e6`, `try/catch` around `length` and element reads, and finite `[0, 1]` clamping; all 14 level tests passed.
+  - **Tests**: Added Cycle 754 regression tests in `src/lib/mind/voice/mic-probe.test.ts` and `src/lib/mind/voice/barge-in.test.ts`.
+- **Tests & verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice/barge-in.test.ts src/lib/mind/voice/level.test.ts src/lib/mind/voice/levels.test.ts src/lib/mind/voice/mic-probe.test.ts`: **35 passed** (0 failures, 154.5 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 484.7 ms, `pipecat_ws`: 14.0 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 87.3 ms).
+- **Honest scope note**: Cycle 754 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 62.6% < 90%; not pushed).
+

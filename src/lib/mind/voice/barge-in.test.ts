@@ -4,6 +4,7 @@ import {
   BARGE_IN_ECHO_GUARD_MS,
   BARGE_IN_HOLD_MS,
   BARGE_IN_RMS_THRESHOLD,
+  MAX_BARGE_IN_STATUS_CHARS,
   SPEAKING_MIN_VISIBLE_MS,
   createBargeInState,
   isInEchoGuard,
@@ -228,5 +229,28 @@ describe("barge-in cutoff state machine", () => {
     assert.equal(isInEchoGuard(hostileState), false);
     assert.equal(speakingMinVisibleMet(hostileState), false);
     assert.equal(shouldCutPlayback(hostileState, cut), false);
+  });
+  it("sanitizes and bounds hostile status strings during tick and local_rms (cycle 754)", () => {
+    const emoji = "\u{1F50A}";
+    const dirtyStatus = "Speaking\u202E\x07 " + "x".repeat(MAX_BARGE_IN_STATUS_CHARS) + emoji;
+    const dirtySpeaking = {
+      phase: "speaking" as const,
+      status: dirtyStatus,
+      hotMs: 0,
+      speakingElapsedMs: 100,
+    };
+    const ticked = reduceBargeIn(dirtySpeaking, { type: "tick", dtMs: 50 });
+    assert.equal(ticked.status.length <= MAX_BARGE_IN_STATUS_CHARS, true);
+    assert.equal(ticked.status.includes("\u202E"), false);
+    assert.equal(ticked.status.includes("\x07"), false);
+    const lastCode = ticked.status.charCodeAt(ticked.status.length - 1);
+    assert.equal(lastCode >= 0xd800 && lastCode <= 0xdbff, false);
+
+    // Control-only status falls back cleanly
+    const blankStatus = reduceBargeIn(
+      { phase: "speaking", status: "\x00\u202E   ", hotMs: 0, speakingElapsedMs: 100 },
+      { type: "local_rms", level: 0.01, dtMs: 20 },
+    );
+    assert.equal(blankStatus.status, "Speaking…");
   });
 });

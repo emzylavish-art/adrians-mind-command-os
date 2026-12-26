@@ -1,5 +1,7 @@
 /** Pure barge-in / interruption cutoff state machine for voice overlay. */
 
+import { clampWithoutSplitSurrogate, stripControlChars } from "./limits.ts";
+
 export type BargeInPhase = "idle" | "listening" | "speaking" | "interrupted";
 
 export type BargeInState = {
@@ -27,6 +29,7 @@ export const BARGE_IN_HOLD_MS = 150;
 export const BARGE_IN_ECHO_GUARD_MS = 900;
 /** Keep Speaking visible long enough for testers to hit Interrupt. */
 export const SPEAKING_MIN_VISIBLE_MS = 900;
+export const MAX_BARGE_IN_STATUS_CHARS = 160;
 
 function safeNonNegMs(ms: unknown): number {
   if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return 0;
@@ -44,6 +47,13 @@ function safeRead<T>(obj: unknown, key: string): T | undefined {
   } catch {
     return undefined;
   }
+}
+
+function sanitizeStatus(raw: unknown, fallback: string): string {
+  if (typeof raw !== "string") return fallback;
+  const bounded = clampWithoutSplitSurrogate(raw, MAX_BARGE_IN_STATUS_CHARS * 4);
+  const cleaned = clampWithoutSplitSurrogate(stripControlChars(bounded).trim(), MAX_BARGE_IN_STATUS_CHARS);
+  return cleaned || fallback;
 }
 
 function freezeState(
@@ -87,8 +97,7 @@ export function reduceBargeIn(state: BargeInState, action: BargeInAction): Barge
       return freezeState("idle", "Voice mode", 0, 0);
     case "tick": {
       if (phase !== "speaking") return state;
-      const rawStatus = safeRead<unknown>(state, "status");
-      const status = typeof rawStatus === "string" ? rawStatus : "Speaking…";
+      const status = sanitizeStatus(safeRead<unknown>(state, "status"), "Speaking…");
       const hotMs = safeNonNegMs(safeRead<unknown>(state, "hotMs"));
       const speakingElapsedMs = safeAddMs(
         safeNonNegMs(safeRead<unknown>(state, "speakingElapsedMs")),
@@ -130,12 +139,10 @@ export function reduceBargeIn(state: BargeInState, action: BargeInAction): Barge
         if (rawHot === 0 && rawElapsed === 0) return state;
         const safePhase: BargeInPhase =
           phase === "idle" || phase === "listening" || phase === "interrupted" ? phase : "idle";
-        const rawStatus = safeRead<unknown>(state, "status");
-        const status = typeof rawStatus === "string" ? rawStatus : "Voice mode";
+        const status = sanitizeStatus(safeRead<unknown>(state, "status"), "Voice mode");
         return freezeState(safePhase, status, 0, 0);
       }
-      const rawStatus = safeRead<unknown>(state, "status");
-      const status = typeof rawStatus === "string" ? rawStatus : "Speaking…";
+      const status = sanitizeStatus(safeRead<unknown>(state, "status"), "Speaking…");
       const prevElapsed = safeNonNegMs(rawElapsed);
       const dt = safeNonNegMs(safeRead<unknown>(action, "dtMs"));
       const speakingElapsedMs = safeAddMs(prevElapsed, dt);

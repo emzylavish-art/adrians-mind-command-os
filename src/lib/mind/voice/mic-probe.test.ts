@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { hasAudioInputDevice, mapGetUserMediaError, probeMicrophone } from "./mic-probe.ts";
+import { hasAudioInputDevice, mapGetUserMediaError, MAX_MIC_ERROR_MESSAGE_CHARS, probeMicrophone } from "./mic-probe.ts";
 
 describe("mic probe", () => {
   it("reports no device when enumerateDevices has no audioinput or returns malformed values", async () => {
@@ -189,5 +189,71 @@ describe("mic probe", () => {
     assert.equal(errRes.ok, false);
     assert.equal(Object.isFrozen(errRes), true);
     assert.equal(Object.isFrozen(mapGetUserMediaError(new Error("boom"))), true);
+  });
+  it("bounds oversized error strings, guards hostile/sparse device & track slots, and stops late streams on flipping abort signals (cycle 754)", async () => {
+    // Oversized unknown error message is bounded without splitting surrogate pairs
+    const emojiPair = "\u{1F3A4}";
+    const hugeMsg = "bad\u202E " + "a".repeat(295) + emojiPair + "z".repeat(20_000);
+    const mapped = mapGetUserMediaError({ name: "X".repeat(5_000), message: hugeMsg });
+    assert.equal(mapped.ok, false);
+    if (!mapped.ok) {
+      assert.equal(mapped.code, "other");
+      assert.equal(mapped.error.length <= MAX_MIC_ERROR_MESSAGE_CHARS, true);
+      assert.equal(mapped.error.includes("\u202E"), false);
+      const lastCode = mapped.error.charCodeAt(mapped.error.length - 1);
+      assert.equal(lastCode >= 0xd800 && lastCode <= 0xdbff, false);
+    }
+
+    // Hostile array slot getter and sparse hole in enumerateDevices do not abort scanning
+    const hostileDevices = new Array<MediaDeviceInfo>(3);
+    Object.defineProperty(hostileDevices, 0, {
+      get() { throw new Error("slot 0 boom"); },
+      enumerable: true,
+    });
+    // slot 1 is a sparse hole
+    hostileDevices[2] = { kind: "audioinput" } as MediaDeviceInfo;
+    assert.equal(await hasAudioInputDevice(async () => hostileDevices), true);
+
+    // Hostile array slot getter and sparse hole in getTracks do not prevent stopping later tracks
+    let stoppedTrack2 = false;
+    const hostileTracks = new Array<MediaStreamTrack>(3);
+    Object.defineProperty(hostileTracks, 0, {
+      get() { throw new Error("track 0 boom"); },
+      enumerable: true,
+    });
+    // slot 1 is a sparse hole
+    hostileTracks[2] = { stop() { stoppedTrack2 = true; } } as unknown as MediaStreamTrack;
+    const res = await probeMicrophone({
+      enumerateDevices: async () => [{ kind: "audioinput" } as MediaDeviceInfo],
+      getUserMedia: async () => ({ getTracks: () => hostileTracks }) as unknown as MediaStream,
+    });
+    assert.equal(res.ok, true);
+    assert.equal(stoppedTrack2, true);
+
+    // Flipping signal.aborted back to false after abort still stops a late-resolving stream
+    let abortedFlag = false;
+    let onAbortCb: (() => void) | null = null;
+    const flippingSignal = {
+      get aborted() { return abortedFlag; },
+      addEventListener(_type: string, cb: () => void) { onAbortCb = cb; },
+      removeEventListener() { onAbortCb = null; },
+    } as unknown as AbortSignal;
+    let resolveLate!: (s: MediaStream) => void;
+    let lateStopped = false;
+    const p = probeMicrophone({
+      signal: flippingSignal,
+      enumerateDevices: async () => [{ kind: "audioinput" } as MediaDeviceInfo],
+      getUserMedia: () => new Promise<MediaStream>((resolve) => { resolveLate = resolve; }),
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    abortedFlag = true;
+    onAbortCb?.();
+    const cancelled = await p;
+    assert.equal(cancelled.ok, false);
+    // Flip aborted back to false before late stream resolves
+    abortedFlag = false;
+    resolveLate({ getTracks: () => [{ stop() { lateStopped = true; } }] } as unknown as MediaStream);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(lateStopped, true);
   });
 });

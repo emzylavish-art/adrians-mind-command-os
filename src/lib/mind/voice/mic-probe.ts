@@ -1,10 +1,14 @@
 /** Preflight mic checks and getUserMedia error mapping (no MediaStream kept). */
 
-import { stripControlChars } from "./limits.ts";
+import { clampWithoutSplitSurrogate, stripControlChars } from "./limits.ts";
 
 export type MicPreflightResult =
   | { ok: true }
   | { ok: false; error: string; code: "unavailable" | "no_device" | "denied" | "not_found" | "not_readable" | "other" };
+
+export const MAX_MIC_ERROR_RAW_CHARS = 4_096;
+export const MAX_MIC_ERROR_NAME_CHARS = 128;
+export const MAX_MIC_ERROR_MESSAGE_CHARS = 300;
 
 const MAX_ENUMERATED_DEVICES = 256;
 const MAX_STREAM_TRACKS = 64;
@@ -43,25 +47,28 @@ function extractErrorName(caught: unknown): string {
   if (!caught || typeof caught !== "object") return "";
   try {
     const raw = (caught as { name?: unknown }).name;
-    return typeof raw === "string" ? stripControlChars(raw).trim() : "";
+    if (typeof raw !== "string") return "";
+    const bounded = clampWithoutSplitSurrogate(raw, MAX_MIC_ERROR_NAME_CHARS);
+    return stripControlChars(bounded).trim();
   } catch {
     return "";
   }
 }
 
 function extractErrorMessage(caught: unknown): string {
+  let raw: unknown;
   if (typeof caught === "string") {
-    return stripControlChars(caught).trim();
-  }
-  if (caught && typeof caught === "object") {
+    raw = caught;
+  } else if (caught && typeof caught === "object") {
     try {
-      const raw = (caught as { message?: unknown }).message;
-      if (typeof raw === "string") return stripControlChars(raw).trim();
+      raw = (caught as { message?: unknown }).message;
     } catch {
       return "";
     }
   }
-  return "";
+  if (typeof raw !== "string") return "";
+  const bounded = clampWithoutSplitSurrogate(raw, MAX_MIC_ERROR_RAW_CHARS);
+  return stripControlChars(bounded).trim();
 }
 
 function stopStreamTracks(stream: MediaStream | null | undefined): void {
@@ -76,7 +83,13 @@ function stopStreamTracks(stream: MediaStream | null | undefined): void {
   if (!Array.isArray(tracks)) return;
   const limit = Math.min(tracks.length, MAX_STREAM_TRACKS);
   for (let i = 0; i < limit; i++) {
-    const track = tracks[i];
+    let track: unknown;
+    try {
+      if (!(i in tracks)) continue;
+      track = tracks[i];
+    } catch {
+      continue;
+    }
     const stop = safeReadProp<unknown>(track, "stop");
     if (typeof stop !== "function") continue;
     try {
@@ -108,12 +121,13 @@ export async function hasAudioInputDevice(
     if (!Array.isArray(devices)) return false;
     const limit = Math.min(devices.length, MAX_ENUMERATED_DEVICES);
     for (let i = 0; i < limit; i++) {
-      const d = devices[i];
-      if (!d || typeof d !== "object") continue;
       try {
+        if (!(i in devices)) continue;
+        const d = devices[i];
+        if (!d || typeof d !== "object") continue;
         if (d.kind === "audioinput") return true;
       } catch {
-        // Ignore hostile device entries and continue scanning.
+        // Ignore hostile device entries/getters and continue scanning.
       }
     }
     return false;
@@ -159,7 +173,8 @@ export function mapGetUserMediaError(caught: unknown): MicPreflightResult {
       error: "Microphone is busy or unreadable. Close other apps using the mic, then Retry.",
     });
   }
-  return freezeResult({ ok: false, code: "other", error: message || "Microphone could not be opened." });
+  const safeMsg = clampWithoutSplitSurrogate(message, MAX_MIC_ERROR_MESSAGE_CHARS);
+  return freezeResult({ ok: false, code: "other", error: safeMsg || "Microphone could not be opened." });
 }
 
 const PROBE_ABORTED = Symbol("probe_aborted");
@@ -244,17 +259,19 @@ export async function probeMicrophone(options?: {
         mediaDevices as MediaDevices,
         constraints,
       ));
+  let probeAborted = false;
   const streamPromise = Promise.resolve().then(() => getUserMedia({ audio: true, video: false }));
   // Ensure any late-resolving stream after abort still has its tracks stopped immediately.
   void streamPromise.then(
     (s) => {
-      if (isSignalAborted(signal)) stopStreamTracks(s);
+      if (probeAborted || isSignalAborted(signal)) stopStreamTracks(s);
     },
     () => undefined,
   );
   try {
     const stream = await raceWithSignal(streamPromise, signal);
     if (stream === PROBE_ABORTED || isSignalAborted(signal)) {
+      probeAborted = true;
       if (stream !== PROBE_ABORTED) stopStreamTracks(stream);
       return freezeResult({ ok: false, code: "other", error: "Microphone check was cancelled." });
     }
@@ -264,7 +281,7 @@ export async function probeMicrophone(options?: {
     stopStreamTracks(stream);
     return freezeResult({ ok: true });
   } catch (caught) {
-    if (isSignalAborted(signal)) {
+    if (probeAborted || isSignalAborted(signal)) {
       return freezeResult({ ok: false, code: "other", error: "Microphone check was cancelled." });
     }
     return mapGetUserMediaError(caught);
