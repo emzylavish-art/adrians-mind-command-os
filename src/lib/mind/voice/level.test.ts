@@ -67,4 +67,17 @@ describe("voice level meter math", () => {
     assert.equal(rmsFromFloatSamples(hostileIdx), 0);
     assert.equal(meterValue("yes" as unknown as boolean, 0.8), 0);
   });
+  it("uses full dynamic range for 1-bar meters and ignores throwing valueOf elements (cycle 699)", () => {
+    assert.deepEqual(levelToBarPercents(0, 1), [8]);
+    assert.deepEqual(levelToBarPercents(1, 1), [100]);
+    assert.deepEqual(levelToBarPercents(0.5, 0.5), []);
+
+    const hostileElem = {
+      valueOf() {
+        throw new Error("coercion boom");
+      },
+    } as unknown as number;
+    assert.equal(rmsFromTimeDomain([hostileElem, 128]), 0);
+    assert.equal(rmsFromFloatSamples([hostileElem, 0]), 0);
+  });
 });

@@ -5472,3 +5472,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test src/lib/mind/voice/listen-guard.test.ts src/lib/mind/voice/live-transcript.test.ts src/lib/mind/voice/transcript-routing.test.ts`: **19 passed** (3 suites, 0 failures, 0.18 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 485.2 ms, `pipecat_ws`: 11.7 ms, `whisper_loop`: 2.2 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 63.8 ms).
 - **Honest scope note**: Cycle 698 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 52.1% < 90%; not pushed).
+
+### Cycle 699 (20261226T015816Z) — Harden Limits, Level & Levels BiDi Alignment, Bounded Scans & 1-Bar Meter Math
+- **What changed**:
+  - `src/lib/mind/voice/limits.ts`:
+    - Aligned `CONTROL_CHARS_RE` with `live-transcript.ts` and `transcript-routing.ts` to strip ALM/LRM/RLM BiDi marks (`\u061C\u200E\u200F`) alongside C0/DEL/C1 and BiDi overrides/isolates.
+    - Guarded fractional limits (`0 < max < 1`) in `clampWithoutSplitSurrogate()` with an explicit `limit <= 0` check so `charCodeAt(-1)` is never called.
+    - Added surrogate-safe `boundRawText()` capped at `MAX_RAW_VOICE_TRANSCRIPT_CHARS` (65,536) in `clampSpeakText()` and `clampOllamaTranscript()` so runaway strings cannot trigger unbounded regex scans.
+    - Returned `Object.freeze(...)` with `readonly` fields from `sanitizeVoiceTranscript()` so callers cannot mutate returned transcript/error objects.
+  - `src/lib/mind/voice/level.ts` & `src/lib/mind/voice/levels.ts`:
+    - Fixed single-bar (`count === 1`) phase math in `levelToBarPercents()` to peak at `Math.PI / 2` (`shape = 1`) instead of `0` (`shape = 0.35`), giving 1-bar meters full dynamic range (`8..100` in `level.ts`, `12..100` in `levels.ts`).
+- **Tests & verification**:
+  - Added 3 Cycle 699 unit tests across `src/lib/mind/voice/limits.test.ts`, `src/lib/mind/voice/level.test.ts`, and `src/lib/mind/voice/levels.test.ts`.
+  - `node --test src/lib/mind/voice/limits.test.ts src/lib/mind/voice/level.test.ts src/lib/mind/voice/levels.test.ts`: **21 passed** (3 suites, 0 failures, 0.17 s); with `attack-pass.test.ts` and `levels-presentational.test.ts`: **39 passed** (5 suites, 0 failures, 0.26 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 539.3 ms, `pipecat_ws`: 13.8 ms, `whisper_loop`: 2.5 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 73.3 ms).
+- **Honest scope note**: Cycle 699 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 52.2% < 90%; not pushed).

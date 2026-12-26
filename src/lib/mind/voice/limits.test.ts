@@ -65,4 +65,18 @@ describe("voice limits", () => {
     assert.equal(clampWithoutSplitSurrogate("hello", Number.NaN), "");
     assert.equal(clampWithoutSplitSurrogate(null as unknown as string, 10), "");
   });
+  it("strips ALM/LRM/RLM BiDi marks, bounds raw scans, guards fractional limits, and freezes results (cycle 699)", () => {
+    assert.equal(stripControlChars("hi\u061C\u200E\u200Fthere"), "hithere");
+    assert.equal(sanitizeVoiceTranscript("\u061C\u200E\u200F").ok, false);
+    assert.equal(clampWithoutSplitSurrogate("hello", 0.5), "");
+
+    const hugeSpeak = "a".repeat(MAX_RAW_VOICE_TRANSCRIPT_CHARS + 5_000);
+    assert.equal(clampSpeakText(hugeSpeak).length, MAX_SPEAK_CHARS);
+    assert.equal(clampOllamaTranscript(hugeSpeak).length, MAX_OLLAMA_TRANSCRIPT_CHARS);
+
+    const okRes = sanitizeVoiceTranscript("hello");
+    assert.equal(Object.isFrozen(okRes), true);
+    const errRes = sanitizeVoiceTranscript("");
+    assert.equal(Object.isFrozen(errRes), true);
+  });
 });

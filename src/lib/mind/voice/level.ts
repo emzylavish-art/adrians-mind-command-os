@@ -73,7 +73,7 @@ export function levelToBarPercents(level: number, bars = 5): number[] {
   const count = normalizeBarCount(bars, 5);
   const out: number[] = [];
   for (let i = 0; i < count; i++) {
-    const phase = (i / Math.max(1, count - 1)) * Math.PI;
+    const phase = count === 1 ? Math.PI / 2 : (i / (count - 1)) * Math.PI;
     const shape = 0.35 + 0.65 * Math.sin(phase);
     out.push(Math.min(100, Math.round((8 + clamped * 92 * shape) * 10) / 10));
   }

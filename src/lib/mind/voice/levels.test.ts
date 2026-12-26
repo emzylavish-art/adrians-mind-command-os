@@ -68,4 +68,16 @@ describe("voice levels", () => {
     } as unknown as ArrayLike<number>;
     assert.equal(rmsLevel(hostileIdx), 0);
   });
+  it("uses full dynamic range for 1-bar waveforms and ignores throwing valueOf elements (cycle 699)", () => {
+    assert.deepEqual(levelToBarPercents(0, 1), [12]);
+    assert.deepEqual(levelToBarPercents(1, 1), [100]);
+    assert.deepEqual(levelToBarPercents(0.5, 0.5), []);
+
+    const hostileElem = {
+      valueOf() {
+        throw new Error("coercion boom");
+      },
+    } as unknown as number;
+    assert.equal(rmsLevel([hostileElem, 0]), 0);
+  });
 });
