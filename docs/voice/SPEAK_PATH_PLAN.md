@@ -6696,3 +6696,10 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Time from end of speech to first audio (5 warm runs): p50 445.6 ms, max 553.0 ms. Cold-cache runs (5): p50 550.6 ms, max 698.6 ms. First turn after start: 802.6 ms.
 - Breakdown p50: STT 261.4 ms, LLM first clause 125.1 ms (TTFT 22.8 ms), Piper first audio 64.0 ms. Barge-in to TTS stop: p50 0.6 ms, 0 audio chunks after barge-in.
 - Caveats: input frames are unpaced, this is not a live mic or speaker, and the box is shared. Raw JSON is in `docs/voice/probe-runs/20261226T201304Z-whisper_loop_local_v2v.json`. STT is the largest stage, so it is the next latency target.
+
+### Cycle 772 (20261226T202428Z) — Paced A/B: whisper_loop default vs fast (prefix STT)
+- Ran `whisper_loop_local_v2v_probe.py` with `VS_V2V_PACED=1` (input fed at real time). The two profiles ran one after the other on the shared box, 5 warm runs plus 5 cold runs each.
+- **default**: end of speech to first audio p50 493.7 ms, max 570.0; STT p50 285.6; LLM first clause p50 139.3; Piper first audio p50 70.3; cold p50 647.4 ms, max 684.9; first turn 821.4 ms.
+- **fast** (VS_WHISPER_PREFIX=1, CHUNK=auto, LLM_STRIP_END=1): p50 480.5 ms, max 517.9; STT p50 261.8; LLM first clause p50 137.4; Piper p50 70.2; cold p50 596.8 ms, max 618.0; first turn 722.4 ms; 1 prefix commit per run.
+- Change from fast: warm p50 −13.2 ms, warm max −52.1 ms, cold p50 −50.6 ms, first turn −99.0 ms. STT p50 −23.8 ms. Barge-in to TTS stop was 0.6–0.7 ms in both, with 0 chunks after barge-in.
+- Conclusion: with this 1-utterance clip, the prefix commit cuts the tail more than the median. STT is still about 55% of the time. Next lever: a smaller or faster STT decode (e.g. beam=1, base vs tiny compute type) or earlier VAD stop.
