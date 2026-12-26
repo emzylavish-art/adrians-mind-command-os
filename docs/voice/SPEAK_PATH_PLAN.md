@@ -6730,3 +6730,13 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - **hangover 200**: p50 329.3, max 383.2; STT p50 53.4 / max 107.3; cold p50 372.2 / max 622.7; first turn 359.2; hits 1/run, reused 1/run. **Transcript degraded**: "And so am I fellow America ask not!" vs the reference "And so my fellow Americans ask not".
   - Barge-in to TTS stop was 0.6 ms in both, with 0 chunks after barge-in.
 - True end of speech to first audio (hangover + measured p50): 150 → ~538 ms, 200 → ~529 ms, cycle 774's 300 → ~624 ms. A 200 ms hangover with spec 120 is fastest, but it splits the utterance at an early gap and hurts accuracy. That needs a WER check across more clips before it could become the default.
+
+### Cycle 776 (20261226T213221Z) — WER scoring in the v2v probe + accuracy/latency check
+- `whisper_loop_local_v2v_probe.py` now scores word error rate (lowercased, punctuation stripped, Levenshtein over words). It compares against a bundled reference for each fixture (JFK `probe_clip_24k.pcm`, synthetic Piper `synth_pause_clip_24k.pcm`), and `VS_V2V_REF` can override the reference. Output: `reference`, `wer_per_run`, `wer_cold_per_run`. New `test_v2v_wer_scoring`; probe tests now 18 passed.
+- Settings: fast profile, paced input, SPEC_MS=120 + PROMOTE, n=5 warm + 5 cold:
+  - **JFK, hangover 300**: VAD stop to first audio p50 200.6, max 503.0; STT p50 0.2 / max 291.3; WER 0.0 on all 5 warm runs; cold WER [0.29, 0, 0, 0, 0]; cold p50 285.3; first turn 317.7.
+  - **Synth pause clip, hangover 200**: p50 253.7, max 328.6; STT p50 0.3; WER 0.0 on all 10 runs; cold p50 353.9; first turn 307.1.
+  - **Synth pause clip, hangover 300**: p50 218.4, max 309.0; STT p50 0.3; WER [0, 0.14, 0, 0, 0]; cold p50 367.2; first turn 402.5.
+  - 2 spec reuses per run in all three; barge-in 0.6–0.7 ms with 0 chunks after barge-in.
+- Reading: with ≥300 ms of total trailing silence, the pause commit finishes the whole transcription before the VAD stop. Post-stop STT drops to ~0 ms, so voice-to-voice time is LLM first clause plus Piper. The synth clip already has 300 ms of built-in trailing silence, so its "200" run had ~500 ms of real silence. Cycle 775's JFK at hangover 200 gave WER 3/7 ≈ 0.43 in that run. Here JFK at hangover 300 was clean on warm runs but had one cold miss (0.29). The accuracy risk is in the early-split path on the JFK clip; it is not solved by the hangover alone.
+- True end of speech to first audio for JFK, hangover 300: ~501 ms p50 (300 + 200.6).

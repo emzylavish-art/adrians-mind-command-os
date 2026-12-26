@@ -645,3 +645,14 @@ def test_cycle738_whisper_loop_and_local_stt_probes_maxsize_path_and_control_cha
         with pytest.raises(ValueError):
             m_spec._load_pcm16(bad_path)
     assert len(m_spec._load_pcm16(clip)) == 200
+
+
+def test_v2v_wer_scoring():
+    mod = _load("whisper_loop_local_v2v_probe")
+    ref = "And so my fellow Americans ask not"
+    assert mod._wer(ref, "And so, my fellow Americans, ask not!") == 0.0
+    # cycle 775 degraded transcript: 2 substitutions + 1 insertion over 7 words
+    assert mod._wer(ref, "And so am I fellow America ask not!") == round(3 / 7, 4)
+    assert mod._wer("", "anything") is None and mod._wer(None, "x") is None
+    assert mod._wer(ref, None) == 1.0
+    assert mod._wer(ref, "x" * 100000) == 1.0  # bounded input

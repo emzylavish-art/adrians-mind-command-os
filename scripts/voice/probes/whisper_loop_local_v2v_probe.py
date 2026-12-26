@@ -83,6 +83,33 @@ def _load_pcm16(path: str | os.PathLike[str]) -> bytes:
     return raw
 
 
+# Reference transcripts for the bundled fixtures (see fixtures/audio/README.md); VS_V2V_REF overrides.
+_REFS = {
+    "probe_clip_24k.pcm": "And so my fellow Americans ask not",
+    "synth_pause_clip_24k.pcm": "What is the weather like in Lagos and should I bring an umbrella today?",
+}
+
+
+def _norm_words(text: object) -> list[str]:
+    if not isinstance(text, str):
+        return []
+    return "".join(c.lower() if c.isalnum() or c.isspace() else " " for c in text[:4096]).split()
+
+
+def _wer(ref: object, hyp: object) -> float | None:
+    """Word error rate (S+D+I)/N after lowercasing and stripping punctuation; None without a reference."""
+    r, h = _norm_words(ref), _norm_words(hyp)
+    if not r:
+        return None
+    prev = list(range(len(h) + 1))
+    for i, rw in enumerate(r, 1):
+        cur = [i] + [0] * len(h)
+        for j, hw in enumerate(h, 1):
+            cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (rw != hw))
+        prev = cur
+    return round(prev[-1] / len(r), 4)
+
+
 def _stats(v):
     if v is None or isinstance(v, (str, bytes, bytearray, memoryview)):
         raise ValueError(f"samples must be an iterable of numbers, got {type(v).__name__}")
@@ -142,6 +169,9 @@ def main() -> int:
         pcm = _load_pcm16(clip_path)
     except Exception as e:
         return fail(PROBE, f"{type(e).__name__}: {e}")
+    _ref_env = os.environ.get("VS_V2V_REF")
+    ref_text = (_ref_env.strip()[:4096] if isinstance(_ref_env, str) and _ref_env.strip() and not _has_control_chars(_ref_env)
+                else _REFS.get(os.path.basename(clip_path), ""))
     paced = os.environ.get("VS_V2V_PACED") == "1"  # feed input at real time (20 ms sleep per 20 ms frame)
     step = 24000 * 2 * 20 // 1000
     # Optional VAD hangover (VS_V2V_HANGOVER_MS, 0..2000): trailing silence fed after the clip and
@@ -306,6 +336,9 @@ def main() -> int:
         "bargein_to_tts_stop_ms": _stats([r["bargein_ms"] for r in out if "bargein_ms" in r]),
         "audio_chunks_after_bargein": [r.get("chunks_after") for r in out],
         "transcript": out[-1]["transcript"],
+        "reference": ref_text or None,
+        "wer_per_run": [_wer(ref_text, r.get("transcript")) for r in out],
+        "wer_cold_per_run": [_wer(ref_text, r.get("transcript")) for r in cold],
         "note": "v2v here = STT latency + LLM first-clause latency (0 for the stub) + Piper first-audio latency, measured by each processor; the same transcript repeats each run, so llama.cpp may reuse its prompt cache after warm-up; input frames are unpaced; TTS output paced at playback rate. Not a live mic or speaker measurement. Box shared with other agents.",
     })
 
