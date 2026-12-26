@@ -1,6 +1,6 @@
 /** Server-side xAI speech-to-text (POST /v1/stt). Never log the API key. */
 
-import { stripControlChars } from "./limits.ts";
+import { clampWithoutSplitSurrogate, MAX_RAW_VOICE_TRANSCRIPT_CHARS, MAX_VOICE_TRANSCRIPT_CHARS, stripControlChars } from "./limits.ts";
 import { createRequestSignal } from "./request-signal.ts";
 import { audioMimeBase, isAllowedAudioMime, MAX_AUDIO_DECODED_BYTES, sanitizeAudioFilename } from "./voice-input.ts";
 
@@ -8,6 +8,7 @@ export const STT_URL = "https://api.x.ai/v1/stt";
 export const STT_MODEL = "grok-voice-transcribe-2.0";
 const DEFAULT_STT_TIMEOUT_MS = 30_000;
 const MAX_STT_TIMEOUT_MS = 120_000;
+export const MAX_STT_API_KEY_CHARS = 4_096;
 const INVALID_HEADER_KEY_RE = /[\u0000-\u0020\u007F-\uFFFF]/;
 
 export type SttResult =
@@ -73,7 +74,8 @@ export async function transcribeWavBytes(input: {
     return freezeResult({ ok: false, error: "Speech-to-text was canceled. Nothing was transcribed." });
   }
   const rawApiKey = safeReadProp<unknown>(input, "apiKey");
-  const apiKey = typeof rawApiKey === "string" ? rawApiKey.trim() : "";
+  const apiKey =
+    typeof rawApiKey === "string" && rawApiKey.length <= MAX_STT_API_KEY_CHARS ? rawApiKey.trim() : "";
   if (!apiKey || INVALID_HEADER_KEY_RE.test(apiKey)) {
     return freezeResult({ ok: false, error: "No speech key is configured. Nothing was transcribed." });
   }
@@ -139,7 +141,7 @@ export async function transcribeWavBytes(input: {
       safeCancelBody(response);
       return freezeResult({ ok: false, error: "Speech-to-text returned a response that could not be read." });
     }
-    if (!responseOk) {
+    if (responseOk !== true) {
       safeCancelBody(response);
       return freezeResult({ ok: false, error: `Speech-to-text returned ${formatHttpStatus(responseStatus as number)}. Nothing was transcribed.` });
     }
@@ -165,7 +167,10 @@ export async function transcribeWavBytes(input: {
       return freezeResult({ ok: false, error: "Speech-to-text returned a response that could not be read." });
     }
     const rawText = safeReadProp<unknown>(payload, "text");
-    const text = typeof rawText === "string" ? stripControlChars(rawText).trim() : "";
+    const boundedRawText =
+      typeof rawText === "string" ? clampWithoutSplitSurrogate(rawText, MAX_RAW_VOICE_TRANSCRIPT_CHARS) : "";
+    const cleanedText = boundedRawText ? stripControlChars(boundedRawText).trim() : "";
+    const text = cleanedText ? clampWithoutSplitSurrogate(cleanedText, MAX_VOICE_TRANSCRIPT_CHARS) : "";
     if (!text) return freezeResult({ ok: false, error: "No words were recognized. Nothing was inserted." });
     const rawDuration = safeReadProp<unknown>(payload, "duration");
     const duration =

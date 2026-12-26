@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { STT_MODEL, STT_URL, transcribeWavBytes } from "./stt.ts";
+import { MAX_VOICE_TRANSCRIPT_CHARS } from "./limits.ts";
+import { MAX_STT_API_KEY_CHARS, STT_MODEL, STT_URL, transcribeWavBytes } from "./stt.ts";
 
 describe("stt", () => {
   it("refuses without a key or bytes", async () => {
@@ -265,6 +266,52 @@ describe("stt", () => {
     if (okRes.ok) {
       assert.equal(okRes.text, "transcribed ok");
       assert.equal(okRes.duration, 1.25);
+    }
+  });
+
+  it("bounds oversized apiKey and transcript payloads without splitting surrogates and rejects non-boolean response.ok (cycle 756)", async () => {
+    const hugeKey = await transcribeWavBytes({
+      bytes: new Uint8Array([1, 2, 3]),
+      apiKey: "k".repeat(MAX_STT_API_KEY_CHARS + 1),
+      fetchImpl: (async () => {
+        throw new Error("should not fetch with oversized apiKey");
+      }) as unknown as typeof fetch,
+    });
+    assert.equal(hugeKey.ok, false);
+    assert.equal(Object.isFrozen(hugeKey), true);
+
+    const nonBoolOk = await transcribeWavBytes({
+      bytes: new Uint8Array([1, 2, 3]),
+      apiKey: "xai-test-key",
+      fetchImpl: (async () => ({
+        ok: "yes",
+        status: 200,
+        async json() {
+          return { text: "should not be trusted" };
+        },
+      })) as unknown as typeof fetch,
+    });
+    assert.equal(nonBoolOk.ok, false);
+    assert.equal(Object.isFrozen(nonBoolOk), true);
+
+    const hugeTranscript = "a".repeat(MAX_VOICE_TRANSCRIPT_CHARS - 1) + "😀" + "b".repeat(500);
+    const clamped = await transcribeWavBytes({
+      bytes: new Uint8Array([1, 2, 3]),
+      apiKey: "xai-test-key",
+      fetchImpl: (async () => ({
+        ok: true,
+        status: 200,
+        async json() {
+          return { text: hugeTranscript, duration: 2.5 };
+        },
+      })) as unknown as typeof fetch,
+    });
+    assert.equal(clamped.ok, true);
+    assert.equal(Object.isFrozen(clamped), true);
+    if (clamped.ok) {
+      assert.ok(clamped.text.length <= MAX_VOICE_TRANSCRIPT_CHARS);
+      assert.equal(clamped.text.endsWith("\uD83D"), false);
+      assert.equal(clamped.text, "a".repeat(MAX_VOICE_TRANSCRIPT_CHARS - 1));
     }
   });
 });

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { formatClientSecretHttpError, mintRealtimeClientSecret } from "./client-secret.ts";
+import { MAX_CLIENT_SECRET_API_KEY_CHARS, MAX_CLIENT_SECRET_CHARS } from "./client-secret.ts";
 
 describe("mintRealtimeClientSecret", () => {
   it("refuses when no voice key is configured", async () => {
@@ -247,5 +248,42 @@ describe("mintRealtimeClientSecret", () => {
       assert.equal(okRes.value, "ephemeral-secret-ok");
       assert.equal(okRes.expiresAt, 1_900_000_000);
     }
+  });
+
+  it("rejects oversized apiKey/token values and non-boolean response.ok (cycle 756)", async () => {
+    const hugeKey = await mintRealtimeClientSecret({
+      env: { XAI_VOICE_API_KEY: "k".repeat(MAX_CLIENT_SECRET_API_KEY_CHARS + 1) },
+      fetchImpl: (async () => {
+        throw new Error("should not fetch with oversized apiKey");
+      }) as unknown as typeof fetch,
+    });
+    assert.equal(hugeKey.ok, false);
+    assert.equal(Object.isFrozen(hugeKey), true);
+
+    const nonBoolOk = await mintRealtimeClientSecret({
+      env: { XAI_VOICE_API_KEY: "xai-test-key-not-real" },
+      fetchImpl: (async () => ({
+        ok: "true",
+        status: 200,
+        async json() {
+          return { value: "ephemeral-secret-ok", expires_at: 1_900_000_000 };
+        },
+      })) as unknown as typeof fetch,
+    });
+    assert.equal(nonBoolOk.ok, false);
+    assert.equal(Object.isFrozen(nonBoolOk), true);
+
+    const hugeToken = await mintRealtimeClientSecret({
+      env: { XAI_VOICE_API_KEY: "xai-test-key-not-real" },
+      fetchImpl: (async () => ({
+        ok: true,
+        status: 200,
+        async json() {
+          return { value: "t".repeat(MAX_CLIENT_SECRET_CHARS + 1), expires_at: 1_900_000_000 };
+        },
+      })) as unknown as typeof fetch,
+    });
+    assert.equal(hugeToken.ok, false);
+    assert.equal(Object.isFrozen(hugeToken), true);
   });
 });

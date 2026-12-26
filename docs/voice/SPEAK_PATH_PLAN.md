@@ -6445,3 +6445,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --experimental-strip-types --test src/lib/mind/voice/mode.test.ts src/lib/mind/voice/mode-store.test.ts src/lib/mind/voice/settings.test.ts`: **27 passed** (0 failures, 128.8 ms).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 454.5 ms, `pipecat_ws`: 11.6 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 71.5 ms).
 - **Honest scope note**: Cycle 755 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 62.8% < 90%; not pushed).
+
+### Cycle 756 — Harden STT & Client-Secret Bounds and Strict Boolean `response.ok` (`stt.ts`, `client-secret.ts`) (2026-12-26)
+- **Changes**:
+  - `src/lib/mind/voice/stt.ts`:
+    - Exported `MAX_STT_API_KEY_CHARS = 4_096` and rejected oversized `apiKey` strings before `.trim()` / header regex scanning.
+    - Bounded `payload.text` raw input to `MAX_RAW_VOICE_TRANSCRIPT_CHARS` (65,536) before `stripControlChars()` and clamped the returned transcript to `MAX_VOICE_TRANSCRIPT_CHARS` (4,000) via `clampWithoutSplitSurrogate()` so runaway upstream STT responses cannot stall regex stripping or split UTF-16 surrogate pairs.
+    - Tightened HTTP success check to `responseOk !== true` so non-boolean truthy `response.ok` values are rejected.
+  - `src/lib/mind/voice/client-secret.ts`:
+    - Exported `MAX_CLIENT_SECRET_API_KEY_CHARS = 4_096` and `MAX_CLIENT_SECRET_CHARS = 4_096`.
+    - Rejected oversized `apiKey` and `payload.value` tokens before regex scanning / WebSocket subprotocol use.
+    - Tightened HTTP success check to `responseOk !== true`.
+  - **Audit note**: Audited `src/lib/mind/voice/connection-stages.ts`, `src/lib/mind/voice/live-transcript.ts`, and `src/lib/mind/voice/transcript-routing.ts` — all three already enforce single-read hostile-getter guards, bounded raw/output text without splitting surrogates, control/BiDi stripping, and `Object.freeze()` snapshots; all 19 tests across those three suites passed.
+  - **Tests**: Added Cycle 756 regression tests in `src/lib/mind/voice/stt.test.ts` and `src/lib/mind/voice/client-secret.test.ts`.
+- **Tests & verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice/connection-stages.test.ts src/lib/mind/voice/live-transcript.test.ts src/lib/mind/voice/transcript-routing.test.ts src/lib/mind/voice/stt.test.ts src/lib/mind/voice/client-secret.test.ts`: **41 passed** (0 failures, 169.7 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 586.9 ms, `pipecat_ws`: 11.7 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 821.0 ms).
+- **Honest scope note**: Cycle 756 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 62.9% < 90%; not pushed).
+

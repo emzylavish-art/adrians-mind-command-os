@@ -8,6 +8,8 @@ const MIN_EXPIRES_SECONDS = 10;
 const MAX_EXPIRES_SECONDS = 3600;
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_TIMEOUT_MS = 120_000;
+export const MAX_CLIENT_SECRET_API_KEY_CHARS = 4_096;
+export const MAX_CLIENT_SECRET_CHARS = 4_096;
 const INVALID_HEADER_KEY_RE = /[\u0000-\u0020\u007F-\uFFFF]/;
 const INVALID_WS_TOKEN_RE = /[\u0000-\u001F\u007F-\uFFFF\s,]/;
 
@@ -96,7 +98,7 @@ export async function mintRealtimeClientSecret(input: {
   const env = safeReadProp<Record<string, string | undefined>>(opts, "env") ?? process.env;
   const secretsPath = safeReadProp<string>(opts, "secretsPath");
   const apiKey = resolveVoiceApiKey(env, secretsPath);
-  if (!apiKey || INVALID_HEADER_KEY_RE.test(apiKey)) {
+  if (!apiKey || apiKey.length > MAX_CLIENT_SECRET_API_KEY_CHARS || INVALID_HEADER_KEY_RE.test(apiKey)) {
     return freezeResult({
       ok: false,
       error: "No speech key is configured. The chat key is not used for voice. Nothing was started.",
@@ -149,7 +151,7 @@ export async function mintRealtimeClientSecret(input: {
       safeCancelBody(response);
       return freezeResult({ ok: false, error: "Voice secret service returned a response that could not be read." });
     }
-    if (!responseOk) {
+    if (responseOk !== true) {
       safeCancelBody(response);
       return freezeResult({ ok: false, error: formatClientSecretHttpError(responseStatus as number) });
     }
@@ -175,8 +177,11 @@ export async function mintRealtimeClientSecret(input: {
       return freezeResult({ ok: false, error: "Voice secret service returned a response that could not be read." });
     }
     const rawValue = safeReadProp<unknown>(payload, "value");
-    const value = typeof rawValue === "string" ? stripControlChars(rawValue).trim() : "";
-    if (!value || INVALID_WS_TOKEN_RE.test(value)) {
+    const value =
+      typeof rawValue === "string" && rawValue.length <= MAX_CLIENT_SECRET_CHARS
+        ? stripControlChars(rawValue).trim()
+        : "";
+    if (!value || value.length > MAX_CLIENT_SECRET_CHARS || INVALID_WS_TOKEN_RE.test(value)) {
       return freezeResult({ ok: false, error: "Voice secret service returned no token." });
     }
     const rawExpiresAt = safeReadProp<unknown>(payload, "expires_at");
