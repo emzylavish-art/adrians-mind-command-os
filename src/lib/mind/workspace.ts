@@ -141,7 +141,7 @@ export function memoriesForChat(ws: Workspace, chat: Chat): MemoryItem[] {
   return ws.memories.filter((item) => {
     if (item.archived || item.reviewReason) return false;
     if (item.scope === "global") return true;
-    if (item.scope === "project") return !!chat.projectId && ws.projects.some((project) => project.id === chat.projectId) && item.projectId === chat.projectId;
+    if (item.scope === "project") return !!chat.projectId && ws.projects.some((project) => project.id === chat.projectId && !project.archived) && item.projectId === chat.projectId;
     return item.scope === "chat" && item.chatId === chat.id;
   });
 }
@@ -156,7 +156,7 @@ export function workspaceForChat(ws: Workspace, chat: Chat): Workspace {
     memories: memoriesForChat(ws, chat),
     chats: context ? ws.chats.filter((row) => row.id === chat.id) : [],
     scheduleDiscovery: emptyScheduleDiscovery(), styleLibrary: [],
-    projects: projectContext ? ws.projects.filter((row) => row.id === chat.projectId) : [],
+    projects: projectContext ? ws.projects.filter((row) => row.id === chat.projectId && !row.archived) : [],
     files: projectContext && chat.projectId ? ws.files.filter((row) => row.projectId === chat.projectId && !row.archived && !row.retrievalDisabled) : [],
     agents: [], connections: [], schedules: [],
   };
