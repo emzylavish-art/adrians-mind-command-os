@@ -5609,3 +5609,23 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 506.3 ms, `pipecat_ws`: 10.8 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 55.8 ms).
 - **Honest scope note**: Cycle 706 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 53.2% < 90%; not pushed).
 
+### Cycle 707 (20261226T035547Z) — Harden `mic-stream`, `playback`, `speaker-gain` & `transport-selector` Single-Read, Bounded-Track & Freeze Guards
+- **Changes**:
+  - `src/lib/mind/voice-live/mic-stream.ts`:
+    - Added `safeReadProp()` and `MAX_MEDIA_TRACKS = 64`.
+    - Hardened `safeGetDefaultGetUserMedia()`, `extractMediaTracks()`, `stopMediaTracks()`, `safeCloseAudioContext()`, `LiveMicStream` constructor (`options.sampleRate` / `options.getUserMediaImpl`), and track listener registration/cleanup to single-read properties with receiver binding (`.call()`), bound track iteration to `MAX_MEDIA_TRACKS`, and isolate throwing track cleanups in `stop()` and `startInternal()` error teardown.
+  - `src/lib/mind/voice-live/playback.ts`:
+    - Added `safeReadProp()` and `freezeResult()`.
+    - Fixed `getSafeLocalStorage()` to single-read `globalThis.localStorage` and `storage.getItem`; hardened `createLivePlayback()` to single-read and isolate throwing `speaker.interrupt()` / `speaker.dispose()` and return `Object.freeze(...)` handles preserving live `isPlaying` getter semantics.
+  - `src/lib/mind/voice-live/speaker-gain.ts`:
+    - Added `safeReadProp()`, `safeClearSourceOnEnded()`, `safeStopSource()`, and `safeDisconnectNode()`.
+    - Guarded `source.onended = null` inside `try/catch` across `clearDeadContextState()`, `interrupt()`, and `playPcm16Base64()` `finish()` so a hostile `AudioBufferSourceNode` setter never aborts teardown of remaining sources or leaves `pendingResolvers` unsettled; single-read `storage.getItem`/`setItem`, `ctx.close`, `ctx.currentTime`, and `buffer.duration`.
+  - `src/lib/mind/voice-live/transport-selector.ts`:
+    - Added `safeReadProp()`, `freezeResult()`, `safeStorageGetItem()`, and `safeStorageSetItem()`.
+    - Fixed double/triple-reads in `getSafeLocalStorage()`, `safeErrorMessage()`, `safeNowMs()`, `resolveInitialLiveVoiceConfig()` (`pipelineMode`, `wireSampleRate`), `createSafeVoiceSecretMinter()` (`expiresAt`), `probePipecatWsHealth()` (`options.*`, `ws.removeEventListener`, `signal.addEventListener`/`removeEventListener`), and `VoiceTransportController` constructor (`speaker`, `pipelineMode`, `pipecatWsUrl`, `wireSampleRate`).
+    - Returned `Object.freeze(...)` snapshots from `resolveInitialLiveVoiceConfig()`, `createSafeVoiceSecretMinter()`, `probePipecatWsHealth()`, `VoiceTransportController.resolution`, `createLatestWinsConfigLane()`, and `createSessionConfigCoordinator()`.
+- **Tests & verification**:
+  - Added 4 Cycle 707 unit tests across `src/lib/mind/voice-live/mic-stream.test.ts`, `src/lib/mind/voice-live/playback.test.ts`, `src/lib/mind/voice-live/speaker-gain.test.ts`, and `src/lib/mind/voice-live/transport-selector.test.ts`.
+  - `node --test src/lib/mind/voice-live/mic-stream.test.ts src/lib/mind/voice-live/playback.test.ts src/lib/mind/voice-live/speaker-gain.test.ts src/lib/mind/voice-live/transport-selector.test.ts`: **91 passed** (10 suites, 0 failures, 49.4 s; includes live loopback against `server/pipecat/ws_server.py`).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 398.3 ms, `pipecat_ws`: 13.8 ms, `whisper_loop`: 4.5 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 50.2 ms).
+- **Honest scope note**: Cycle 707 verification ran locally on Node unit tests (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 53.4% < 90%; not pushed).

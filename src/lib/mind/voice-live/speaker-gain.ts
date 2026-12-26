@@ -11,6 +11,41 @@ export const SPEAKER_VOLUME_KEY = "amcos.voice.output.volume.v1";
 export const MAX_SPEAKER_SAMPLE_RATE = 384_000;
 const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 
+function safeReadProp<T = unknown>(obj: unknown, key: string): T | undefined {
+  if (obj === null || (typeof obj !== "object" && typeof obj !== "function")) return undefined;
+  try {
+    return (obj as Record<string, unknown>)[key] as T;
+  } catch {
+    return undefined;
+  }
+}
+
+function safeClearSourceOnEnded(source: AudioBufferSourceNode): void {
+  try {
+    source.onended = null;
+  } catch {
+    /* ignore hostile/closed source */
+  }
+}
+
+function safeStopSource(source: AudioBufferSourceNode): void {
+  try {
+    const stopFn = safeReadProp<() => void>(source, "stop");
+    if (typeof stopFn === "function") stopFn.call(source);
+  } catch {
+    /* ignore */
+  }
+}
+
+function safeDisconnectNode(node: { disconnect?: () => void } | null | undefined): void {
+  try {
+    const disconnectFn = safeReadProp<() => void>(node, "disconnect");
+    if (typeof disconnectFn === "function") disconnectFn.call(node);
+  } catch {
+    /* ignore */
+  }
+}
+
 function clampVolume(value: number): number {
   const clamped = Math.max(0, Math.min(1, typeof value === "number" && Number.isFinite(value) ? value : 1));
   return clamped === 0 ? 0 : clamped;
@@ -28,8 +63,10 @@ function safeContextState(ctx: AudioContext | null): AudioContextState | "closed
 function safeCloseContext(ctx: AudioContext | null): void {
   if (!ctx) return;
   try {
-    if (safeContextState(ctx) !== "closed" && typeof ctx.close === "function") {
-      void Promise.resolve(ctx.close()).catch(() => undefined);
+    if (safeContextState(ctx) === "closed") return;
+    const closeFn = safeReadProp<() => unknown>(ctx, "close");
+    if (typeof closeFn === "function") {
+      void Promise.resolve(closeFn.call(ctx)).catch(() => undefined);
     }
   } catch {
     /* ignore hostile/closed AudioContext */
@@ -38,7 +75,9 @@ function safeCloseContext(ctx: AudioContext | null): void {
 
 export function readStoredVolume(storage?: Pick<Storage, "getItem"> | null): number {
   try {
-    const raw = storage?.getItem(SPEAKER_VOLUME_KEY);
+    const getItem = safeReadProp<Storage["getItem"]>(storage, "getItem");
+    if (!storage || typeof getItem !== "function") return 1;
+    const raw = getItem.call(storage, SPEAKER_VOLUME_KEY);
     if (typeof raw !== "string" || raw.trim() === "") return 1;
     const n = Number(raw);
     if (!Number.isFinite(n)) return 1;
@@ -51,7 +90,10 @@ export function readStoredVolume(storage?: Pick<Storage, "getItem"> | null): num
 export function writeStoredVolume(volume: number, storage?: Pick<Storage, "setItem"> | null): number {
   const v = clampVolume(volume);
   try {
-    storage?.setItem(SPEAKER_VOLUME_KEY, String(v));
+    const setItem = safeReadProp<Storage["setItem"]>(storage, "setItem");
+    if (storage && typeof setItem === "function") {
+      setItem.call(storage, SPEAKER_VOLUME_KEY, String(v));
+    }
   } catch {
     /* private mode */
   }
@@ -111,27 +153,13 @@ export class LiveSpeakerGain {
     const oldGain = this.gain;
     this.gain = null;
     this.ctx = null;
-    if (oldGain) {
-      try {
-        oldGain.disconnect?.();
-      } catch {
-        /* ignore */
-      }
-    }
+    safeDisconnectNode(oldGain);
     const staleSources = this.sources;
     this.sources = [];
     for (const source of staleSources) {
-      source.onended = null;
-      try {
-        source.stop();
-      } catch {
-        /* ignore */
-      }
-      try {
-        source.disconnect?.();
-      } catch {
-        /* ignore */
-      }
+      safeClearSourceOnEnded(source);
+      safeStopSource(source);
+      safeDisconnectNode(source);
     }
     const staleResolvers = [...this.pendingResolvers];
     this.pendingResolvers.clear();
@@ -217,17 +245,9 @@ export class LiveSpeakerGain {
     const activeSources = this.sources;
     this.sources = [];
     for (const source of activeSources) {
-      source.onended = null;
-      try {
-        source.stop();
-      } catch {
-        /* ignore */
-      }
-      try {
-        source.disconnect?.();
-      } catch {
-        /* ignore */
-      }
+      safeClearSourceOnEnded(source);
+      safeStopSource(source);
+      safeDisconnectNode(source);
     }
     const resolvers = [...this.pendingResolvers];
     this.pendingResolvers.clear();
@@ -286,15 +306,11 @@ export class LiveSpeakerGain {
         if (settled) return;
         settled = true;
         this.pendingResolvers.delete(finish);
-        source.onended = null;
+        safeClearSourceOnEnded(source);
         const idx = this.sources.indexOf(source);
         if (idx !== -1) {
           this.sources.splice(idx, 1);
-          try {
-            source.disconnect?.();
-          } catch {
-            /* ignore */
-          }
+          safeDisconnectNode(source);
         }
         if (this.sources.length === 0) {
           this.nextStartTime = 0;
@@ -309,10 +325,10 @@ export class LiveSpeakerGain {
         return;
       }
       try {
-        const now = (ctx as { currentTime?: unknown }).currentTime;
+        const now = safeReadProp<unknown>(ctx, "currentTime");
         if (typeof now === "number" && Number.isFinite(now)) {
           const startAt = Math.max(0, now, this.nextStartTime);
-          const rawDur = (buffer as { duration?: unknown }).duration;
+          const rawDur = safeReadProp<unknown>(buffer, "duration");
           const duration =
             typeof rawDur === "number" && Number.isFinite(rawDur) && rawDur >= 0
               ? rawDur
@@ -334,13 +350,7 @@ export class LiveSpeakerGain {
     const ctx = this.ctx;
     this.gain = null;
     this.ctx = null;
-    if (gain) {
-      try {
-        gain.disconnect?.();
-      } catch {
-        /* ignore */
-      }
-    }
+    safeDisconnectNode(gain);
     safeCloseContext(ctx);
   }
 }

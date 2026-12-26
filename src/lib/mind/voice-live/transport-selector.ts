@@ -31,12 +31,50 @@ import type { LiveVoicePublicState } from "./types.ts";
 
 let transportOccupancyOwnerSeq = 0;
 
+function safeReadProp<T = unknown>(obj: unknown, key: string): T | undefined {
+  if (obj === null || (typeof obj !== "object" && typeof obj !== "function")) return undefined;
+  try {
+    return (obj as Record<string, unknown>)[key] as T;
+  } catch {
+    return undefined;
+  }
+}
+
+function freezeResult<T extends object>(value: T): T {
+  return Object.freeze(value);
+}
+
+function safeStorageGetItem(storage: Pick<Storage, "getItem"> | null | undefined, key: string): unknown {
+  try {
+    const getItem = safeReadProp<Storage["getItem"]>(storage, "getItem");
+    if (!storage || typeof getItem !== "function") return null;
+    return getItem.call(storage, key);
+  } catch {
+    return null;
+  }
+}
+
+function safeStorageSetItem(
+  storage: Pick<Storage, "setItem"> | null | undefined,
+  key: string,
+  value: string,
+): void {
+  try {
+    const setItem = safeReadProp<Storage["setItem"]>(storage, "setItem");
+    if (storage && typeof setItem === "function") {
+      setItem.call(storage, key, value);
+    }
+  } catch {
+    /* private mode */
+  }
+}
+
 function getSafeLocalStorage(): Storage | null {
   try {
-    if (typeof localStorage === "undefined" || !localStorage || typeof localStorage.getItem !== "function") {
-      return null;
-    }
-    return localStorage;
+    const storage = safeReadProp<Storage>(globalThis, "localStorage");
+    const getItem = safeReadProp<Storage["getItem"]>(storage, "getItem");
+    if (!storage || typeof getItem !== "function") return null;
+    return storage;
   } catch {
     return null;
   }
@@ -44,7 +82,7 @@ function getSafeLocalStorage(): Storage | null {
 
 function safeIsSignalAborted(signal?: AbortSignal | null): boolean {
   try {
-    return Boolean(signal?.aborted);
+    return Boolean(safeReadProp<boolean>(signal, "aborted"));
   } catch {
     return false;
   }
@@ -52,8 +90,9 @@ function safeIsSignalAborted(signal?: AbortSignal | null): boolean {
 
 function safeErrorMessage(caught: unknown, fallback: string): string {
   try {
-    if (caught instanceof Error && typeof caught.message === "string" && caught.message.trim()) {
-      return caught.message;
+    if (caught instanceof Error) {
+      const msg = safeReadProp<unknown>(caught, "message");
+      if (typeof msg === "string" && msg.trim()) return msg;
     }
   } catch {
     /* ignore hostile Error getters */
@@ -63,8 +102,10 @@ function safeErrorMessage(caught: unknown, fallback: string): string {
 
 function safeNowMs(): number {
   try {
-    if (typeof performance !== "undefined" && typeof performance?.now === "function") {
-      const t = performance.now();
+    const perf = safeReadProp<Performance>(globalThis, "performance");
+    const nowFn = safeReadProp<() => number>(perf, "now");
+    if (perf && typeof nowFn === "function") {
+      const t = nowFn.call(perf);
       if (typeof t === "number" && Number.isFinite(t)) return t;
     }
   } catch {
@@ -107,12 +148,8 @@ export function readStoredPipelineMode(
   fallback: PipelineMode = "xai_realtime",
 ): PipelineMode {
   const safeFallback: PipelineMode = isValidPipelineMode(fallback) ? fallback : "xai_realtime";
-  try {
-    const raw = storage?.getItem(PIPELINE_MODE_STORAGE_KEY);
-    return isValidPipelineMode(raw) ? raw : safeFallback;
-  } catch {
-    return safeFallback;
-  }
+  const raw = safeStorageGetItem(storage, PIPELINE_MODE_STORAGE_KEY);
+  return isValidPipelineMode(raw) ? raw : safeFallback;
 }
 
 export function writeStoredPipelineMode(
@@ -120,11 +157,7 @@ export function writeStoredPipelineMode(
   storage?: Pick<Storage, "setItem"> | null,
 ): PipelineMode {
   const valid: PipelineMode = isValidPipelineMode(mode) ? mode : "xai_realtime";
-  try {
-    storage?.setItem(PIPELINE_MODE_STORAGE_KEY, valid);
-  } catch {
-    /* private mode */
-  }
+  safeStorageSetItem(storage, PIPELINE_MODE_STORAGE_KEY, valid);
   return valid;
 }
 
@@ -161,12 +194,8 @@ export function readStoredPipecatWsUrl(
   fallback: string = DEFAULT_PIPECAT_WS_URL,
 ): string {
   const safeFallback = sanitizePipecatWsUrl(fallback, DEFAULT_PIPECAT_WS_URL);
-  try {
-    const raw = storage?.getItem(PIPECAT_WS_URL_STORAGE_KEY);
-    return sanitizePipecatWsUrl(raw, safeFallback);
-  } catch {
-    return safeFallback;
-  }
+  const raw = safeStorageGetItem(storage, PIPECAT_WS_URL_STORAGE_KEY);
+  return sanitizePipecatWsUrl(raw, safeFallback);
 }
 
 export function writeStoredPipecatWsUrl(
@@ -174,11 +203,7 @@ export function writeStoredPipecatWsUrl(
   storage?: Pick<Storage, "setItem"> | null,
 ): string {
   const valid = sanitizePipecatWsUrl(url, DEFAULT_PIPECAT_WS_URL);
-  try {
-    storage?.setItem(PIPECAT_WS_URL_STORAGE_KEY, valid);
-  } catch {
-    /* private mode */
-  }
+  safeStorageSetItem(storage, PIPECAT_WS_URL_STORAGE_KEY, valid);
   return valid;
 }
 
@@ -193,14 +218,11 @@ export function readStoredPipecatWireSampleRate(
   const safeFallback: PipecatWireSampleRate = isValidPipecatWireSampleRate(fallback)
     ? fallback
     : DEFAULT_PIPECAT_SAMPLE_RATE;
-  try {
-    const raw = storage?.getItem(PIPECAT_WIRE_SAMPLE_RATE_STORAGE_KEY)?.trim();
-    if (!raw) return safeFallback;
-    const parsed = Number(raw);
-    return isValidPipecatWireSampleRate(parsed) ? parsed : safeFallback;
-  } catch {
-    return safeFallback;
-  }
+  const rawVal = safeStorageGetItem(storage, PIPECAT_WIRE_SAMPLE_RATE_STORAGE_KEY);
+  const raw = typeof rawVal === "string" ? rawVal.trim() : "";
+  if (!raw) return safeFallback;
+  const parsed = Number(raw);
+  return isValidPipecatWireSampleRate(parsed) ? parsed : safeFallback;
 }
 
 export function resolveInitialLiveVoiceConfig(
@@ -216,16 +238,17 @@ export function resolveInitialLiveVoiceConfig(
   wireSampleRate: PipecatWireSampleRate;
 } {
   const opts = options && typeof options === "object" ? options : {};
+  const rawMode = safeReadProp<unknown>(opts, "pipelineMode");
+  const rawWsUrl = safeReadProp<unknown>(opts, "pipecatWsUrl");
+  const rawRate = safeReadProp<unknown>(opts, "wireSampleRate");
   const storedMode = readStoredPipelineMode(storage);
   const storedWsUrl = readStoredPipecatWsUrl(storage);
   const storedRate = readStoredPipecatWireSampleRate(storage);
-  return {
-    pipelineMode: isValidPipelineMode(opts.pipelineMode) ? opts.pipelineMode : storedMode,
-    pipecatWsUrl: sanitizePipecatWsUrl(opts.pipecatWsUrl, storedWsUrl),
-    wireSampleRate: isValidPipecatWireSampleRate(opts.wireSampleRate)
-      ? opts.wireSampleRate
-      : storedRate,
-  };
+  return freezeResult({
+    pipelineMode: isValidPipelineMode(rawMode) ? rawMode : storedMode,
+    pipecatWsUrl: sanitizePipecatWsUrl(rawWsUrl, storedWsUrl),
+    wireSampleRate: isValidPipecatWireSampleRate(rawRate) ? rawRate : storedRate,
+  });
 }
 
 export function createSafeVoiceSecretMinter(
@@ -233,30 +256,38 @@ export function createSafeVoiceSecretMinter(
 ): LiveSessionDeps["mintSecret"] {
   return async (signal?: AbortSignal): Promise<MintSecretResult> => {
     try {
-      if (safeIsSignalAborted(signal)) return { ok: false, error: "Voice start canceled." };
+      if (safeIsSignalAborted(signal)) {
+        return freezeResult({ ok: false, error: "Voice start canceled." });
+      }
       const secret = await fetchSecret();
-      if (safeIsSignalAborted(signal)) return { ok: false, error: "Voice start canceled." };
+      if (safeIsSignalAborted(signal)) {
+        return freezeResult({ ok: false, error: "Voice start canceled." });
+      }
       if (!secret || typeof secret !== "object" || Array.isArray(secret) || !("ok" in secret)) {
-        return { ok: false, error: formatVoiceClientError(secret) };
+        return freezeResult({ ok: false, error: formatVoiceClientError(secret) });
       }
-      const record = secret as { ok?: unknown; value?: unknown; expiresAt?: unknown };
-      if (record.ok !== true) {
-        return { ok: false, error: formatVoiceClientError(secret) };
+      const rawOk = safeReadProp<unknown>(secret, "ok");
+      if (rawOk !== true) {
+        return freezeResult({ ok: false, error: formatVoiceClientError(secret) });
       }
-      const value = typeof record.value === "string" ? record.value.trim() : "";
+      const rawValue = safeReadProp<unknown>(secret, "value");
+      const value = typeof rawValue === "string" ? rawValue.trim() : "";
       if (!value || INVALID_WS_TOKEN_RE.test(value)) {
-        return { ok: false, error: "Voice secret service returned no token." };
+        return freezeResult({ ok: false, error: "Voice secret service returned no token." });
       }
+      const rawExpiresAt = safeReadProp<unknown>(secret, "expiresAt");
       const expiresAt =
-        typeof record.expiresAt === "number" &&
-        Number.isFinite(record.expiresAt) &&
-        record.expiresAt > 0
-          ? record.expiresAt
+        typeof rawExpiresAt === "number" &&
+        Number.isFinite(rawExpiresAt) &&
+        rawExpiresAt > 0
+          ? rawExpiresAt
           : 0;
-      return { ok: true, value, expiresAt };
+      return freezeResult({ ok: true, value, expiresAt });
     } catch (caught) {
-      if (safeIsSignalAborted(signal)) return { ok: false, error: "Voice start canceled." };
-      return { ok: false, error: formatVoiceClientError(caught) };
+      if (safeIsSignalAborted(signal)) {
+        return freezeResult({ ok: false, error: "Voice start canceled." });
+      }
+      return freezeResult({ ok: false, error: formatVoiceClientError(caught) });
     }
   };
 }
@@ -268,11 +299,7 @@ export function writeStoredPipecatWireSampleRate(
   const valid: PipecatWireSampleRate = isValidPipecatWireSampleRate(rate)
     ? rate
     : DEFAULT_PIPECAT_SAMPLE_RATE;
-  try {
-    storage?.setItem(PIPECAT_WIRE_SAMPLE_RATE_STORAGE_KEY, String(valid));
-  } catch {
-    /* private mode */
-  }
+  safeStorageSetItem(storage, PIPECAT_WIRE_SAMPLE_RATE_STORAGE_KEY, String(valid));
   return valid;
 }
 
@@ -289,71 +316,72 @@ export async function probePipecatWsHealth(
   options: { timeoutMs?: number; WebSocketImpl?: typeof WebSocket; signal?: AbortSignal } = {},
 ): Promise<PipecatWsHealthResult> {
   if (typeof url !== "string") {
-    return {
+    return freezeResult({
       ok: false,
       url: "",
       latencyMs: 0,
       error: "URL must be a string.",
-    };
+    });
   }
   const trimmed = url.trim();
   if (!trimmed || CONTROL_AND_BIDI_RE.test(trimmed)) {
-    return {
+    return freezeResult({
       ok: false,
       url: trimmed,
       latencyMs: 0,
       error: "URL contains invalid control or bidirectional characters.",
-    };
+    });
   }
   if (!/^wss?:\/\//i.test(trimmed)) {
-    return {
+    return freezeResult({
       ok: false,
       url: trimmed,
       latencyMs: 0,
       error: "URL must start with ws:// or wss://",
-    };
+    });
   }
   try {
     const parsed = new URL(trimmed);
     if (!parsed.hostname) {
-      return { ok: false, url: trimmed, latencyMs: 0, error: "URL is missing a hostname." };
+      return freezeResult({ ok: false, url: trimmed, latencyMs: 0, error: "URL is missing a hostname." });
     }
     if (parsed.username || parsed.password) {
-      return {
+      return freezeResult({
         ok: false,
         url: trimmed,
         latencyMs: 0,
         error: "WebSocket URL must not include embedded credentials.",
-      };
+      });
     }
   } catch {
-    return { ok: false, url: trimmed, latencyMs: 0, error: "Invalid WebSocket URL." };
+    return freezeResult({ ok: false, url: trimmed, latencyMs: 0, error: "Invalid WebSocket URL." });
   }
 
   const opts = options && typeof options === "object" ? options : {};
+  const rawWsImpl = safeReadProp<typeof WebSocket>(opts, "WebSocketImpl");
   const WsCtor =
-    opts.WebSocketImpl ??
-    (globalThis as unknown as { WebSocket?: typeof WebSocket }).WebSocket;
+    rawWsImpl ??
+    safeReadProp<typeof WebSocket>(globalThis, "WebSocket");
   if (typeof WsCtor !== "function") {
-    return {
+    return freezeResult({
       ok: false,
       url: trimmed,
       latencyMs: 0,
       error: "WebSocket is unavailable in this runtime.",
-    };
+    });
   }
 
-  const callerSignal = opts.signal;
+  const callerSignal = safeReadProp<AbortSignal>(opts, "signal");
   if (safeIsSignalAborted(callerSignal)) {
-    return {
+    return freezeResult({
       ok: false,
       url: trimmed,
       latencyMs: 0,
       error: "Health check canceled.",
-    };
+    });
   }
 
-  const rawTimeout = opts.timeoutMs;
+  const rawTimeout = safeReadProp<unknown>(opts, "timeoutMs");
   const timeoutMs =
     typeof rawTimeout === "number" && Number.isFinite(rawTimeout)
       ? Math.min(2_147_483_647, Math.max(200, rawTimeout))
@@ -378,17 +406,25 @@ export async function probePipecatWsHealth(
       clearTimeout(timer);
       if (callerSignal && onAbort) {
         try {
-          callerSignal.removeEventListener?.("abort", onAbort);
+          const removeAbort = safeReadProp<(type: string, fn: () => void) => void>(
+            callerSignal,
+            "removeEventListener",
+          );
+          if (typeof removeAbort === "function") removeAbort.call(callerSignal, "abort", onAbort);
         } catch {
           /* ignore */
         }
         onAbort = null;
       }
-      if (ws && typeof ws.removeEventListener === "function") {
+      const wsRemove = safeReadProp<(type: string, fn: (...args: any[]) => void) => void>(
+        ws,
+        "removeEventListener",
+      );
+      if (ws && typeof wsRemove === "function") {
         try {
-          if (onOpen) ws.removeEventListener("open", onOpen);
-          if (onError) ws.removeEventListener("error", onError);
-          if (onClose) ws.removeEventListener("close", onClose);
+          if (onOpen) wsRemove.call(ws, "open", onOpen);
+          if (onError) wsRemove.call(ws, "error", onError);
+          if (onClose) wsRemove.call(ws, "close", onClose);
         } catch {
           /* ignore */
         }
@@ -396,7 +432,7 @@ export async function probePipecatWsHealth(
       onOpen = null;
       onError = null;
       onClose = null;
-      resolve(res);
+      resolve(freezeResult(res));
     };
     const timer = setTimeout(() => {
       try {
@@ -501,7 +537,14 @@ export async function probePipecatWsHealth(
         });
       };
       try {
-        callerSignal.addEventListener?.("abort", onAbort, { once: true });
+        const addAbort = safeReadProp<
+          (type: string, fn: () => void, options?: { once?: boolean }) => void
+        >(callerSignal, "addEventListener");
+        if (typeof addAbort === "function") {
+          addAbort.call(callerSignal, "abort", onAbort, { once: true });
+        } else {
+          onAbort = null;
+        }
       } catch {
         onAbort = null;
       }
@@ -611,29 +654,34 @@ export class VoiceTransportController {
       deps && typeof deps === "object" ? deps : ({} as VoiceTransportDeps);
     this.handlers = safeHandlers;
     this.deps = safeDeps;
-    this.ownsSpeaker = !safeDeps.speaker;
+    const providedSpeaker = safeReadProp<LiveSpeakerGain>(safeDeps, "speaker");
+    this.ownsSpeaker = !providedSpeaker;
     this.speaker =
-      safeDeps.speaker ??
+      providedSpeaker ??
       new LiveSpeakerGain(readStoredVolume(getSafeLocalStorage()));
-    this.requestedMode = isValidPipelineMode(safeDeps.pipelineMode)
-      ? safeDeps.pipelineMode
+    const rawPipelineMode = safeReadProp<unknown>(safeDeps, "pipelineMode");
+    this.requestedMode = isValidPipelineMode(rawPipelineMode)
+      ? rawPipelineMode
       : "xai_realtime";
     this.activeMode = this.requestedMode;
     this.activeTransport = transportForPipelineMode(this.requestedMode);
-    this.currentPipecatWsUrl = sanitizePipecatWsUrl(safeDeps.pipecatWsUrl, DEFAULT_PIPECAT_WS_URL);
-    const candidateRate = safeDeps.wireSampleRate ?? safeDeps.pipecatDeps?.wireSampleRate;
+    const rawWsUrl = safeReadProp<unknown>(safeDeps, "pipecatWsUrl");
+    this.currentPipecatWsUrl = sanitizePipecatWsUrl(rawWsUrl, DEFAULT_PIPECAT_WS_URL);
+    const rawWireRate = safeReadProp<unknown>(safeDeps, "wireSampleRate");
+    const pipecatDeps = safeReadProp<unknown>(safeDeps, "pipecatDeps");
+    const candidateRate = rawWireRate ?? safeReadProp<unknown>(pipecatDeps, "wireSampleRate");
     this.currentWireSampleRate = isValidPipecatWireSampleRate(candidateRate)
       ? candidateRate
       : DEFAULT_PIPECAT_SAMPLE_RATE;
   }
 
   get resolution(): VoiceTransportResolution {
-    return {
+    return freezeResult({
       requestedMode: this.requestedMode,
       activeMode: this.activeMode,
       transport: this.activeTransport,
       fallbackReason: this.fallbackReason,
-    };
+    });
   }
 
   get mode(): PipelineMode {
@@ -1395,7 +1443,7 @@ export function createLatestWinsConfigLane<T, R>(): LatestWinsConfigLane<T, R> {
     }
   };
 
-  return {
+  return freezeResult({
     run(value, apply, onDisposed) {
       if (disposed) {
         try {
@@ -1435,7 +1483,7 @@ export function createLatestWinsConfigLane<T, R>(): LatestWinsConfigLane<T, R> {
     isDisposed() {
       return disposed;
     },
-  };
+  });
 }
 
 export type SessionConfigCoordinator = {
@@ -1456,7 +1504,7 @@ export function createSessionConfigCoordinator(): SessionConfigCoordinator {
   const pipecatWsUrl = createLatestWinsConfigLane<string, string>();
   const wireSampleRate = createLatestWinsConfigLane<PipecatWireSampleRate, PipecatWireSampleRate>();
   let disposed = false;
-  return {
+  return freezeResult({
     pipelineMode,
     pipecatWsUrl,
     wireSampleRate,
@@ -1469,5 +1517,5 @@ export function createSessionConfigCoordinator(): SessionConfigCoordinator {
     isDisposed() {
       return disposed;
     },
-  };
+  });
 }

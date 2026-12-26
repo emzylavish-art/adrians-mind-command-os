@@ -14,12 +14,25 @@ export type LivePlayback = {
   speaker: LiveSpeakerGain;
 };
 
+function safeReadProp<T = unknown>(obj: unknown, key: string): T | undefined {
+  if (obj === null || (typeof obj !== "object" && typeof obj !== "function")) return undefined;
+  try {
+    return (obj as Record<string, unknown>)[key] as T;
+  } catch {
+    return undefined;
+  }
+}
+
+function freezeResult<T extends object>(value: T): T {
+  return Object.freeze(value);
+}
+
 function getSafeLocalStorage(): Pick<Storage, "getItem"> | null {
   try {
-    if (typeof localStorage === "undefined" || !localStorage || typeof localStorage.getItem !== "function") {
-      return null;
-    }
-    return localStorage;
+    const storage = safeReadProp<Storage>(globalThis, "localStorage");
+    const getItem = safeReadProp<Storage["getItem"]>(storage, "getItem");
+    if (!storage || typeof getItem !== "function") return null;
+    return storage;
   } catch {
     /* Sandboxed iframes / strict privacy browsers can throw SecurityError on getter access */
     return null;
@@ -29,7 +42,7 @@ function getSafeLocalStorage(): Pick<Storage, "getItem"> | null {
 export function createLivePlayback(speaker?: LiveSpeakerGain): LivePlayback {
   const sp = speaker ?? new LiveSpeakerGain(readStoredVolume(getSafeLocalStorage()));
   let disposed = false;
-  return {
+  return freezeResult({
     speaker: sp,
     async playDeltaBase64(b64: string, sampleRate?: number) {
       if (disposed || typeof b64 !== "string" || !b64.trim()) return;
@@ -37,28 +50,45 @@ export function createLivePlayback(speaker?: LiveSpeakerGain): LivePlayback {
         typeof sampleRate === "number" && Number.isFinite(sampleRate) && sampleRate > 0
           ? sampleRate
           : undefined;
-      await sp.playPcm16Base64(b64, safeRate);
+      const playFn = safeReadProp<LiveSpeakerGain["playPcm16Base64"]>(sp, "playPcm16Base64");
+      if (typeof playFn !== "function") return;
+      await playFn.call(sp, b64, safeRate);
     },
     interrupt() {
       if (disposed) return;
-      sp.interrupt();
+      try {
+        const interruptFn = safeReadProp<LiveSpeakerGain["interrupt"]>(sp, "interrupt");
+        if (typeof interruptFn === "function") interruptFn.call(sp);
+      } catch {
+        /* isolate hostile speaker.interrupt() */
+      }
     },
     get isPlaying() {
       if (disposed) return false;
       try {
-        return Boolean(sp.isPlaying);
+        return Boolean(safeReadProp<boolean>(sp, "isPlaying"));
       } catch {
         return false;
       }
     },
     reset() {
       if (disposed) return;
-      sp.interrupt();
+      try {
+        const interruptFn = safeReadProp<LiveSpeakerGain["interrupt"]>(sp, "interrupt");
+        if (typeof interruptFn === "function") interruptFn.call(sp);
+      } catch {
+        /* isolate hostile speaker.interrupt() */
+      }
     },
     dispose() {
       if (disposed) return;
       disposed = true;
-      sp.dispose();
+      try {
+        const disposeFn = safeReadProp<LiveSpeakerGain["dispose"]>(sp, "dispose");
+        if (typeof disposeFn === "function") disposeFn.call(sp);
+      } catch {
+        /* isolate hostile speaker.dispose() */
+      }
     },
-  };
+  });
 }

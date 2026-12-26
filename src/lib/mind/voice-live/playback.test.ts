@@ -157,4 +157,54 @@ describe("voice-live playback", () => {
     pb.reset();
     assert.deepEqual(calls, ["dispose"]);
   });
+
+  it("single-reads flipping localStorage, freezes LivePlayback handle, and isolates throwing speaker teardown (cycle 707)", () => {
+    const origDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    let lsReads = 0;
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      get() {
+        lsReads++;
+        if (lsReads === 1) {
+          return {
+            getItem() {
+              return "0.5";
+            },
+          };
+        }
+        throw new Error("flipping localStorage");
+      },
+    });
+    try {
+      const pbAuto = createLivePlayback();
+      assert.equal(lsReads, 1);
+      assert.equal(Object.isFrozen(pbAuto), true);
+      assert.equal(pbAuto.speaker.volumeLevel, 0.5);
+      pbAuto.dispose?.();
+    } finally {
+      if (origDesc) Object.defineProperty(globalThis, "localStorage", origDesc);
+      else delete (globalThis as Record<string, unknown>).localStorage;
+    }
+
+    let playing = true;
+    const hostileSpeaker = {
+      get isPlaying() {
+        return playing;
+      },
+      interrupt() {
+        throw new Error("interrupt boom");
+      },
+      dispose() {
+        throw new Error("dispose boom");
+      },
+    } as unknown as LiveSpeakerGain;
+    const pb = createLivePlayback(hostileSpeaker);
+    assert.equal(Object.isFrozen(pb), true);
+    assert.equal(pb.isPlaying, true);
+    playing = false;
+    assert.equal(pb.isPlaying, false);
+    assert.doesNotThrow(() => pb.interrupt());
+    assert.doesNotThrow(() => pb.reset());
+    assert.doesNotThrow(() => pb.dispose?.());
+  });
 });

@@ -642,4 +642,75 @@ it("normalizes -0 volumes and isolates hostile GainNode setters and sync/non-Pro
       (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
     }
   });
+
+  it("isolates hostile source.onended setter during interrupt() and single-reads storage/close methods (cycle 707)", async () => {
+    let getItemReads = 0;
+    const flippingStorage = {
+      get getItem() {
+        getItemReads++;
+        return getItemReads === 1 ? () => "0.4" : () => "0.9";
+      },
+    } as unknown as Pick<Storage, "getItem">;
+    assert.equal(readStoredVolume(flippingStorage), 0.4);
+    assert.equal(getItemReads, 1);
+
+    const origCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
+    let closeReads = 0;
+    let secondStopped = false;
+    let sourceIdx = 0;
+    class HostileSourceCtx {
+      state = "running";
+      currentTime = 0;
+      destination = {};
+      createGain() {
+        return { gain: { value: 1 }, connect() {}, disconnect() {} };
+      }
+      createBuffer(_ch: number, len: number) {
+        const data = new Float32Array(len);
+        return { duration: 0.1, getChannelData: () => data };
+      }
+      createBufferSource() {
+        const id = ++sourceIdx;
+        return {
+          buffer: null as unknown,
+          set onended(fn: (() => void) | null) {
+            if (id === 1 && fn === null) throw new Error("onended setter boom");
+          },
+          connect() {},
+          disconnect() {},
+          start() {},
+          stop() {
+            if (id === 2) secondStopped = true;
+          },
+        };
+      }
+      get close() {
+        closeReads++;
+        return closeReads === 1
+          ? () => {
+              this.state = "closed";
+              return Promise.resolve();
+            }
+          : () => {
+              throw new Error("double-read close");
+            };
+      }
+    }
+    (globalThis as { AudioContext?: unknown }).AudioContext = HostileSourceCtx;
+    try {
+      const sp = new LiveSpeakerGain(1);
+      const pcm = Buffer.from(new Int16Array([100, -100]).buffer).toString("base64");
+      const p1 = sp.playPcm16Base64(pcm);
+      const p2 = sp.playPcm16Base64(pcm);
+      await Promise.resolve();
+      assert.doesNotThrow(() => sp.interrupt());
+      await Promise.all([p1, p2]);
+      assert.equal(secondStopped, true);
+      assert.equal(sp.isPlaying, false);
+      assert.doesNotThrow(() => sp.dispose());
+      assert.equal(closeReads, 1);
+    } finally {
+      (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
+    }
+  });
 });

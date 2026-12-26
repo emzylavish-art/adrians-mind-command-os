@@ -825,4 +825,75 @@ describe("LiveMicStream lifecycle and teardown hardening", () => {
       assert.equal(bufferToBase64(view as unknown as ArrayBuffer), "");
     }
   });
+
+  it("single-reads flipping ctor options, bounds track iteration to MAX_MEDIA_TRACKS, and isolates throwing track cleanups (cycle 707)", async () => {
+    let rateReads = 0;
+    let gumReads = 0;
+    let stoppedCount = 0;
+    const hugeStream = {
+      getTracks() {
+        return {
+          *[Symbol.iterator]() {
+            for (let i = 0; i < 200; i++) {
+              yield {
+                readyState: "live",
+                stop() {
+                  stoppedCount++;
+                },
+                addEventListener() {},
+                removeEventListener() {
+                  throw new Error("remove boom");
+                },
+              };
+            }
+          },
+        };
+      },
+    } as unknown as MediaStream;
+
+    const hostileOpts = {
+      get sampleRate() {
+        rateReads++;
+        return rateReads === 1 ? 16_000 : 999_999;
+      },
+      get getUserMediaImpl() {
+        gumReads++;
+        return gumReads === 1 ? async () => hugeStream : undefined;
+      },
+    };
+
+    const origCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
+    class OkCtx {
+      state = "running";
+      sampleRate = 16_000;
+      destination = {};
+      createMediaStreamSource() {
+        return { connect() {}, disconnect() {} };
+      }
+      createScriptProcessor() {
+        return { onaudioprocess: null, connect() {}, disconnect() {} };
+      }
+      createGain() {
+        return { gain: { value: 0 }, connect() {}, disconnect() {} };
+      }
+      close() {
+        this.state = "closed";
+        return Promise.resolve();
+      }
+    }
+    (globalThis as { AudioContext?: unknown }).AudioContext = OkCtx;
+    try {
+      const mic = new LiveMicStream({}, hostileOpts as unknown as MicStreamOptions);
+      assert.equal(rateReads, 1);
+      assert.equal(gumReads, 1);
+      assert.equal(mic.targetSampleRate, 16_000);
+      await mic.start();
+      assert.equal(mic.isRunning, true);
+      assert.doesNotThrow(() => mic.stop());
+      assert.equal(mic.isRunning, false);
+      assert.equal(stoppedCount, 64);
+    } finally {
+      (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
+    }
+  });
 });

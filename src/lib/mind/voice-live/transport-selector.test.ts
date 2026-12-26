@@ -9198,4 +9198,77 @@ describe("VoiceTransportController fallback & occupancy hygiene (cycle 620)", ()
     assert.equal(updatedUrl, "ws://127.0.0.1:9123/ws");
     ctrl2.dispose();
   });
+
+  it("single-reads flipping getters across config/minter/probe/ctor and freezes returned snapshots (cycle 707)", async () => {
+    let modeReads = 0;
+    let rateReads = 0;
+    const cfg = resolveInitialLiveVoiceConfig({
+      get pipelineMode() {
+        modeReads++;
+        return modeReads === 1 ? "pipecat" : "xai_realtime";
+      },
+      get wireSampleRate() {
+        rateReads++;
+        return rateReads === 1 ? 8_000 : 16_000;
+      },
+    });
+    assert.equal(modeReads, 1);
+    assert.equal(rateReads, 1);
+    assert.equal(cfg.pipelineMode, "pipecat");
+    assert.equal(cfg.wireSampleRate, 8_000);
+    assert.equal(Object.isFrozen(cfg), true);
+
+    let expReads = 0;
+    const minter = createSafeVoiceSecretMinter(async () => ({
+      ok: true,
+      value: "ek_single_read",
+      get expiresAt() {
+        expReads++;
+        return expReads === 1 ? 12345 : -1;
+      },
+    }));
+    const minted = await minter();
+    assert.equal(expReads, 1);
+    assert.deepEqual(minted, { ok: true, value: "ek_single_read", expiresAt: 12345 });
+    assert.equal(Object.isFrozen(minted), true);
+
+    const probeRes = await probePipecatWsHealth("ws://127.0.0.1:9999/ws", {
+      get WebSocketImpl(): typeof WebSocket {
+        throw new Error("ws getter boom");
+      },
+      get signal(): AbortSignal {
+        throw new Error("signal getter boom");
+      },
+      get timeoutMs(): number {
+        throw new Error("timeout getter boom");
+      },
+    });
+    assert.equal(Object.isFrozen(probeRes), true);
+    assert.equal(probeRes.ok, false);
+
+    let spkReads = 0;
+    let ctorModeReads = 0;
+    const spk = new LiveSpeakerGain(0.8);
+    const ctrl = new VoiceTransportController({}, {
+      get speaker() {
+        spkReads++;
+        return spkReads === 1 ? spk : undefined;
+      },
+      get pipelineMode() {
+        ctorModeReads++;
+        return (ctorModeReads === 1 ? "whisper_loop" : "xai_realtime") as PipelineMode;
+      },
+      mintSecret: async () => ({ ok: true, value: "ek_ok", expiresAt: 0 }),
+    });
+    assert.equal(spkReads, 1);
+    assert.equal(ctorModeReads, 1);
+    assert.equal(ctrl.mode, "whisper_loop");
+    assert.equal(Object.isFrozen(ctrl.resolution), true);
+    ctrl.dispose();
+
+    const coord = createSessionConfigCoordinator();
+    assert.equal(Object.isFrozen(coord), true);
+    assert.equal(Object.isFrozen(coord.pipelineMode), true);
+    coord.dispose();
+  });
 });

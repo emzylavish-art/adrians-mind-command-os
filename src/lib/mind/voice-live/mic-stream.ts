@@ -25,7 +25,17 @@ function floatTo16BitPCM(input: Float32Array): ArrayBuffer {
 }
 
 export const MAX_MIC_SAMPLE_RATE = 384_000;
+export const MAX_MEDIA_TRACKS = 64;
 const MAX_DOWNSAMPLE_OUTPUT_SAMPLES = 262_144;
+
+function safeReadProp<T = unknown>(obj: unknown, key: string): T | undefined {
+  if (obj === null || (typeof obj !== "object" && typeof obj !== "function")) return undefined;
+  try {
+    return (obj as Record<string, unknown>)[key] as T;
+  } catch {
+    return undefined;
+  }
+}
 
 function normalizeMicSampleRate(rate: unknown, fallback = 24_000): number {
   return typeof rate === "number" && Number.isFinite(rate) && rate > 0 && rate <= MAX_MIC_SAMPLE_RATE
@@ -60,10 +70,11 @@ function downsample(input: Float32Array, fromRate: number, toRate: number): Floa
 
 function safeGetDefaultGetUserMedia(): typeof navigator.mediaDevices.getUserMedia | undefined {
   try {
-    if (typeof navigator === "undefined") return undefined;
-    const mediaDevices = navigator.mediaDevices;
-    if (!mediaDevices || typeof mediaDevices.getUserMedia !== "function") return undefined;
-    return mediaDevices.getUserMedia.bind(mediaDevices);
+    const nav = safeReadProp<Navigator>(globalThis, "navigator");
+    const mediaDevices = safeReadProp<MediaDevices>(nav, "mediaDevices");
+    const gum = safeReadProp<typeof navigator.mediaDevices.getUserMedia>(mediaDevices, "getUserMedia");
+    if (!mediaDevices || typeof gum !== "function") return undefined;
+    return gum.bind(mediaDevices);
   } catch {
     return undefined;
   }
@@ -81,10 +92,16 @@ function safeAudioContextState(ctx: AudioContext | null | undefined): AudioConte
 function extractMediaTracks(media: MediaStream | null | undefined): MediaStreamTrack[] {
   if (!media || typeof media !== "object") return [];
   try {
-    if (typeof media.getTracks !== "function") return [];
-    const raw = media.getTracks();
-    if (!raw || typeof raw[Symbol.iterator] !== "function") return [];
-    return Array.from(raw);
+    const getTracks = safeReadProp<() => Iterable<MediaStreamTrack>>(media, "getTracks");
+    if (typeof getTracks !== "function") return [];
+    const raw = getTracks.call(media);
+    if (!raw || typeof (raw as Iterable<MediaStreamTrack>)[Symbol.iterator] !== "function") return [];
+    const out: MediaStreamTrack[] = [];
+    for (const track of raw) {
+      out.push(track);
+      if (out.length >= MAX_MEDIA_TRACKS) break;
+    }
+    return out;
   } catch {
     return [];
   }
@@ -102,10 +119,13 @@ function isTrackEnded(track: MediaStreamTrack | null | undefined): boolean {
 function safeCloseAudioContext(ctx: AudioContext | null | undefined): void {
   if (!ctx) return;
   try {
-    if (ctx.state === "closed") return;
-    const res = ctx.close();
-    if (res && typeof (res as Promise<unknown>).catch === "function") {
-      void (res as Promise<unknown>).catch(() => undefined);
+    if (safeAudioContextState(ctx) === "closed") return;
+    const closeFn = safeReadProp<() => unknown>(ctx, "close");
+    if (typeof closeFn !== "function") return;
+    const res = closeFn.call(ctx);
+    const catchFn = safeReadProp<(fn: () => void) => unknown>(res, "catch");
+    if (typeof catchFn === "function") {
+      void catchFn.call(res, () => undefined);
     }
   } catch {
     /* ignore */
@@ -113,20 +133,14 @@ function safeCloseAudioContext(ctx: AudioContext | null | undefined): void {
 }
 
 function stopMediaTracks(media: MediaStream | null | undefined) {
-  if (!media || typeof media !== "object") return;
-  try {
-    if (typeof media.getTracks !== "function") return;
-    const tracks = media.getTracks();
-    if (!tracks || typeof tracks[Symbol.iterator] !== "function") return;
-    for (const track of tracks) {
-      try {
-        track?.stop?.();
-      } catch {
-        /* ignore */
-      }
+  const tracks = extractMediaTracks(media);
+  for (const track of tracks) {
+    try {
+      const stopFn = safeReadProp<() => void>(track, "stop");
+      if (typeof stopFn === "function") stopFn.call(track);
+    } catch {
+      /* ignore */
     }
-  } catch {
-    /* ignore */
   }
 }
 
@@ -151,9 +165,10 @@ export class LiveMicStream {
   constructor(handlers: MicStreamHandlers = {}, options: MicStreamOptions = {}) {
     this.handlers = handlers && typeof handlers === "object" ? handlers : {};
     const safeOptions = options && typeof options === "object" ? options : {};
-    this.sampleRate = normalizeMicSampleRate(safeOptions.sampleRate, 24_000);
-    this.getUserMediaImpl =
-      typeof safeOptions.getUserMediaImpl === "function" ? safeOptions.getUserMediaImpl : undefined;
+    const rawRate = safeReadProp<unknown>(safeOptions, "sampleRate");
+    const rawGum = safeReadProp<typeof navigator.mediaDevices.getUserMedia>(safeOptions, "getUserMediaImpl");
+    this.sampleRate = normalizeMicSampleRate(rawRate, 24_000);
+    this.getUserMediaImpl = typeof rawGum === "function" ? rawGum : undefined;
   }
 
   get isRunning() {
@@ -342,11 +357,16 @@ export class LiveMicStream {
         }
       };
       for (const track of tracks) {
-        if (track && typeof track.addEventListener === "function") {
-          track.addEventListener("ended", onTrackEnded);
+        const addListener = safeReadProp<(type: string, fn: () => void) => void>(track, "addEventListener");
+        if (track && typeof addListener === "function") {
+          addListener.call(track, "ended", onTrackEnded);
           trackCleanups.push(() => {
             try {
-              track.removeEventListener?.("ended", onTrackEnded);
+              const removeListener = safeReadProp<(type: string, fn: () => void) => void>(
+                track,
+                "removeEventListener",
+              );
+              if (typeof removeListener === "function") removeListener.call(track, "ended", onTrackEnded);
             } catch {
               /* ignore */
             }
@@ -362,7 +382,13 @@ export class LiveMicStream {
       this.trackCleanups = trackCleanups;
       this.running = true;
     } catch (err) {
-      for (const cleanup of trackCleanups) cleanup();
+      for (const cleanup of trackCleanups) {
+        try {
+          cleanup();
+        } catch {
+          /* ignore */
+        }
+      }
       if (processor) {
         try {
           processor.onaudioprocess = null;
@@ -410,7 +436,13 @@ export class LiveMicStream {
     this.appendedBytes = 0;
     const cleanups = this.trackCleanups;
     this.trackCleanups = [];
-    for (const cleanup of cleanups) cleanup();
+    for (const cleanup of cleanups) {
+      try {
+        cleanup();
+      } catch {
+        /* ignore */
+      }
+    }
 
     if (this.processor) {
       const proc = this.processor;
