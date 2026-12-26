@@ -6805,3 +6805,11 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - So 8 kHz bandwidth by itself does NOT explain base.en's 3G "America" (seen in every 3G run in cycles 781–783). The remaining suspects are the 3G impairments: 5% 20 ms chunk loss + jitter, -12 dB RT60 400 ms echo + MDF EchoCancelIn, and the lead-trim/VAD-stop boundary. This is unverified; next cycle should check it by dumping the real STT input buffer from the 3G hands-free run.
 - Side note: 300 ms zero padding made base.en output "am I" for "my" on the 8 kHz split, so padding is not a fix.
 
+
+### Cycle 785 (20261226T234604Z): 3G plural drop traced to the zeroed STT tail, not to network or echo
+- `whisper_stt.py`: new opt-in `VS_WHISPER_DUMP_DIR` debug hook. It saves each exact STT input buffer (float32 16 kHz .npy) plus its text to index.jsonl. It is off by default and never raises into the pipeline (+2 tests).
+- New `scripts/voice/probes/hf3g_impairment_ablation.py`: runs the real 8 kHz hands-free profile, accurate profile (base.en), seed 194, with each 3G impairment switched off in turn. Turn 1 came out "America" in **all 5** variants: full_3g, no_loss, no_jitter, no_echo (-60 dB), and clean_8k (no loss, jitter or echo). So packet loss, jitter and echo are ruled out.
+- I decoded the dumped turn-1 buffer offline (base.en, beam 1, temp 0) against the same span of the clean 8 kHz source clip. The clean_8k dump is 2.26 s, aligned at source 0.0 s, with gain 0.999. Dump → "America"; the same source span → "Americans". The only difference is the tail: the dump's last 100 ms (5 × 20 ms frames) is exactly 0.0, while the source there is low-level speech decay at RMS ≈0.010–0.016. Adding 200 ms of zero pad doesn't help. Something upstream of STT hard-zeroes sub-threshold tail frames, and that removes the final /z/ cue.
+- Unverified: which stage zeroes it (EchoCancelIn level gate, the 8 kHz serializer/resampler, or VAD stop handling), and why 16 kHz keeps the plural. That is next.
+- Raw: docs/voice/probe-runs/cycle785_ablation.jsonl, docs/voice/probe-runs/cycle785_stt_dumps/{clean_8k_turn1,full_3g_turn1}.npy, analyze.py; probe-results/hf3g_impairment_ablation.json.
+

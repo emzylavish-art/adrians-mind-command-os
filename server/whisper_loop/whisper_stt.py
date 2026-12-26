@@ -215,6 +215,31 @@ def to_16k(pcm16: bytes, rate: int) -> np.ndarray:
     return np.interp(np.linspace(0, len(x) - 1, n), np.arange(len(x)), x).astype(np.float32)
 
 
+_DUMP_SEQ = [0]
+
+
+def _maybe_dump_stt_input(audio: np.ndarray, text: str, model_name: str) -> None:
+    """Opt-in debug (VS_WHISPER_DUMP_DIR): save each exact STT input buffer (float32 16 kHz .npy) + text.
+
+    Off by default; never raises into the pipeline.
+    """
+    d = os.environ.get("VS_WHISPER_DUMP_DIR", "").strip()
+    if not d:
+        return
+    try:
+        import json as _json
+        out = Path(d)
+        out.mkdir(parents=True, exist_ok=True)
+        _DUMP_SEQ[0] += 1
+        name = f"stt_{_DUMP_SEQ[0]:04d}.npy"
+        np.save(out / name, np.asarray(audio, dtype=np.float32))
+        with open(out / "index.jsonl", "a", encoding="utf-8") as fh:
+            fh.write(_json.dumps({"file": name, "secs": round(len(audio) / 16000.0, 3),
+                                  "model": model_name, "text": text}) + "\n")
+    except Exception:
+        pass
+
+
 def join_parts(parts: list[str]) -> str:
     """Join prefix-commit pieces as one sentence: Whisper ends each piece with a sentence break
     and capitalises the next, which the full-buffer transcript does not have at a pause."""
@@ -445,6 +470,7 @@ class FasterWhisperSTT(FrameProcessor):
             **extra)
         seg_list = list(segs)
         text = self._filter_segments(seg_list)
+        _maybe_dump_stt_input(audio, text, self.model_name)
         if (
             not text
             and self.temperature == 0.0
