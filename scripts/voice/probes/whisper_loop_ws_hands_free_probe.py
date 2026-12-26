@@ -310,6 +310,8 @@ async def run_whisper_loop_hf_profile(
 
     interrupted_msgs: list[dict] = []
     post_t2_interrupted_msgs = 0
+    post_t2_interrupt_trace: list[dict] = []
+    post_t2_stt_finals: list[str] = []
 
     chunks_dropped = 0
     echo_chunks_mixed = 0
@@ -448,6 +450,8 @@ async def run_whisper_loop_hf_profile(
                                 elif acoustic_inject_t is not None and t2_stt_final_t is None:
                                     t2_stt_final_t = now
                                     t2_stt_text = text
+                                elif t2_stt_final_t is not None:
+                                    post_t2_stt_finals.append(text)
                             elif mtype == "tts.start":
                                 if t2_stt_final_t is None:
                                     t1_tts_start_count += 1
@@ -459,6 +463,15 @@ async def run_whisper_loop_hf_profile(
                                     acoustic_ack_t = now
                                 elif t2_stt_final_t is not None:
                                     post_t2_interrupted_msgs += 1
+                                    post_t2_interrupt_trace.append({
+                                        "ms_after_t2_stt_final": round((now - t2_stt_final_t) * 1000.0, 1),
+                                        "ms_after_t2_first_audio": (
+                                            round((now - t2_first_audio_t) * 1000.0, 1)
+                                            if t2_first_audio_t is not None else None
+                                        ),
+                                        "t2_audio_secs_received": round(t2_audio_bytes / float(wire_sr * 2), 3),
+                                        "source": msg.get("source"),
+                                    })
                         elif isinstance(raw, (bytes, bytearray, memoryview)):
                             try:
                                 raw_bytes = memoryview(raw).cast("B")
@@ -611,6 +624,8 @@ async def run_whisper_loop_hf_profile(
             "audio_secs": round(t2_audio_bytes / float(wire_sr * 2), 2),
             "tts_start_count": t2_tts_start_count,
             "post_t2_interrupted_ws_msgs": post_t2_interrupted_msgs,
+            "post_t2_interrupt_trace": post_t2_interrupt_trace,
+            "post_t2_stt_finals": post_t2_stt_finals,
         },
         "acoustic_bargein_triggers": ab_triggers,
         "acoustic_bargein_fast_dt": ab_fast_dt,
@@ -620,6 +635,13 @@ async def run_whisper_loop_hf_profile(
         "ws_json_msg_count": len(ws_json_msgs),
         "passed": passed,
     }
+
+
+def _hf_seed_from_env() -> int:
+    raw = os.environ.get("VS_HF_SEED", "").strip()
+    if not raw:
+        return 194
+    return _validate_seed(int(raw))
 
 
 def main() -> int:
@@ -636,9 +658,13 @@ def main() -> int:
     os.environ.setdefault("VS_WHISPER_TTS", "piper")
     preload_ms = wl.preload_models(parallel=True, warmup=True)
 
+    seed = _hf_seed_from_env()
+    only = os.environ.get("VS_HF_ONLY", "").strip().lower()
+
     async def _run_all() -> dict:
-        return {
-            "whisper_loop_hf_16k_reverb": await run_whisper_loop_hf_profile(
+        allp = {}
+        if only in ("", "16k"):
+            allp["whisper_loop_hf_16k_reverb"] = await run_whisper_loop_hf_profile(
                 name="whisper_loop_hf_16k_reverb",
                 clip1_path=clip1,
                 clip2_path=clip2,
@@ -647,12 +673,13 @@ def main() -> int:
                 jitter_ms=0.0,
                 loss_pct=0.0,
                 bargein_after_ms=300.0,
-                seed=194,
+                seed=seed,
                 echo_db=-12.0,
                 echo_delay_ms=40.0,
                 rt60_ms=400.0,
-            ),
-            "whisper_loop_hf_3g_8k_reverb": await run_whisper_loop_hf_profile(
+            )
+        if only in ("", "3g"):
+            allp["whisper_loop_hf_3g_8k_reverb"] = await run_whisper_loop_hf_profile(
                 name="whisper_loop_hf_3g_8k_reverb",
                 clip1_path=clip1,
                 clip2_path=clip2,
@@ -661,12 +688,12 @@ def main() -> int:
                 jitter_ms=30.0,
                 loss_pct=5.0,
                 bargein_after_ms=300.0,
-                seed=194,
+                seed=seed,
                 echo_db=-12.0,
                 echo_delay_ms=40.0,
                 rt60_ms=400.0,
-            ),
-        }
+            )
+        return allp
 
     results = asyncio.run(_run_all())
     all_passed = bool(
@@ -678,6 +705,8 @@ def main() -> int:
         "probe": "whisper_loop_ws_hands_free",
         "loop_profile": os.environ.get("VS_WHISPER_LOOP_PROFILE", "default"),
         "stt_model": _stt_model_name(),
+        "seed": seed,
+        "only": only or "all",
         "scope_honesty": (
             "Loopback 127.0.0.1 WebSocket in mode='whisper_loop' with hands_free=True and "
             f"real local CPU models (Silero VAD, faster-whisper {_stt_model_name()}, llama.cpp Qwen2.5-0.5B, "

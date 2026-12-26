@@ -6782,3 +6782,11 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - accurate (base.en, spec120 promote), 3 runs: passed 2/3. Failing run: 3 acoustic barge-ins, 3 STT finals, 2 interrupts after turn 2 (spurious). t1 was "And so my fellow America!" in all 3 runs, so base.en does NOT fix the 8 kHz plural drop. 16 kHz case passed every run (accurate run 1: t1 STT-final→first WS audio 352.91 ms, barge-in 184.6 ms, 0 frames after).
 - Conclusion: keep `accurate` for wideband only; the 3G flag stays open and now includes an intermittent spurious post-turn-2 barge-in under accurate.
 - Raw: docs/voice/probe-runs/cycle781_hf_{fast,accurate_1,accurate_2,accurate_3}.out.
+
+### Cycle 782 (20261226T225528Z) — seeded repeat of the 3G accurate spurious barge-in; probe trace fields
+- `whisper_loop_ws_hands_free_probe.py`: added opt-in `VS_HF_ONLY=16k|3g` (run one profile) and `VS_HF_SEED` (sim seed, default 194, unchanged default behaviour). turn2_recovery now records `post_t2_interrupt_trace` (ms after turn-2 STT final / first audio, turn-2 audio secs received, source) and `post_t2_stt_finals` (text of any extra STT finals), so the next failure shows exactly when and on what the spurious barge-in fired.
+- Cycle 781 failing-run log read: the spurious trigger was a Silero VAD start (VADProcessor 22:43:11.731 → bot stopped 11.734) about 2.67 s into the turn-2 reply, ~4.8 s after the user's turn-2 audio ended, i.e. bot-echo residual leaking past MDF EchoCancelIn into VAD (not the fast-DT path).
+- Real local runs (loopback WS, real CPU models, simulated 3G 90±30 ms / 5% drop + -12 dB RT60 400 ms reverb; not a live mic or radio link), accurate profile (base.en), 3G-only, seeds 194/195/196 × 2 = 6 runs: **6/6 passed**, 1 acoustic barge-in each, post-turn-2 interrupts 0, trace empty. Turn-2 STT-final→first WS audio: 265.87 / 248.61 / 311.5 / 203.81 / 278.42 / 243.49 ms. Turn 1 was "America" (plural dropped) in 6/6.
+- Not reproduced in isolation. Difference from cycle 781: there the 3G case ran second, after the 16 kHz case in the same process. Hunch to test next: order/warm-state dependence (run full two-profile probe with seeds repeated) — unverified.
+- Raw: docs/voice/probe-runs/cycle782_hf3g_acc_s{194,195,196}_r{1,2}.out.
+
