@@ -183,4 +183,20 @@ describe("useLiveVoiceSession config & secret minter hardening (cycle 658)", () 
     assert.match(src, /typeof document\.addEventListener !== "function"/);
     assert.match(src, /typeof doc\.removeEventListener === "function"/);
   });
+
+  it("use-live-voice-session.ts isolates consumer callbacks, syncs applied URL/rate, and guards DOM/AbortController/end/lastTranscript (cycle 694)", () => {
+    const src = fs.readFileSync(
+      path.join(path.dirname(new URL(import.meta.url).pathname), "use-live-voice-session.ts"),
+      "utf8",
+    );
+    assert.match(src, /function safeInvoke</);
+    assert.match(src, /safeInvoke\(optionsRef\.current\.onTransportChange,\s*res\)/);
+    assert.match(src, /readStoredVoiceChoice\(getSafeLocalStorage\(\)\)/);
+    assert.match(src, /const applied = await sessionRef\.current\.setPipecatWsUrl\(saved\);/);
+    assert.match(src, /const applied = await sessionRef\.current\.setWireSampleRate\(saved\);/);
+    assert.match(src, /sessionRef\.current\?\.speaker\?\.setMuted\?\.\(false\)/);
+    assert.match(src, /controller = new AbortController\(\);/);
+    assert.match(src, /doc\?\.visibilityState === "hidden"/);
+    assert.match(src, /return sessionRef\.current\?\.lastTranscript \?\? "";/);
+  });
 });

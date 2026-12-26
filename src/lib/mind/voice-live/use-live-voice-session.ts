@@ -46,6 +46,18 @@ function safeAbortController(controller: AbortController | null): void {
   }
 }
 
+function safeInvoke<T extends unknown[]>(
+  fn: ((...args: T) => void) | undefined,
+  ...args: T
+): void {
+  if (typeof fn !== "function") return;
+  try {
+    fn(...args);
+  } catch {
+    /* isolate consumer callback errors from voice session lifecycle */
+  }
+}
+
 const OFF_STATE: LiveVoicePublicState = {
   phase: "off",
   uiAttr: "off",
@@ -116,7 +128,6 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
         ? optionsRef.current.mintSecret
         : createSafeVoiceSecretMinter(() => createVoiceClientSecret());
 
-    const storage = getSafeLocalStorage();
     const session = new VoiceTransportController(
       {
         onState: (next) => {
@@ -125,40 +136,28 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
         },
         onUserTranscript: (text) => {
           if (!mountedRef.current) return;
-          if (typeof optionsRef.current.onUserTranscript === "function") {
-            optionsRef.current.onUserTranscript(text);
-          }
+          safeInvoke(optionsRef.current.onUserTranscript, text);
         },
         onAssistantTranscript: (text) => {
           if (!mountedRef.current) return;
-          if (typeof optionsRef.current.onAssistantTranscript === "function") {
-            optionsRef.current.onAssistantTranscript(text);
-          }
+          safeInvoke(optionsRef.current.onAssistantTranscript, text);
         },
         onError: (message) => {
           if (!mountedRef.current) return;
-          if (typeof optionsRef.current.onError === "function") {
-            optionsRef.current.onError(message);
-          }
+          safeInvoke(optionsRef.current.onError, message);
         },
         onNotice: (message) => {
           if (!mountedRef.current) return;
-          if (typeof optionsRef.current.onNotice === "function") {
-            optionsRef.current.onNotice(message);
-          }
+          safeInvoke(optionsRef.current.onNotice, message);
         },
         onTransportChange: (res) => {
           if (!mountedRef.current) return;
           setTransportResolution(res);
-          if (typeof optionsRef.current.onTransportChange === "function") {
-            optionsRef.current.onTransportChange(res);
-          }
+          safeInvoke(optionsRef.current.onTransportChange, res);
         },
         onWireConfig: (sampleRate) => {
           if (!mountedRef.current) return;
-          if (typeof optionsRef.current.onWireConfig === "function") {
-            optionsRef.current.onWireConfig(sampleRate);
-          }
+          safeInvoke(optionsRef.current.onWireConfig, sampleRate);
         },
         onNegotiatedWireSampleRateChange: (sampleRate) => {
           if (!mountedRef.current) return;
@@ -179,8 +178,20 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
             return false;
           }
         },
-        getMode: () => getVoiceMode(),
-        getVoiceId: () => readStoredVoiceChoice(storage),
+        getMode: () => {
+          try {
+            return getVoiceMode();
+          } catch {
+            return "default" as ReturnType<typeof getVoiceMode>;
+          }
+        },
+        getVoiceId: () => {
+          try {
+            return readStoredVoiceChoice(getSafeLocalStorage());
+          } catch {
+            return readStoredVoiceChoice(null);
+          }
+        },
       },
     );
     sessionRef.current = session;
@@ -201,8 +212,16 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
   }, [ensureSession]);
 
   const end = useCallback(() => {
-    sessionRef.current?.end("Live voice ended.");
-    sessionRef.current?.speaker.setMuted(false);
+    try {
+      sessionRef.current?.end("Live voice ended.");
+    } catch {
+      /* ignore */
+    }
+    try {
+      sessionRef.current?.speaker?.setMuted?.(false);
+    } catch {
+      /* ignore */
+    }
     if (!mountedRef.current) return;
     setSpeakerMuted(false);
     setNegotiatedWireSampleRate(null);
@@ -295,7 +314,10 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
           pipecatWsUrlRef.current = saved;
           if (mountedRef.current) setPipecatWsUrlState(saved);
           if (sessionRef.current && mountedRef.current) {
-            return sessionRef.current.setPipecatWsUrl(saved);
+            const applied = await sessionRef.current.setPipecatWsUrl(saved);
+            pipecatWsUrlRef.current = applied;
+            if (mountedRef.current) setPipecatWsUrlState(applied);
+            return applied;
           }
           return saved;
         },
@@ -317,7 +339,10 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
           wireSampleRateRef.current = saved;
           if (mountedRef.current) setWireSampleRateState(saved);
           if (sessionRef.current && mountedRef.current) {
-            return sessionRef.current.setWireSampleRate(saved);
+            const applied = await sessionRef.current.setWireSampleRate(saved);
+            wireSampleRateRef.current = applied;
+            if (mountedRef.current) setWireSampleRateState(applied);
+            return applied;
           }
           return saved;
         },
@@ -338,7 +363,14 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
         };
       }
       safeAbortController(healthProbeAbortRef.current);
-      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      let controller: AbortController | null = null;
+      if (typeof AbortController === "function") {
+        try {
+          controller = new AbortController();
+        } catch {
+          controller = null;
+        }
+      }
       healthProbeAbortRef.current = controller;
       try {
         return await probePipecatWsHealth(targetUrl, controller ? { signal: controller.signal } : {});
@@ -382,28 +414,55 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
       ) {
         return;
       }
-      event?.preventDefault?.();
+      try {
+        event?.preventDefault?.();
+      } catch {
+        /* ignore */
+      }
       end();
     };
-    document.addEventListener("keydown", onKey, true);
+    try {
+      document.addEventListener("keydown", onKey, true);
+    } catch {
+      return;
+    }
     return () => {
       if (typeof document.removeEventListener === "function") {
-        document.removeEventListener("keydown", onKey, true);
+        try {
+          document.removeEventListener("keydown", onKey, true);
+        } catch {
+          /* ignore */
+        }
       }
     };
   }, [end]);
 
   useEffect(() => {
     mountedRef.current = true;
+    try {
+      configCoordinatorRef.current.dispose();
+    } catch {
+      /* ignore */
+    }
     configCoordinatorRef.current = createSessionConfigCoordinator();
     const doc = typeof document === "undefined" ? null : document;
     const onVis = () => {
-      if (doc?.visibilityState === "hidden" && sessionRef.current?.isActive) {
+      let hidden = false;
+      try {
+        hidden = doc?.visibilityState === "hidden";
+      } catch {
+        hidden = false;
+      }
+      if (hidden && sessionRef.current?.isActive) {
         end();
       }
     };
     if (doc && typeof doc.addEventListener === "function") {
-      doc.addEventListener("visibilitychange", onVis);
+      try {
+        doc.addEventListener("visibilitychange", onVis);
+      } catch {
+        /* ignore */
+      }
     }
     return () => {
       mountedRef.current = false;
@@ -464,6 +523,12 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
     setWireSampleRate,
     checkPipecatHealth,
     sessionRef,
-    lastTranscript: () => sessionRef.current?.lastTranscript ?? "",
+    lastTranscript: () => {
+      try {
+        return sessionRef.current?.lastTranscript ?? "";
+      } catch {
+        return "";
+      }
+    },
   };
 }

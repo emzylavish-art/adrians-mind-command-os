@@ -9000,4 +9000,202 @@ describe("VoiceTransportController fallback & occupancy hygiene (cycle 620)", ()
     );
     await assert.rejects(p3, /post-dispose boom/);
   });
+
+  it("probePipecatWsHealth closes TOCTOU abort race during constructor and guards hostile performance.now (cycle 694)", async () => {
+    const abortCtrl = new AbortController();
+    let closed = 0;
+    class AbortInCtorWs {
+      constructor(_url: string) {
+        abortCtrl.abort();
+      }
+      addEventListener() {}
+      removeEventListener() {}
+      close() {
+        closed += 1;
+      }
+    }
+    const t0 = Date.now();
+    const res = await probePipecatWsHealth("ws://127.0.0.1:9999/ws", {
+      timeoutMs: 5000,
+      WebSocketImpl: AbortInCtorWs as unknown as typeof WebSocket,
+      signal: abortCtrl.signal,
+    });
+    const elapsedMs = Date.now() - t0;
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.match(res.error, /canceled/i);
+    assert.equal(closed, 1);
+    assert.ok(elapsedMs < 1000, `expected immediate abort settle, took ${elapsedMs}ms`);
+
+    // Hostile performance.now() throwing or returning NaN still yields finite latencyMs
+    const origPerfNow = performance.now.bind(performance);
+    let mode: "throw" | "nan" = "throw";
+    performance.now = () => {
+      if (mode === "throw") throw new Error("clock boom");
+      return Number.NaN;
+    };
+    try {
+      class QuickOpenWs {
+        private openCb: (() => void) | null = null;
+        constructor(_url: string) {
+          queueMicrotask(() => this.openCb?.());
+        }
+        addEventListener(ev: string, cb: () => void) {
+          if (ev === "open") this.openCb = cb;
+        }
+        removeEventListener() {}
+        close() {}
+      }
+      const r1 = await probePipecatWsHealth("ws://127.0.0.1:9999/ws", {
+        WebSocketImpl: QuickOpenWs as unknown as typeof WebSocket,
+      });
+      assert.equal(r1.ok, true);
+      assert.equal(Number.isFinite(r1.latencyMs), true);
+      assert.ok(r1.latencyMs >= 0);
+
+      mode = "nan";
+      const r2 = await probePipecatWsHealth("ws://127.0.0.1:9999/ws", {
+        WebSocketImpl: QuickOpenWs as unknown as typeof WebSocket,
+      });
+      assert.equal(r2.ok, true);
+      assert.equal(Number.isFinite(r2.latencyMs), true);
+      assert.ok(r2.latencyMs >= 0);
+    } finally {
+      performance.now = origPerfNow;
+    }
+  });
+
+  it("VoiceTransportController isolates nullish ctor args, throwing handlers/stop/end/getters, and fallback factory throws (cycle 694)", async () => {
+    // Nullish handlers/deps do not throw
+    const nullCtrl = new VoiceTransportController(
+      null as unknown as Record<string, never>,
+      null as unknown as { mintSecret: () => Promise<{ ok: false; error: string }> },
+    );
+    assert.equal(nullCtrl.mode, "xai_realtime");
+    assert.equal(nullCtrl.pipecatWsUrl, DEFAULT_PIPECAT_WS_URL);
+    nullCtrl.dispose();
+
+    // Throwing handlers & stop/end still complete fallback, URL/rate updates, and teardown
+    let pipecatHandlers: {
+      onState?: (s: { phase: "listening" | "off"; uiAttr: string; label: string; level: number; muted: boolean; error: string | null; active: boolean; modeBadge: string }) => void;
+      onTryAgainExhausted?: (reason: string) => void;
+    } = {};
+    let xaiStartCount = 0;
+    let xaiEndCount = 0;
+    let pipecatStopCount = 0;
+    const errors: string[] = [];
+
+    const ctrl = new VoiceTransportController(
+      {
+        onTransportChange: () => {
+          throw new Error("onTransportChange boom");
+        },
+        onNegotiatedWireSampleRateChange: () => {
+          throw new Error("onNegotiated boom");
+        },
+        onNotice: () => {
+          throw new Error("onNotice boom");
+        },
+        onError: (msg) => errors.push(msg),
+      },
+      {
+        pipelineMode: "pipecat",
+        allowFallback: true,
+        mintSecret: async () => ({ ok: true, value: "ek_test", expiresAt: 0 }),
+        createPipecatSession: (h) => {
+          pipecatHandlers = h as typeof pipecatHandlers;
+          return {
+            get isActive() {
+              throw new Error("hostile isActive getter");
+            },
+            start: async () => false,
+            stop: () => {
+              pipecatStopCount += 1;
+              throw new Error("pipecat stop boom");
+            },
+            setMuted: () => {},
+            sendText: () => false,
+            sendBargeIn: () => null,
+            setPipelineMode: () => false,
+            setWireSampleRate: () => false,
+          } as unknown as PipecatSessionLike;
+        },
+        createXaiSession: () => {
+          return {
+            isActive: true,
+            get lastTranscript() {
+              throw new Error("hostile lastTranscript getter");
+            },
+            start: async () => {
+              xaiStartCount += 1;
+            },
+            end: () => {
+              xaiEndCount += 1;
+              throw new Error("xai end boom");
+            },
+            toggleMute: () => {},
+            sendText: () => false,
+            attachImageContext: () => ({ native: false, note: "none" }),
+          } as unknown as XaiSessionLike;
+        },
+      },
+    );
+
+    // Fallback succeeds despite throwing onTransportChange / onNotice
+    await ctrl.start();
+    assert.equal(xaiStartCount, 1);
+    assert.equal(ctrl.transport, "xai_realtime");
+    // Hostile lastTranscript getter falls back safely to ""
+    assert.equal(ctrl.lastTranscript, "");
+
+    // end() and dispose() do not throw even when both stop() and end() throw
+    assert.doesNotThrow(() => ctrl.end("bye"));
+    assert.equal(pipecatStopCount, 1);
+    assert.equal(xaiEndCount, 1);
+    assert.doesNotThrow(() => ctrl.dispose());
+    assert.equal(ctrl.isActive, false);
+    assert.equal(errors.length, 0);
+
+    // Throwing createXaiSession inside onTryAgainExhausted surfaces error and clears in-flight state
+    const fallbackErrors: string[] = [];
+    let exhaustedHandler: ((reason: string) => void) | undefined;
+    const ctrl2 = new VoiceTransportController(
+      {
+        onError: (msg) => fallbackErrors.push(msg),
+        onNotice: () => {
+          throw new Error("notice boom");
+        },
+      },
+      {
+        pipelineMode: "pipecat",
+        allowFallback: true,
+        mintSecret: async () => ({ ok: true, value: "ek_test", expiresAt: 0 }),
+        createPipecatSession: (h) => {
+          exhaustedHandler = h.onTryAgainExhausted;
+          return {
+            isActive: true,
+            start: async () => true,
+            stop: () => {
+              throw new Error("stop boom");
+            },
+            setMuted: () => {},
+            sendText: () => false,
+            sendBargeIn: () => null,
+            setPipelineMode: () => false,
+            setWireSampleRate: () => false,
+          } as unknown as PipecatSessionLike;
+        },
+        createXaiSession: () => {
+          throw new Error("xai factory boom");
+        },
+      },
+    );
+    await ctrl2.start();
+    assert.doesNotThrow(() => exhaustedHandler?.("server busy"));
+    assert.equal(fallbackErrors.length, 1);
+    assert.match(fallbackErrors[0], /xai factory boom/);
+    // setPipecatWsUrl still updates URL even when oldSession.stop() throws
+    const updatedUrl = await ctrl2.setPipecatWsUrl("ws://127.0.0.1:9123/ws");
+    assert.equal(updatedUrl, "ws://127.0.0.1:9123/ws");
+    ctrl2.dispose();
+  });
 });

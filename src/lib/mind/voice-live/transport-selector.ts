@@ -61,6 +61,18 @@ function safeErrorMessage(caught: unknown, fallback: string): string {
   return fallback;
 }
 
+function safeNowMs(): number {
+  try {
+    if (typeof performance !== "undefined" && typeof performance?.now === "function") {
+      const t = performance.now();
+      if (typeof t === "number" && Number.isFinite(t)) return t;
+    }
+  } catch {
+    /* ignore hostile performance.now */
+  }
+  return Date.now();
+}
+
 export const PIPELINE_MODE_STORAGE_KEY = "amcos.voice.pipeline.mode.v1";
 export const PIPECAT_WS_URL_STORAGE_KEY = "amcos.voice.pipecat.wsUrl.v1";
 export const PIPECAT_WIRE_SAMPLE_RATE_STORAGE_KEY = "amcos.voice.pipecat.wireSampleRate.v1";
@@ -346,12 +358,11 @@ export async function probePipecatWsHealth(
     typeof rawTimeout === "number" && Number.isFinite(rawTimeout)
       ? Math.min(2_147_483_647, Math.max(200, rawTimeout))
       : 3_000;
-  const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
-  const elapsed = () =>
-    Math.max(
-      0,
-      Math.round((typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt),
-    );
+  const startedAt = safeNowMs();
+  const elapsed = () => {
+    const delta = safeNowMs() - startedAt;
+    return Number.isFinite(delta) ? Math.max(0, Math.round(delta)) : 0;
+  };
 
   return new Promise<PipecatWsHealthResult>((resolve) => {
     let settled = false;
@@ -494,6 +505,10 @@ export async function probePipecatWsHealth(
       } catch {
         onAbort = null;
       }
+      if (safeIsSignalAborted(callerSignal)) {
+        onAbort?.();
+        return;
+      }
     }
   });
 }
@@ -591,19 +606,22 @@ export class VoiceTransportController {
   private readonly occupancyOwner = `voice-transport-${++transportOccupancyOwnerSeq}`;
 
   constructor(handlers: VoiceTransportHandlers = {}, deps: VoiceTransportDeps) {
-    this.handlers = handlers;
-    this.deps = deps;
-    this.ownsSpeaker = !deps.speaker;
+    const safeHandlers = handlers && typeof handlers === "object" ? handlers : {};
+    const safeDeps =
+      deps && typeof deps === "object" ? deps : ({} as VoiceTransportDeps);
+    this.handlers = safeHandlers;
+    this.deps = safeDeps;
+    this.ownsSpeaker = !safeDeps.speaker;
     this.speaker =
-      deps.speaker ??
+      safeDeps.speaker ??
       new LiveSpeakerGain(readStoredVolume(getSafeLocalStorage()));
-    this.requestedMode = isValidPipelineMode(deps.pipelineMode)
-      ? deps.pipelineMode
+    this.requestedMode = isValidPipelineMode(safeDeps.pipelineMode)
+      ? safeDeps.pipelineMode
       : "xai_realtime";
     this.activeMode = this.requestedMode;
     this.activeTransport = transportForPipelineMode(this.requestedMode);
-    this.currentPipecatWsUrl = sanitizePipecatWsUrl(deps.pipecatWsUrl, DEFAULT_PIPECAT_WS_URL);
-    const candidateRate = deps.wireSampleRate ?? deps.pipecatDeps?.wireSampleRate;
+    this.currentPipecatWsUrl = sanitizePipecatWsUrl(safeDeps.pipecatWsUrl, DEFAULT_PIPECAT_WS_URL);
+    const candidateRate = safeDeps.wireSampleRate ?? safeDeps.pipecatDeps?.wireSampleRate;
     this.currentWireSampleRate = isValidPipecatWireSampleRate(candidateRate)
       ? candidateRate
       : DEFAULT_PIPECAT_SAMPLE_RATE;
@@ -641,7 +659,11 @@ export class VoiceTransportController {
   private setNegotiatedWireSampleRate(next: number | null): void {
     if (this.currentNegotiatedWireSampleRate === next) return;
     this.currentNegotiatedWireSampleRate = next;
-    this.handlers.onNegotiatedWireSampleRateChange?.(next);
+    try {
+      this.handlers.onNegotiatedWireSampleRateChange?.(next);
+    } catch {
+      /* isolate handler error from transport transition */
+    }
   }
 
   get isDisposed(): boolean {
@@ -650,21 +672,41 @@ export class VoiceTransportController {
 
   get isActive(): boolean {
     if (this.disposed) return false;
-    if (this.activeTransport === "pipecat") {
-      return Boolean(this.pipecatSession?.isActive);
+    try {
+      if (this.activeTransport === "pipecat") {
+        return Boolean(this.pipecatSession?.isActive);
+      }
+      return Boolean(this.xaiSession?.isActive);
+    } catch {
+      return false;
     }
-    return Boolean(this.xaiSession?.isActive);
   }
 
   get lastTranscript(): string {
     if (this.activeTransport === "xai_realtime" && this.xaiSession) {
-      return this.xaiSession.lastTranscript || this.lastUserTranscript;
+      try {
+        return this.xaiSession.lastTranscript || this.lastUserTranscript;
+      } catch {
+        return this.lastUserTranscript;
+      }
     }
     return this.lastUserTranscript;
   }
 
   private emitResolution() {
-    this.handlers.onTransportChange?.(this.resolution);
+    try {
+      this.handlers.onTransportChange?.(this.resolution);
+    } catch {
+      /* isolate handler error from transport transition */
+    }
+  }
+
+  private safeNotice(message: string): void {
+    try {
+      this.handlers.onNotice?.(message);
+    } catch {
+      /* isolate handler error from transport lifecycle */
+    }
   }
 
   private ensurePipecatSession(): PipecatSessionLike {
@@ -735,12 +777,35 @@ export class VoiceTransportController {
             this.fallbackReason = reason;
             this.activeTransport = "xai_realtime";
             this.activeMode = "xai_realtime";
-            session.stop();
+            try {
+              session.stop();
+            } catch {
+              /* ignore */
+            }
             this.emitResolution();
-            this.handlers.onNotice?.(
+            this.safeNotice(
               `Pipecat unavailable (${reason}); falling back to xAI Realtime.`,
             );
-            const xai = this.ensureXaiSession();
+            let xai: XaiSessionLike;
+            try {
+              xai = this.ensureXaiSession();
+            } catch (err: unknown) {
+              if (this.startInFlightGen === gen) {
+                this.startInFlightGen = null;
+              }
+              if (gen === this.startGeneration) {
+                const shouldNotify = this.wantActive && !this.disposed;
+                this.wantActive = false;
+                if (shouldNotify) {
+                  try {
+                    this.handlers.onError?.(safeErrorMessage(err, String(err)));
+                  } catch {
+                    /* ignore */
+                  }
+                }
+              }
+              return;
+            }
             void Promise.resolve()
               .then(() => xai.start())
               .then(
@@ -756,7 +821,11 @@ export class VoiceTransportController {
                       this.activeTransport !== "xai_realtime") &&
                     xai.isActive
                   ) {
-                    xai.end();
+                    try {
+                      xai.end();
+                    } catch {
+                      /* ignore */
+                    }
                   } else if (gen === this.startGeneration && !xai.isActive) {
                     this.wantActive = false;
                   }
@@ -769,9 +838,11 @@ export class VoiceTransportController {
                     const shouldNotify = this.wantActive && !this.disposed;
                     this.wantActive = false;
                     if (shouldNotify) {
-                      this.handlers.onError?.(
-                        err instanceof Error ? err.message : String(err),
-                      );
+                      try {
+                        this.handlers.onError?.(safeErrorMessage(err, String(err)));
+                      } catch {
+                        /* ignore */
+                      }
                     }
                   }
                 },
@@ -779,7 +850,7 @@ export class VoiceTransportController {
             return;
           }
           this.wantActive = false;
-          this.handlers.onNotice?.(`Pipecat server busy (${reason}).`);
+          this.safeNotice(`Pipecat server busy (${reason}).`);
         },
         onError: (msg) => {
           if (this.pipecatSession !== session || this.activeTransport !== "pipecat") return;
@@ -869,7 +940,11 @@ export class VoiceTransportController {
               this.pipecatSession !== pipecat ||
               this.activeTransport !== "pipecat")
           ) {
-            pipecat.stop();
+            try {
+              pipecat.stop();
+            } catch {
+              /* ignore */
+            }
           }
           return;
         }
@@ -893,7 +968,7 @@ export class VoiceTransportController {
           this.activeTransport = "xai_realtime";
           this.activeMode = "xai_realtime";
           this.emitResolution();
-          this.handlers.onNotice?.(`Pipecat unavailable (${reason}); falling back to xAI Realtime.`);
+          this.safeNotice(`Pipecat unavailable (${reason}); falling back to xAI Realtime.`);
           const xai = this.ensureXaiSession();
           await xai.start();
           if (
@@ -903,7 +978,11 @@ export class VoiceTransportController {
               this.xaiSession !== xai ||
               this.activeTransport !== "xai_realtime")
           ) {
-            xai.end();
+            try {
+              xai.end();
+            } catch {
+              /* ignore */
+            }
           } else if (gen === this.startGeneration && !xai.isActive) {
             this.wantActive = false;
           }
@@ -919,7 +998,11 @@ export class VoiceTransportController {
       }
 
       // xai_realtime requested
-      this.pipecatSession?.stop();
+      try {
+        this.pipecatSession?.stop();
+      } catch {
+        /* ignore */
+      }
       this.pipecatMuted = false;
       this.setNegotiatedWireSampleRate(null);
       releaseLiveVoiceOccupancy(this.occupancyOwner);
@@ -1045,20 +1128,35 @@ export class VoiceTransportController {
     this.wantActive = false;
     this.pipecatMuted = false;
     this.setNegotiatedWireSampleRate(null);
-    if (this.pipecatSession) {
-      this.pipecatSession.stop();
-    }
-    if (this.xaiSession) {
-      if (this.activeTransport === "xai_realtime") {
-        this.xaiSession.end(notice);
-      } else {
-        this.xaiSession.end();
-        if (notice) this.handlers.onNotice?.(notice);
+    try {
+      if (this.pipecatSession) {
+        try {
+          this.pipecatSession.stop();
+        } catch {
+          /* ignore */
+        }
       }
-    } else if (notice) {
-      this.handlers.onNotice?.(notice);
+      if (this.xaiSession) {
+        if (this.activeTransport === "xai_realtime") {
+          try {
+            this.xaiSession.end(notice);
+          } catch {
+            /* ignore */
+          }
+        } else {
+          try {
+            this.xaiSession.end();
+          } catch {
+            /* ignore */
+          }
+          if (notice) this.safeNotice(notice);
+        }
+      } else if (notice) {
+        this.safeNotice(notice);
+      }
+    } finally {
+      releaseLiveVoiceOccupancy(this.occupancyOwner);
     }
-    releaseLiveVoiceOccupancy(this.occupancyOwner);
   }
 
   /**
@@ -1145,7 +1243,11 @@ export class VoiceTransportController {
     if (this.pipecatSession) {
       const oldSession = this.pipecatSession;
       this.pipecatSession = null;
-      oldSession.stop();
+      try {
+        oldSession.stop();
+      } catch {
+        /* ignore */
+      }
     }
     if (onPipecat) {
       releaseLiveVoiceOccupancy(this.occupancyOwner);
@@ -1191,7 +1293,11 @@ export class VoiceTransportController {
     if (this.pipecatSession) {
       const oldSession = this.pipecatSession;
       this.pipecatSession = null;
-      oldSession.stop();
+      try {
+        oldSession.stop();
+      } catch {
+        /* ignore */
+      }
     }
     if (onPipecat) {
       releaseLiveVoiceOccupancy(this.occupancyOwner);

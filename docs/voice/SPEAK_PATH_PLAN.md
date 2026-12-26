@@ -5385,3 +5385,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test src/lib/mind/voice-live/bar-state.test.ts src/lib/mind/voice-live/attachments.test.ts src/lib/mind/voice-live/types.test.ts`: **33 passed** (3 suites, 0 failures, 0.18 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 512.3 ms, `pipecat_ws`: 11.4 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 103.4 ms).
 - **Honest scope note**: Cycle 693 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 51.2% < 90%; not pushed).
+
+### Cycle 694 — Harden Transport Selector TOCTOU/Clock/Teardown Isolation & Live Voice Hook Callback/State/DOM Guards (2026-12-26)
+- **Changes**:
+  - **Transport selector (`src/lib/mind/voice-live/transport-selector.ts`)**:
+    - Added `safeNowMs()` guarding missing, throwing, or non-finite `performance.now()` with a `Date.now()` fallback so `probePipecatWsHealth()` always reports a finite non-negative `latencyMs`.
+    - Closed the TOCTOU abort race in `probePipecatWsHealth()`: re-checks `safeIsSignalAborted(callerSignal)` immediately after registering the `abort` listener so signals aborted synchronously inside `new WsCtor()` or `ws.addEventListener()` settle immediately as canceled instead of hanging until `timeoutMs`.
+    - Hardened `VoiceTransportController` constructor against nullish/non-object `handlers` or `deps`, and guarded `isActive`, `lastTranscript`, `setNegotiatedWireSampleRate()`, `emitResolution()`, and `safeNotice()` against throwing consumer handlers or hostile session getters.
+    - Wrapped `pipecatSession.stop()`, `xaiSession.end()`, and `handlers.onNotice` in `try/catch` across `endInternal()`, `start()`, `onTryAgainExhausted()`, `setPipecatWsUrl()`, and `setWireSampleRate()` with `finally { releaseLiveVoiceOccupancy(...) }`, and guarded `ensureXaiSession()` inside `onTryAgainExhausted()` so throwing session teardown or fallback factories never leak occupancy or wedge `startInFlightGen`.
+  - **Live voice hook (`src/lib/mind/voice-live/use-live-voice-session.ts`)**:
+    - Added `safeInvoke()` for all consumer callbacks (`onUserTranscript`, `onAssistantTranscript`, `onError`, `onNotice`, `onTransportChange`, `onWireConfig`) and dynamic `getSafeLocalStorage()` + `try/catch` in `getMode` / `getVoiceId`.
+    - Synced `pipecatWsUrlRef`/state and `wireSampleRateRef`/state with the applied values returned by `sessionRef.current.setPipecatWsUrl()` / `setWireSampleRate()`.
+    - Guarded `end()` teardown, `new AbortController()` in `checkPipecatHealth()`, `keydown`/`visibilitychange` DOM listener attach/detach and `visibilityState`/`preventDefault` calls, prior `configCoordinatorRef` disposal on mount effect, and `lastTranscript` getter access.
+- **Tests & verification**:
+  - Added Cycle 694 unit tests in `src/lib/mind/voice-live/transport-selector.test.ts` and `src/lib/mind/voice-live/use-live-voice-session.test.ts`.
+  - `node --test --test-name-pattern="(transport-selector storage & helpers|^VoiceTransportController$|fallback & occupancy hygiene|useLiveVoiceSession)" src/lib/mind/voice-live/transport-selector.test.ts src/lib/mind/voice-live/use-live-voice-session.test.ts`: **25 passed** (4 suites, 0 failures, 0.19 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 393.5 ms, `pipecat_ws`: 10.3 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 45.7 ms).
+- **Honest scope note**: Cycle 694 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 51.3% < 90%; not pushed).
