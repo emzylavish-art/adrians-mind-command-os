@@ -6651,3 +6651,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --experimental-strip-types --test src/lib/mind/voice/dictation.test.ts src/lib/mind/voice/errors.test.ts src/lib/mind/voice/hold-to-talk.test.ts src/lib/mind/voice/barge-in.test.ts`: **52 passed** (0 failures, 882.5 ms).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 563.0 ms, `pipecat_ws`: 11.2 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 107.1 ms).
 - **Honest scope note**: Cycle 767 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 64.6% < 90%; not pushed).
+
+### Cycle 768 (20261226T192046Z) — Harden live-transcript, mode, mode-store & keys Array/Storage/Split Guards
+- **Changes**:
+  - `src/lib/mind/voice/live-transcript.ts`:
+    - Rejected `Array.isArray()` on `obj` in `safeRead()` and on `input` in `resolveLiveTranscriptDisplay()` so array inputs with attached properties are ignored.
+  - `src/lib/mind/voice/mode.ts`:
+    - Rejected `Array.isArray(storage)` across `readStoredVoiceMode()`, `writeStoredVoiceMode()`, and `simulateVoiceModeReloadCycle()`.
+  - `src/lib/mind/voice/mode-store.ts`:
+    - Rejected non-object and `Array.isArray()` values in `getSafeLocalStorage()` and for `window` and `StorageEvent` in `bindStorage()`.
+  - `src/lib/mind/voice/keys.ts`:
+    - Rejected `Array.isArray(env)` in `resolveVoiceApiKey()` so array inputs are neither read as env maps nor mutated with `XAI_VOICE_API_KEY`.
+    - Capped `normalizedBody.split(/\r?\n/, MAX_SECRETS_LINES)` in `readVoiceSecretsFile()` to avoid allocating unbounded line arrays on newline-flooded files.
+  - **Tests**: Added Cycle 768 regression tests in `live-transcript.test.ts`, `mode.test.ts`, `mode-store.test.ts`, and `keys.test.ts`.
+- **Tests & verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice/listen-guard.test.ts src/lib/mind/voice/live-transcript.test.ts src/lib/mind/voice/mode.test.ts src/lib/mind/voice/mode-store.test.ts src/lib/mind/voice/keys.test.ts`: **43 passed** (0 failures, 188.9 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 441.6 ms, `pipecat_ws`: 11.0 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 59.4 ms).
+- **Honest scope note**: Cycle 768 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 64.8% < 90%; not pushed).

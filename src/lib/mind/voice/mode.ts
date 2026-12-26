@@ -14,7 +14,7 @@ export function voiceModeLabel(mode: VoiceRoutingMode): "Direct" | "Orchestrator
 
 export function readStoredVoiceMode(storage?: Pick<Storage, "getItem" | "setItem"> | null): VoiceRoutingMode {
   try {
-    if (!storage || typeof storage !== "object") return "direct";
+    if (!storage || typeof storage !== "object" || Array.isArray(storage)) return "direct";
     const getItem = storage.getItem;
     if (typeof getItem !== "function") return "direct";
     const raw = getItem.call(storage, VOICE_MODE_STORAGE_KEY);
@@ -38,7 +38,7 @@ export function readStoredVoiceMode(storage?: Pick<Storage, "getItem" | "setItem
 
 export function writeStoredVoiceMode(mode: VoiceRoutingMode, storage?: Pick<Storage, "setItem"> | null): void {
   try {
-    if (!storage || typeof storage !== "object") return;
+    if (!storage || typeof storage !== "object" || Array.isArray(storage)) return;
     const setItem = storage.setItem;
     if (typeof setItem !== "function") return;
     setItem.call(storage, VOICE_MODE_STORAGE_KEY, parseVoiceMode(mode));
@@ -84,7 +84,7 @@ export function simulateVoiceModeReloadCycle(storage: VoiceModeStorage | null | 
   afterReload: VoiceRoutingMode;
   stored: string | null;
 }> {
-  const safeStorage = storage && typeof storage === "object" ? storage : null;
+  const safeStorage = storage && typeof storage === "object" && !Array.isArray(storage) ? storage : null;
   // Fresh page: empty or prior value — start as if first visit then user toggles.
   writeStoredVoiceMode("direct", safeStorage); // clear to known baseline for the sim
   let uiMode: VoiceRoutingMode = "direct";

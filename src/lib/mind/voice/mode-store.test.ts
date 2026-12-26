@@ -299,4 +299,41 @@ describe("voice mode store (single source of truth)", () => {
     void fakeSession;
     void listeners;
   });
+  it("ignores array storage arguments and array localStorage globals safely (cycle 768)", () => {
+    let calls = 0;
+    const arrStorage = [] as unknown as Pick<Storage, "getItem" | "setItem">;
+    (arrStorage as unknown as Record<string, unknown>).getItem = () => {
+      calls += 1;
+      return "orchestrator";
+    };
+    (arrStorage as unknown as Record<string, unknown>).setItem = () => {
+      calls += 1;
+    };
+
+    assert.equal(hydrateVoiceModeStore(arrStorage), "direct");
+    assert.equal(setVoiceModeStore("orchestrator", arrStorage), "orchestrator");
+    assert.equal(hydrateVoiceModeStore(arrStorage), "direct");
+    assert.equal(calls, 0);
+
+    const prevLocalStorageDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    const arrGlobal = [] as unknown as Storage;
+    (arrGlobal as unknown as Record<string, unknown>).getItem = () => {
+      calls += 1;
+      return "orchestrator";
+    };
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: arrGlobal,
+    });
+    try {
+      assert.equal(hydrateVoiceModeStore(), "direct");
+      assert.equal(calls, 0);
+    } finally {
+      if (prevLocalStorageDesc) {
+        Object.defineProperty(globalThis, "localStorage", prevLocalStorageDesc);
+      } else {
+        delete (globalThis as { localStorage?: unknown }).localStorage;
+      }
+    }
+  });
 });

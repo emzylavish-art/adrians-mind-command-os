@@ -182,4 +182,24 @@ describe("voice mode", () => {
     assert.equal(nonStringSim.stored, null);
     assert.equal(Object.isFrozen(nonStringSim), true);
   });
+  it("rejects array storage objects across read/write/simulate helpers (cycle 768)", () => {
+    let calls = 0;
+    const arrStorage = [] as unknown as Pick<Storage, "getItem" | "setItem">;
+    (arrStorage as unknown as Record<string, unknown>).getItem = () => {
+      calls += 1;
+      return "orchestrator";
+    };
+    (arrStorage as unknown as Record<string, unknown>).setItem = () => {
+      calls += 1;
+    };
+
+    assert.equal(readStoredVoiceMode(arrStorage), "direct");
+    writeStoredVoiceMode("orchestrator", arrStorage);
+    const sim = simulateVoiceModeReloadCycle(arrStorage);
+    assert.equal(sim.afterToggle, "orchestrator");
+    assert.equal(sim.afterHydrate, "direct");
+    assert.equal(sim.afterReload, "direct");
+    assert.equal(sim.stored, null);
+    assert.equal(calls, 0);
+  });
 });

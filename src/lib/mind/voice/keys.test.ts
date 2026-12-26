@@ -138,4 +138,23 @@ describe("voice keys", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+  it("rejects array env objects and caps line-splitting on newline-flooded secret files (cycle 768)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "voice-keys-768-"));
+    try {
+      const envFile = join(dir, "keys.env");
+      writeFileSync(envFile, "XAI_VOICE_API_KEY=xai-from-file-768\n", "utf8");
+
+      const arrEnv = [] as unknown as Record<string, string | undefined>;
+      arrEnv.XAI_VOICE_API_KEY = "xai-from-array-should-ignore";
+      // Must ignore array env's key, fall back to file, and not mutate the array.
+      assert.equal(resolveVoiceApiKey(arrEnv, envFile), "xai-from-file-768");
+      assert.equal(arrEnv.XAI_VOICE_API_KEY, "xai-from-array-should-ignore");
+
+      const floodFile = join(dir, "flood.env");
+      writeFileSync(floodFile, "\n".repeat(4000) + "XAI_VOICE_API_KEY=xai-after-flood\n", "utf8");
+      assert.equal(readVoiceSecretsFile(floodFile), undefined);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

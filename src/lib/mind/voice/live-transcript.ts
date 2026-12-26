@@ -9,6 +9,7 @@ const CONTROL_AND_BIDI_RE =
   /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
 
 function safeRead(obj: unknown, key: string): unknown {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return undefined;
   try {
     return (obj as Record<string, unknown>)[key];
   } catch {
@@ -50,7 +51,7 @@ export function resolveLiveTranscriptDisplay(input?: {
   final?: string | null;
   max?: number;
 } | null): string {
-  if (!input || typeof input !== "object") return "";
+  if (!input || typeof input !== "object" || Array.isArray(input)) return "";
   const rawMax = safeRead(input, "max");
   const max = typeof rawMax === "number" ? rawMax : undefined;
   const rawFinal = safeRead(input, "final");

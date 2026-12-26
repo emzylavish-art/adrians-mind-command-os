@@ -37,7 +37,7 @@ export function readVoiceSecretsFile(path: string = XAI_VOICE_SECRETS_PATH): str
     return undefined;
   }
   const normalizedBody = body.charCodeAt(0) === 0xfeff ? body.slice(1) : body;
-  const lines = normalizedBody.split(/\r?\n/);
+  const lines = normalizedBody.split(/\r?\n/, MAX_SECRETS_LINES);
   const limit = Math.min(lines.length, MAX_SECRETS_LINES);
   for (let i = 0; i < limit; i++) {
     const trimmed = lines[i]!.trim();
@@ -66,7 +66,7 @@ export function resolveVoiceApiKey(
   env: Record<string, string | undefined> = process.env,
   secretsPath: string = XAI_VOICE_SECRETS_PATH,
 ): string | undefined {
-  const safeEnv = env && typeof env === "object" ? env : undefined;
+  const safeEnv = env && typeof env === "object" && !Array.isArray(env) ? env : undefined;
   const primary = safeReadEnvString(safeEnv, "XAI_VOICE_API_KEY");
   if (primary && !INVALID_KEY_CHAR_RE.test(primary)) return primary;
   const legacy = safeReadEnvString(safeEnv, "VOICE_API_KEY");

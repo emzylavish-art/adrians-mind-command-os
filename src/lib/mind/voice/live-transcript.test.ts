@@ -81,4 +81,11 @@ describe("live transcript harden", () => {
     assert.equal(clampLiveTranscript(huge, 10), "aaaaaaaaaa");
     assert.equal(shouldClearLiveTranscriptOnModeSwitch("a".repeat(80_000), "b".repeat(80_000)), true);
   });
+  it("rejects array inputs with attached properties in resolveLiveTranscriptDisplay (cycle 768)", () => {
+    const arrInput = [] as unknown as { final?: string; interim?: string; max?: number };
+    arrInput.final = "should-be-ignored";
+    arrInput.interim = "also-ignored";
+    arrInput.max = 50;
+    assert.equal(resolveLiveTranscriptDisplay(arrInput), "");
+  });
 });

@@ -23,7 +23,8 @@ function bumpEpoch(): void {
 
 function getSafeLocalStorage(): Pick<Storage, "getItem" | "setItem"> | null {
   try {
-    return typeof localStorage === "undefined" ? null : localStorage;
+    const ls = typeof localStorage === "undefined" ? null : localStorage;
+    return ls && typeof ls === "object" && !Array.isArray(ls) ? ls : null;
   } catch {
     return null;
   }
@@ -50,12 +51,12 @@ function bindStorage() {
   if (storageBound) return;
   try {
     const win = typeof window === "undefined" ? null : window;
-    if (!win || typeof win !== "object") return;
+    if (!win || typeof win !== "object" || Array.isArray(win)) return;
     const addEventListener = win.addEventListener;
     if (typeof addEventListener !== "function") return;
     addEventListener.call(win, "storage", (event) => {
       try {
-        if (!event || typeof event !== "object") return;
+        if (!event || typeof event !== "object" || Array.isArray(event)) return;
         const local = getSafeLocalStorage();
         const area = event.storageArea;
         if (area != null && (!local || area !== local)) return;
