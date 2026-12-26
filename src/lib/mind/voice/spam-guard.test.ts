@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   CANCEL_BUDGET_MAX,
+  MAX_MEDIA_TRACKS,
+  MAX_SPAM_GUARD_TEXT_CHARS,
   allowCancel,
   allTracksEnded,
   beginFlight,
@@ -253,5 +255,41 @@ describe("spam-guard transcript/speak/secret", () => {
     // nextMuteState returns frozen objects
     assert.equal(Object.isFrozen(nextMuteState(false, true)), true);
     assert.equal(Object.isFrozen(nextMuteState(true, true)), true);
+  });
+  it("bounds transcript/speak text, rejects sparse or oversized track arrays, and guards frozen/hostile state objects (cycle 753)", () => {
+    const huge = "a".repeat(MAX_SPAM_GUARD_TEXT_CHARS - 1) + "😀" + "z".repeat(500);
+    const dedupe = createTranscriptDedupe();
+    assert.equal(shouldAcceptTranscript(dedupe, huge, 1000), true);
+    assert.ok(dedupe.last.length <= MAX_SPAM_GUARD_TEXT_CHARS);
+    assert.equal(dedupe.last.endsWith("\uD83D"), false);
+    assert.equal(shouldAcceptTranscript(dedupe, huge, 1500), false);
+
+    const queue = createSpeakQueue();
+    assert.equal(enqueueSpeak(queue, huge), "start");
+    assert.ok((queue.active ?? "").length <= MAX_SPAM_GUARD_TEXT_CHARS);
+    assert.equal((queue.active ?? "").endsWith("\uD83D"), false);
+    queue.pending = huge;
+    const next = completeSpeak(queue);
+    assert.ok(next && next.length <= MAX_SPAM_GUARD_TEXT_CHARS);
+    assert.equal(next.endsWith("\uD83D"), false);
+
+    // Sparse array holes and oversized track arrays must not pass allTracksEnded
+    const sparse = new Array(3) as { readyState: string }[];
+    assert.equal(allTracksEnded({ getTracks: () => sparse }), false);
+    const tooMany = Array.from({ length: MAX_MEDIA_TRACKS + 1 }, () => ({ readyState: "ended" }));
+    assert.equal(allTracksEnded({ getTracks: () => tooMany }), false);
+
+    // Frozen/hostile state objects must not throw uncaught TypeErrors
+    const frozenGate = Object.freeze(createFlightGate());
+    assert.equal(beginFlight(frozenGate), null);
+    assert.doesNotThrow(() => endFlight(frozenGate, 1));
+    assert.equal(isCurrentFlight(frozenGate, 1), false);
+    const frozenBudget = Object.freeze(createCancelBudget(1000));
+    assert.equal(allowCancel(frozenBudget, 1000), false);
+    const frozenDedupe = Object.freeze(createTranscriptDedupe());
+    assert.equal(shouldAcceptTranscript(frozenDedupe, "hi", 1000), false);
+    const frozenQueue = Object.freeze(createSpeakQueue());
+    assert.equal(enqueueSpeak(frozenQueue, "hi"), "ignore");
+    assert.equal(completeSpeak(frozenQueue), null);
   });
 });

@@ -270,4 +270,25 @@ describe("createRequestSignal and caller AbortSignal hygiene across voice HTTP h
     assert.equal(hRace.signal.aborted, true);
     hRace.cleanup();
   });
+  it("detaches callerSignal abort listener immediately when timeout fires (cycle 753)", async () => {
+    let added = 0;
+    let removed = 0;
+    const fakeSignal = {
+      aborted: false,
+      addEventListener: () => {
+        added += 1;
+      },
+      removeEventListener: () => {
+        removed += 1;
+      },
+    } as unknown as AbortSignal;
+    const handle = createRequestSignal(10, fakeSignal);
+    assert.equal(added, 1);
+    assert.equal(removed, 0);
+    await new Promise((r) => setTimeout(r, 35));
+    assert.equal(handle.signal.aborted, true);
+    assert.equal(removed, 1, "timeout must detach callerSignal listener immediately without waiting for cleanup()");
+    handle.cleanup();
+    assert.equal(removed, 1, "subsequent cleanup() must be idempotent");
+  });
 });

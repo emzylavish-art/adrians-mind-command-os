@@ -6391,3 +6391,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 482.5 ms, `pipecat_ws`: 13.1 ms, `whisper_loop`: 2.5 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 79.5 ms).
 - **Honest scope note**: Cycle 752 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 62.4% < 90%; not pushed).
 
+
+
+### Cycle 753 — Harden Spam-Guard Text/Track/Frozen-State Guards & Request-Signal Timeout Listener Cleanup (`spam-guard.ts`, `request-signal.ts`) (2026-12-26)
+- **Changes**:
+  - `src/lib/mind/voice/spam-guard.ts`:
+    - Exported `MAX_SPAM_GUARD_TEXT_CHARS = 8_192` and `MAX_MEDIA_TRACKS = 64`.
+    - Added `normalizeBoundedText()` using `clampWithoutSplitSurrogate()` from `./limits.ts` to bound `shouldAcceptTranscript()`, `enqueueSpeak()`, and `completeSpeak()` text scans and stored strings without splitting UTF-16 surrogate pairs.
+    - Replaced `tracks.every()` in `allTracksEnded()` with a bounded indexed loop checking `i in tracks` and `tracks.length <= MAX_MEDIA_TRACKS` so sparse-array holes and oversized track arrays fail closed.
+    - Wrapped mutable state reads/writes in `beginFlight()`, `endFlight()`, `isCurrentFlight()`, `allowCancel()`, `shouldAcceptTranscript()`, `enqueueSpeak()`, and `completeSpeak()` in `try/catch` so frozen or hostile state objects never throw uncaught `TypeError`s.
+  - `src/lib/mind/voice/request-signal.ts`:
+    - Called `cleanup()` inside the timeout callback right after clearing `timer` so `onCallerAbort` is immediately detached from `callerSignal` when a timeout fires, preventing listener leaks on long-lived session `AbortSignal`s even before caller `finally` cleanup.
+  - **Audit note**: Audited `src/lib/mind/voice/connection-stages.ts` — already enforces frozen `VOICE_STAGE_LABEL` and returned state snapshots, single-read `Error.message`, bounded raw error scanning (`MAX_RAW_CONNECT_ERROR_CHARS = 4_096`), control/BiDi stripping, surrogate-pair-safe clamping, and bounded timeout formatting; all 6 tests passed.
+  - **Tests**: Added Cycle 753 regression tests in `src/lib/mind/voice/spam-guard.test.ts` and `src/lib/mind/voice/request-signal.test.ts`.
+- **Tests & verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice/spam-guard.test.ts src/lib/mind/voice/request-signal.test.ts src/lib/mind/voice/connection-stages.test.ts`: **27 passed** (0 failures, 345.7 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 506.4 ms, `pipecat_ws`: 14.1 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 69.5 ms).
+- **Honest scope note**: Cycle 753 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 62.5% < 90%; not pushed).
+

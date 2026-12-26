@@ -72,6 +72,7 @@ export function createRequestSignal(
 
   timer = setTimeout(() => {
     timer = null;
+    cleanup();
     if (!controller.signal.aborted) {
       controller.abort(
         typeof DOMException === "function"
