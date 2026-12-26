@@ -6798,3 +6798,10 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - The order/warm-state hunch is not confirmed. Accurate 3G tally across cycles 781–783: 12/13 runs passed (the 1 failure was in cycle 781). The spurious barge-in is rare and intermittent. The new trace fields will capture it if it recurs.
 - Raw: docs/voice/probe-runs/cycle783_hf_full_acc_s{194_r1,194_r2,195_r1,196_r1}.out.
 
+
+### Cycle 784 (20261226T232753Z): where the 3G "America" plural drop comes from
+- New `scripts/voice/probes/narrowband_plural_probe.py` (+2 tests). It runs real faster-whisper CPU decodes of probe_clip_24k offline: wideband (24k→16k) vs phone-width (24k→8k→16k soxr), full clip vs a cut at the first ≥250 ms pause (2.58 s, which mimics the VAD stop split), +300 ms pad and +120 ms tail, tiny.en/base.en, beam 1/5. Raw: probe-results/narrowband_plural_probe.json.
+- base.en got "Americans" in **12/12** decodes, including all 6 clean 8 kHz ones (split, padded, tail). tiny.en on 8 kHz got the plural in 5/10 decodes: the full clip lost it 4/4 ("American"/"America"), and the split variants lost it 1/6 (split, beam5).
+- So 8 kHz bandwidth by itself does NOT explain base.en's 3G "America" (seen in every 3G run in cycles 781–783). The remaining suspects are the 3G impairments: 5% 20 ms chunk loss + jitter, -12 dB RT60 400 ms echo + MDF EchoCancelIn, and the lead-trim/VAD-stop boundary. This is unverified; next cycle should check it by dumping the real STT input buffer from the 3G hands-free run.
+- Side note: 300 ms zero padding made base.en output "am I" for "my" on the 8 kHz split, so padding is not a fix.
+
