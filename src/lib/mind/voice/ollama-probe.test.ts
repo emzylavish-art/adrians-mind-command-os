@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { probeOllama } from "./ollama-probe.ts";
+import { MAX_OLLAMA_BASE_URL_CHARS } from "./ollama-host.ts";
 
 describe("probeOllama", () => {
   it("returns a clear hint when fetch fails", async () => {
@@ -168,5 +169,13 @@ describe("probeOllama", () => {
     });
     assert.equal(okRes.ok, true);
     assert.equal(Object.isFrozen(okRes), true);
+  });
+
+  it("bounds oversized rejected baseUrl in display output without leaking credentials (cycle 758)", async () => {
+    const hugeRejected = "http://secret:token@10.0.0.9:11434/" + "z".repeat(MAX_OLLAMA_BASE_URL_CHARS);
+    const res = await probeOllama({ baseUrl: hugeRejected });
+    assert.equal(res.ok, false);
+    assert.equal(Object.isFrozen(res), true);
+    assert.equal(res.baseUrl, "http://127.0.0.1:11434");
   });
 });

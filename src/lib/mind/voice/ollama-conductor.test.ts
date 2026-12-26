@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { DEFAULT_OLLAMA_BASE, OLLAMA_UNREACHABLE, ollamaUnreachableMessage, probeOllamaConductor, runOllamaConductor } from "./ollama-conductor.ts";
+import { DEFAULT_OLLAMA_BASE, OLLAMA_UNREACHABLE, ollamaUnreachableMessage, probeOllamaConductor, runOllamaConductor,
+  MAX_OLLAMA_MODEL_CHARS,
+  MAX_OLLAMA_REPLY_CHARS,
+} from "./ollama-conductor.ts";
+import { MAX_OLLAMA_BASE_URL_CHARS } from "./ollama-host.ts";
 
 describe("ollama conductor", () => {
   it("returns a clear unreachable error that names the URL", async () => {
@@ -264,5 +268,52 @@ describe("ollama conductor", () => {
     });
     assert.equal(probeOk.ok, true);
     assert.equal(Object.isFrozen(probeOk), true);
+  });
+
+  it("bounds oversized baseUrl, model, reply content, and normalizes invalid HTTP status codes (cycle 758)", async () => {
+    const hugeBase = "http://user:pass@127.0.0.1:11434/" + "x".repeat(MAX_OLLAMA_BASE_URL_CHARS);
+    const msg = ollamaUnreachableMessage(hugeBase);
+    assert.equal(msg.includes("http://127.0.0.1:11434"), true);
+    assert.equal(msg.includes("user:pass"), false);
+    assert.equal(msg.length < 256, true);
+
+    const oversizedModel = "m".repeat(MAX_OLLAMA_MODEL_CHARS + 1);
+    const oversizedReply = "a".repeat(MAX_OLLAMA_REPLY_CHARS - 1) + "😀" + "b".repeat(100);
+    let sentBody = "";
+    const okRes = await runOllamaConductor("hello", {
+      model: oversizedModel,
+      fetchImpl: (async (_url, init) => {
+        sentBody = String(init?.body ?? "");
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            model: oversizedModel,
+            message: { content: oversizedReply },
+          }),
+        } as unknown as Response;
+      }) as typeof fetch,
+    });
+    assert.equal(okRes.ok, true);
+    assert.equal(Object.isFrozen(okRes), true);
+    assert.equal(JSON.parse(sentBody).model, "llama3.2");
+    if (okRes.ok) {
+      assert.equal(okRes.model, "llama3.2");
+      assert.equal(okRes.text.length, MAX_OLLAMA_REPLY_CHARS - 1);
+      assert.equal(okRes.text.endsWith("\uD83D"), false);
+    }
+
+    const badStatusRes = await runOllamaConductor("hello", {
+      fetchImpl: (async () =>
+        ({
+          ok: false,
+          status: 503.7,
+        }) as unknown as Response) as typeof fetch,
+    });
+    assert.equal(badStatusRes.ok, false);
+    if (!badStatusRes.ok) {
+      assert.equal(badStatusRes.error.includes("Ollama returned 0 at"), true);
+      assert.equal(badStatusRes.unreachable, true);
+    }
   });
 });

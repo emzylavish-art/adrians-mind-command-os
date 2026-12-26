@@ -3,6 +3,10 @@
 export const OLLAMA_BASE_REJECTED =
   "The Ollama host is not allowed. Orchestrator only contacts localhost (127.0.0.1 / ::1) unless MIND_OLLAMA_ALLOW_REMOTE is enabled. Nothing was sent.";
 
+export const MAX_OLLAMA_BASE_URL_CHARS = 2_048;
+export const MAX_OLLAMA_HOSTNAME_CHARS = 255;
+export const MAX_OLLAMA_ENV_FLAG_CHARS = 64;
+
 const URL_CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/;
 
 export type SafeOllamaBaseResult =
@@ -23,7 +27,7 @@ function freezeResult<T extends SafeOllamaBaseResult>(result: T): T {
 }
 
 export function isLoopbackHostname(hostname: string): boolean {
-  if (typeof hostname !== "string") return false;
+  if (typeof hostname !== "string" || hostname.length > MAX_OLLAMA_HOSTNAME_CHARS) return false;
   const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
   return host === "127.0.0.1" || host === "localhost" || host === "::1";
 }
@@ -41,7 +45,7 @@ export function resolveSafeOllamaBase(
   const rawFallback = safeReadProp<unknown>(safeOptions, "fallback");
   let fallback = "http://127.0.0.1:11434";
   if (typeof rawFallback === "string") {
-    if (URL_CONTROL_RE.test(rawFallback)) {
+    if (rawFallback.length > MAX_OLLAMA_BASE_URL_CHARS || URL_CONTROL_RE.test(rawFallback)) {
       return freezeResult({ ok: false, error: OLLAMA_BASE_REJECTED });
     }
     const trimmedFallback = rawFallback.trim();
@@ -54,7 +58,7 @@ export function resolveSafeOllamaBase(
   } else if (typeof raw !== "string") {
     return freezeResult({ ok: false, error: OLLAMA_BASE_REJECTED });
   } else {
-    if (URL_CONTROL_RE.test(raw)) {
+    if (raw.length > MAX_OLLAMA_BASE_URL_CHARS || URL_CONTROL_RE.test(raw)) {
       return freezeResult({ ok: false, error: OLLAMA_BASE_REJECTED });
     }
     const trimmed = raw.trim();
@@ -86,7 +90,7 @@ export function ollamaAllowRemoteFromEnv(
 ): boolean {
   if (!env || typeof env !== "object") return false;
   const raw = safeReadProp<unknown>(env, "MIND_OLLAMA_ALLOW_REMOTE");
-  if (typeof raw !== "string") return false;
+  if (typeof raw !== "string" || raw.length > MAX_OLLAMA_ENV_FLAG_CHARS) return false;
   const v = raw.trim().toLowerCase();
   return v === "1" || v === "true" || v === "yes";
 }

@@ -1,6 +1,10 @@
 import { stripControlChars } from "./limits.ts";
 import { DEFAULT_OLLAMA_BASE, ollamaUnreachableMessage } from "./ollama-conductor.ts";
-import { ollamaAllowRemoteFromEnv, resolveSafeOllamaBase } from "./ollama-host.ts";
+import {
+  MAX_OLLAMA_BASE_URL_CHARS,
+  ollamaAllowRemoteFromEnv,
+  resolveSafeOllamaBase,
+} from "./ollama-host.ts";
 import { createRequestSignal } from "./request-signal.ts";
 
 export type OllamaProbeResult =
@@ -64,7 +68,7 @@ export async function probeOllama(options?: {
   });
   if (!resolved.ok) {
     const rawBase =
-      typeof rawBaseUrl === "string"
+      typeof rawBaseUrl === "string" && rawBaseUrl.length <= MAX_OLLAMA_BASE_URL_CHARS
         ? stripControlChars(rawBaseUrl).replace(/[\r\n\t]+/g, "").trim()
         : "";
     let safeBase = rawBase || DEFAULT_OLLAMA_BASE;

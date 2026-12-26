@@ -6478,3 +6478,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --experimental-strip-types --test src/lib/mind/voice/listen-guard.test.ts src/lib/mind/voice/speak-control.test.ts src/lib/mind/voice/realtime.test.ts`: **22 passed** (0 failures, 217.7 ms).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 854.2 ms, `pipecat_ws`: 25.3 ms, `whisper_loop`: 5.0 ms, `xai_realtime`: 0.6 ms, `whisper_loop_fast`: 226.2 ms).
 - **Honest scope note**: Cycle 757 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 63% < 90%; not pushed).
+
+### Cycle 758 (20261226T165956Z) — Harden `ollama-host.ts`, `ollama-conductor.ts` & `ollama-probe.ts` Input/Response Bounds
+- **Changes**:
+  - `src/lib/mind/voice/ollama-host.ts`:
+    - Exported `MAX_OLLAMA_BASE_URL_CHARS = 2_048`, `MAX_OLLAMA_HOSTNAME_CHARS = 255`, and `MAX_OLLAMA_ENV_FLAG_CHARS = 64`.
+    - Rejected oversized `hostname`, `raw` base URL, `options.fallback` URL, and `MIND_OLLAMA_ALLOW_REMOTE` env values before trimming, lowercasing, regex scanning, or `new URL()`.
+  - `src/lib/mind/voice/ollama-conductor.ts`:
+    - Exported `MAX_OLLAMA_MODEL_CHARS = 128` and `MAX_OLLAMA_REPLY_CHARS = MAX_VOICE_TRANSCRIPT_CHARS` (4,000).
+    - Bounded `ollamaUnreachableMessage(baseUrl)` and `normalizeModel(raw)` before regex/URL parsing, falling back to `DEFAULT_OLLAMA_BASE` / `DEFAULT_OLLAMA_MODEL` on oversized input.
+    - Bounded upstream `payload.message.content` to `MAX_RAW_VOICE_TRANSCRIPT_CHARS` (65,536) before `stripControlChars()` and clamped the returned reply to `MAX_OLLAMA_REPLY_CHARS` (4,000) via `clampWithoutSplitSurrogate()`, bounded `payload.model` to `MAX_OLLAMA_MODEL_CHARS`, and normalized non-integer / out-of-range HTTP status codes outside `100..599` to `0`.
+  - `src/lib/mind/voice/ollama-probe.ts`:
+    - Bounded rejected `rawBaseUrl` display formatting to `MAX_OLLAMA_BASE_URL_CHARS` before control-char stripping / `new URL()`, falling back to `DEFAULT_OLLAMA_BASE` on oversized input so credentials cannot be partially leaked via truncation.
+  - **Tests**: Added Cycle 758 regression tests in `src/lib/mind/voice/ollama-host.test.ts`, `src/lib/mind/voice/ollama-conductor.test.ts`, and `src/lib/mind/voice/ollama-probe.test.ts`.
+- **Tests & verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice/ollama-host.test.ts src/lib/mind/voice/ollama-conductor.test.ts src/lib/mind/voice/ollama-probe.test.ts`: **26 passed** (0 failures, 201.0 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 574.7 ms, `pipecat_ws`: 14.2 ms, `whisper_loop`: 2.7 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 79.2 ms).
+- **Honest scope note**: Cycle 758 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 63.2% < 90%; not pushed).
+

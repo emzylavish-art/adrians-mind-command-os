@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isLoopbackHostname, ollamaAllowRemoteFromEnv, resolveSafeOllamaBase } from "./ollama-host.ts";
+import {
+  isLoopbackHostname,
+  MAX_OLLAMA_BASE_URL_CHARS,
+  MAX_OLLAMA_ENV_FLAG_CHARS,
+  MAX_OLLAMA_HOSTNAME_CHARS,
+  ollamaAllowRemoteFromEnv,
+  resolveSafeOllamaBase,
+} from "./ollama-host.ts";
 
 describe("ollama host SSRF guard", () => {
   it("accepts loopback defaults and rejects remote hosts by default", () => {
@@ -88,5 +95,21 @@ describe("ollama host SSRF guard", () => {
     const errRes = resolveSafeOllamaBase("http://10.0.0.5:11434", flippingOpts);
     assert.equal(errRes.ok, false);
     assert.equal(Object.isFrozen(errRes), true);
+  });
+
+  it("bounds oversized hostnames, base URLs, fallbacks, and env flags (cycle 758)", () => {
+    assert.equal(isLoopbackHostname(" ".repeat(MAX_OLLAMA_HOSTNAME_CHARS + 1) + "localhost"), false);
+
+    const hugeUrl = "http://127.0.0.1:11434/" + "a".repeat(MAX_OLLAMA_BASE_URL_CHARS);
+    const rejectedRaw = resolveSafeOllamaBase(hugeUrl);
+    assert.equal(rejectedRaw.ok, false);
+    assert.equal(Object.isFrozen(rejectedRaw), true);
+
+    const rejectedFallback = resolveSafeOllamaBase(undefined, { fallback: hugeUrl });
+    assert.equal(rejectedFallback.ok, false);
+    assert.equal(Object.isFrozen(rejectedFallback), true);
+
+    const hugeEnv = { MIND_OLLAMA_ALLOW_REMOTE: " ".repeat(MAX_OLLAMA_ENV_FLAG_CHARS + 1) + "true" };
+    assert.equal(ollamaAllowRemoteFromEnv(hugeEnv), false);
   });
 });

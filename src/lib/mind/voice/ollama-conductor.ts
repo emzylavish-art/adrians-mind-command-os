@@ -1,5 +1,15 @@
-import { clampOllamaTranscript, stripControlChars } from "./limits.ts";
-import { ollamaAllowRemoteFromEnv, resolveSafeOllamaBase } from "./ollama-host.ts";
+import {
+  clampOllamaTranscript,
+  clampWithoutSplitSurrogate,
+  MAX_RAW_VOICE_TRANSCRIPT_CHARS,
+  MAX_VOICE_TRANSCRIPT_CHARS,
+  stripControlChars,
+} from "./limits.ts";
+import {
+  MAX_OLLAMA_BASE_URL_CHARS,
+  ollamaAllowRemoteFromEnv,
+  resolveSafeOllamaBase,
+} from "./ollama-host.ts";
 import { createRequestSignal } from "./request-signal.ts";
 
 export type OllamaConductorConfig = {
@@ -20,6 +30,8 @@ export type OllamaConductorResult =
 
 export const DEFAULT_OLLAMA_BASE = "http://127.0.0.1:11434";
 export const DEFAULT_OLLAMA_MODEL = "llama3.2";
+export const MAX_OLLAMA_MODEL_CHARS = 128;
+export const MAX_OLLAMA_REPLY_CHARS = MAX_VOICE_TRANSCRIPT_CHARS;
 
 const MAX_TIMEOUT_MS = 120_000;
 
@@ -46,7 +58,7 @@ function freezeResult<T extends OllamaConductorResult>(result: T): T {
 
 export function ollamaUnreachableMessage(baseUrl: string = DEFAULT_OLLAMA_BASE): string {
   const cleaned =
-    typeof baseUrl === "string"
+    typeof baseUrl === "string" && baseUrl.length <= MAX_OLLAMA_BASE_URL_CHARS
       ? stripControlChars(baseUrl).replace(/[\r\n\t]+/g, "").trim().replace(/\/+$/, "")
       : "";
   let base = cleaned || DEFAULT_OLLAMA_BASE;
@@ -65,7 +77,7 @@ export function ollamaUnreachableMessage(baseUrl: string = DEFAULT_OLLAMA_BASE):
 }
 
 function normalizeModel(raw: unknown): string {
-  if (typeof raw !== "string") return DEFAULT_OLLAMA_MODEL;
+  if (typeof raw !== "string" || raw.length > MAX_OLLAMA_MODEL_CHARS) return DEFAULT_OLLAMA_MODEL;
   const cleaned = stripControlChars(raw).replace(/[\r\n\t]+/g, " ").trim();
   return cleaned || DEFAULT_OLLAMA_MODEL;
 }
@@ -158,7 +170,10 @@ export async function runOllamaConductor(
     if (!respOk) {
       safeCancelBody(response);
       const rawStatus = safeReadProp<unknown>(response, "status");
-      const status = typeof rawStatus === "number" && Number.isFinite(rawStatus) ? rawStatus : 0;
+      const status =
+        typeof rawStatus === "number" && Number.isInteger(rawStatus) && rawStatus >= 100 && rawStatus <= 599
+          ? rawStatus
+          : 0;
       return freezeResult({
         ok: false,
         error: `Ollama returned ${status} at ${base}. Orchestrator did not complete. Switch Voice mode to Direct, or fix Ollama and try again.`,
@@ -199,14 +214,17 @@ export async function runOllamaConductor(
         ? rawMessage
         : null;
     const rawContentValue = safeReadProp<unknown>(message, "content");
-    const rawContent = typeof rawContentValue === "string" ? rawContentValue : "";
-    const reply = stripControlChars(rawContent).trim();
+    const rawContent =
+      typeof rawContentValue === "string"
+        ? clampWithoutSplitSurrogate(rawContentValue, MAX_RAW_VOICE_TRANSCRIPT_CHARS)
+        : "";
+    const reply = clampWithoutSplitSurrogate(stripControlChars(rawContent).trim(), MAX_OLLAMA_REPLY_CHARS);
     if (!reply) {
       return freezeResult({ ok: false, error: "Ollama returned an empty reply.", unreachable: false });
     }
     const rawModel = safeReadProp<unknown>(payload, "model");
     const cleanedModel =
-      typeof rawModel === "string"
+      typeof rawModel === "string" && rawModel.length <= MAX_OLLAMA_MODEL_CHARS
         ? stripControlChars(rawModel).replace(/[\r\n\t]+/g, " ").trim()
         : "";
     const responseModel = cleanedModel || model;
