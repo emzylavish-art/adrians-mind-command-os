@@ -6712,3 +6712,12 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Both: warm p50 441.2 / max 562.6, STT p50 243.5 / max 248.8, cold p50 554.8, first turn 571.1.
 - Barge-in to TTS stop was 0.6 ms in all runs, with 0 chunks after barge-in. The transcript matched across runs.
 - Conclusion: the warm p50 changes (−39 to +2 ms) are about the size of run-to-run noise on this shared box. The steadier signals are first turn (−80 to −151 ms) and the tighter STT max with both levers on. The probe sends the VAD stop right after the clip, so the speculative tail gets little silence to work in; a live VAD hangover would help it more. Neither lever was promoted to the default yet.
+
+### Cycle 774 (20261226T205920Z) — VAD-hangover option in the v2v probe + paced A/B
+- `whisper_loop_local_v2v_probe.py` gained `VS_V2V_HANGOVER_MS` (0..2000, default 0). It feeds that much silence (20 ms zero frames, paced when `VS_V2V_PACED=1`) after the clip and before the VAD stop frame. The output now records `hangover_ms` and `spec_hits_per_run`. Existing probe tests: 17 passed.
+- Settings: fast profile, paced, 300 ms hangover, n=8 warm + 8 cold.
+  - **without spec**: VAD stop to first audio p50 330.9 ms, max 719.8; STT p50 95.6 / max 498.1; LLM first clause p50 140.7; Piper p50 78.8; cold p50 453.4 / max 515.0; first turn 518.9; 2 prefix commits per run.
+  - **with SPEC_MS=200 + PROMOTE**: p50 324.3 ms, max 388.2; STT p50 38.5 / max 120.4; LLM first clause p50 196.4; Piper p50 99.1; cold p50 333.4 / max 464.1; first turn 553.8; 2 prefix commits per run.
+  - Barge-in to TTS stop was 0.7 ms in both, with 0 chunks after barge-in.
+- Reading: the trailing silence lets the pause/prefix commit transcribe most of the utterance before the VAD stop, which cuts post-stop STT from ~260 ms to ~96 ms (p50). Adding the speculative tail cuts the STT tail sharply (max 498 → 120 ms) and the cold p50 by ~120 ms. The `spec_hits` counter read 0 in both runs, so which path produced the cut is not separately confirmed (promoted specs may be counted elsewhere). LLM first clause was ~56 ms slower in the spec run; a shared-CPU contention cause is unverified.
+- **Honest framing**: these timings start at the VAD stop frame. True end of speech to first audio adds the 300 ms hangover, so the warm p50 is about 624–631 ms.

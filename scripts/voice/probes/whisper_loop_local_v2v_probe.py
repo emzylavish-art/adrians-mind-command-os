@@ -144,6 +144,10 @@ def main() -> int:
         return fail(PROBE, f"{type(e).__name__}: {e}")
     paced = os.environ.get("VS_V2V_PACED") == "1"  # feed input at real time (20 ms sleep per 20 ms frame)
     step = 24000 * 2 * 20 // 1000
+    # Optional VAD hangover (VS_V2V_HANGOVER_MS, 0..2000): trailing silence fed after the clip and
+    # before the VAD stop frame, like a live VAD's stop delay. Lets the speculative tail run.
+    _hv = (os.environ.get("VS_V2V_HANGOVER_MS") or "").strip()
+    hangover_ms = int(_hv) if _hv.isascii() and _hv.isdigit() and int(_hv) <= 2000 else 0
 
     async def one(cold=False):
         stt, tts = FasterWhisperSTT(), PiperTTS(pace=True)
@@ -154,6 +158,10 @@ def main() -> int:
         frames = []
         for j in range(0, len(pcm), step):
             frames.append(InputAudioRawFrame(audio=pcm[j:j + step], sample_rate=24000, num_channels=1))
+            if paced:
+                frames.append(SleepFrame(sleep=0.02))
+        for _ in range(hangover_ms // 20):
+            frames.append(InputAudioRawFrame(audio=bytes(step), sample_rate=24000, num_channels=1))
             if paced:
                 frames.append(SleepFrame(sleep=0.02))
 
@@ -205,7 +213,8 @@ def main() -> int:
                     task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
         res = {"commits": stt.prefix_commits, "stt_ms": stt.last_latency_ms, "transcript": (stt.transcripts or [""])[-1],
-               "tts_first_audio_ms": (tts.first_audio_ms or [None])[0]}
+               "tts_first_audio_ms": (tts.first_audio_ms or [None])[0],
+               "spec_hits": getattr(stt, "spec_hits", 0), "spec_misses": getattr(stt, "spec_misses", 0)}
         llm_ms = 0.0
         if real_llm:
             res["llm_ttft_ms"] = (llm.ttft_ms or [None])[0]
@@ -259,6 +268,8 @@ def main() -> int:
         "llm_ttft_ms": _stats([r["llm_ttft_ms"] for r in out if r.get("llm_ttft_ms") is not None]),
         "llm_first_clause_ms": _stats([r["llm_first_clause_ms"] for r in out if r.get("llm_first_clause_ms") is not None]),
         "input_paced": paced,
+        "hangover_ms": hangover_ms,
+        "spec_hits_per_run": [r.get("spec_hits", 0) for r in out],
         "input_pcm": os.path.basename(os.environ.get("VS_PROBE_PCM") or "probe_clip_24k.pcm"),
         "loop_profile": os.environ.get("VS_WHISPER_LOOP_PROFILE", "default"),
         "resolved_settings": {k: setting(k) for k in ("VS_WHISPER_PREFIX", "VS_WHISPER_CHUNK", "VS_LLM_STRIP_END")},
