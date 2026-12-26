@@ -13,6 +13,7 @@ latency. No disk writes during speech; honest measured numbers only.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 import json
 import math
 import os
@@ -103,10 +104,13 @@ async def run_one_ws_trial(
     t_vad_stop: list[float] = []
     t_stt_final: list[float] = []
 
-    def _on_event(ev: dict) -> None:
+    def _on_event(ev: Mapping) -> None:
+        if not isinstance(ev, Mapping):
+            return
         now = time.perf_counter()
-        events.append({**ev, "_t": now})
-        if ev.get("type") == "stt.final":
+        ev_dict = dict(ev)
+        events.append({**ev_dict, "_t": now})
+        if ev_dict.get("type") == "stt.final":
             t_stt_final.append(now)
 
     transport, _pipeline, worker = build_ws_worker(
@@ -197,7 +201,10 @@ async def run_one_ws_trial(
                             break
                         now = time.perf_counter()
                         if isinstance(msg, (bytes, bytearray, memoryview)):
-                            nbytes = len(memoryview(msg).cast("B"))
+                            try:
+                                nbytes = len(memoryview(msg).cast("B"))
+                            except (BufferError, TypeError, ValueError):
+                                continue
                             if first_audio_t is None:
                                 first_audio_t = now
                                 if bargein_after_ms is not None and not bargein_scheduled:
@@ -213,10 +220,11 @@ async def run_one_ws_trial(
                         elif isinstance(msg, str):
                             try:
                                 parsed = json.loads(msg)
-                            except json.JSONDecodeError:
+                            except (json.JSONDecodeError, TypeError):
                                 continue
-                            if not isinstance(parsed, dict):
+                            if not isinstance(parsed, Mapping):
                                 continue
+                            parsed = dict(parsed)
                             ws_json_msgs.append(parsed)
                             if parsed.get("type") == "interrupted" and interrupted_recv_t is None:
                                 msg_id = parsed.get("id")
@@ -320,15 +328,20 @@ def main() -> int:
         "mode": "pipecat",
         "clip": "fixtures/audio/probe_clip_24k.pcm (first 3.2s resampled to 16kHz PCM16 + 1.0s silence)",
         "preload": preload,
-        "trials": trials,
+        "trials": {k: dict(v) if isinstance(v, Mapping) else v for k, v in trials.items()} if isinstance(trials, Mapping) else trials,
         "ts_unix_ms": int(time.time() * 1000),
     }
     out_path = ROOT / "probe-results" / "pipecat_ws_loopback_cycle141.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    ok_all = bool(
+        isinstance(trials, Mapping)
+        and trials
+        and all(isinstance(v, Mapping) and v.get("ok") is True for v in trials.values())
+    )
     rendered = json.dumps(payload, indent=2, allow_nan=False)
-    out_path.write_text(rendered + "\n")
+    out_path.write_text(rendered + "\n", encoding="utf-8")
     print(rendered)
-    return 0 if all(v["ok"] for v in trials.values()) else 1
+    return 0 if ok_all else 1
 
 
 if __name__ == "__main__":

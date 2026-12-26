@@ -5989,3 +5989,19 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/pytest -q` on `scripts/voice/probes/test_core_probes.py`, `test_live_xai_realtime_probe.py`, and `test_standalone_probes.py`: **48 passed** (0 failures, 1.20s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 393.1 ms, `pipecat_ws`: 10.2 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 46.4 ms).
 - **Honest scope note**: Cycle 729 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 57.8% < 90%; not pushed).
+
+### Cycle 730 (20261226T094349Z) — Harden `llm_punctuation_probe.py`, `whisper_loop_ws_hands_free_probe.py` & `pipecat_ws_loopback_probe.py` Mapping, Bounds & Control-Char Guards
+- **Changes**:
+  - `scripts/voice/probes/llm_punctuation_probe.py`:
+    - Updated `extract_reply()` to accept any `collections.abc.Mapping` (including `MappingProxyType`) for response/choice/message objects and any non-str/bytes `collections.abc.Sequence` for `choices`.
+    - Added `_has_disallowed_control_chars()` rejecting NUL and non-whitespace ASCII control characters in `system_prompt` and `variants`, bounded `max_tokens <= sys.maxsize`, and applied `redact_secret()` to `main()` `skip()`/`fail()` error strings.
+  - `scripts/voice/probes/whisper_loop_ws_hands_free_probe.py`:
+    - Rejected ASCII control characters / NUL in profile `name`, bounded `wire_sr <= sys.maxsize`, and checked framing/barge-in trigger products with `math.isfinite()` so extreme values raise `ValueError` instead of `OverflowError`.
+    - Updated `_emit()` and the WS JSON receiver to accept any `collections.abc.Mapping` and normalize to plain dicts, and hardened `main()` to require strict `r.get("passed") is True` across non-empty `Mapping` results with explicit `encoding="utf-8"`.
+  - `scripts/voice/probes/pipecat_ws_loopback_probe.py`:
+    - Updated `_on_event()` and the WS JSON receiver to accept any `collections.abc.Mapping` (catching `TypeError` alongside `json.JSONDecodeError`), guarded `memoryview(msg).cast("B")` against `(BufferError, TypeError, ValueError)`, and hardened `main()` to normalize `Mapping` trial results and require strict `v.get("ok") is True` with explicit `encoding="utf-8"`.
+  - Unit tests: Added `test_cycle730_llm_punctuation_mapping_bounds_and_control_char_guards` in `scripts/voice/probes/test_standalone_probes.py`, updated Cycle 551 Mapping assertion and added `test_cycle730_ws_hands_free_mapping_bounds_and_control_char_guards` in `scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py`, and added `test_cycle730_ws_loopback_mapping_and_main_exit_guards` in `scripts/voice/probes/test_dry_construct_and_ws_probes.py`.
+- **Tests & verification**:
+  - `server/pipecat/.venv/bin/pytest -q` on `scripts/voice/probes/test_standalone_probes.py`, `test_whisper_loop_and_local_stt_probes.py`, and `test_dry_construct_and_ws_probes.py`: **53 passed** (0 failures, 5.16s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 390.7 ms, `pipecat_ws`: 9.8 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 45.7 ms).
+- **Honest scope note**: Cycle 730 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 58% < 90%; not pushed).

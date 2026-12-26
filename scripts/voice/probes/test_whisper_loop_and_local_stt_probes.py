@@ -234,7 +234,7 @@ def test_cycle551_ws_hands_free_overflow_wire_sr_seed_echo_and_json_guards(tmp_p
 
     # _receiver must ignore non-dict JSON frames instead of crashing on msg.get(...)
     hf_src = (PROBES / "whisper_loop_ws_hands_free_probe.py").read_text(encoding="utf-8")
-    assert "if not isinstance(msg, dict):" in hf_src
+    assert "if not isinstance(msg, Mapping):" in hf_src
 
 
 def test_cycle551_spec_multipause_cli_rate_path_and_safe_round_guards():
@@ -536,3 +536,54 @@ def test_cycle_650_whisper_stt_probe_guards(tmp_path: Path, monkeypatch, capsys)
     result = asyncio.run(sp_mod.main(str(clip), 16000))
     assert result["text"] == "hello tail"
     assert len(result["stt_call_ms"]) == 1
+
+
+def test_cycle730_ws_hands_free_mapping_bounds_and_control_char_guards(tmp_path: Path, monkeypatch, capsys):
+    """Cycle 730: whisper_loop_ws_hands_free_probe rejects control chars in name, guards wire_sr/bargein overflow, accepts Mapping messages, and enforces strict bool passed in main()."""
+    import asyncio
+    import json
+    import sys
+    import types
+
+    mod = _load("whisper_loop_ws_hands_free_probe")
+    clip = tmp_path / "c.pcm"
+    clip.write_bytes(b"\x00\x01" * 4800)
+
+    # Control-char name rejected
+    for bad_name in ("prof\x00", "prof\n", "prof\x7f"):
+        with pytest.raises(ValueError):
+            asyncio.run(mod.run_whisper_loop_hf_profile(bad_name, clip, clip, 16000, 0.0, 0.0, 0.0))
+
+    # Overflowing wire_sr / bargein_after_ms raises clean ValueError (not OverflowError)
+    with pytest.raises(ValueError):
+        asyncio.run(mod.run_whisper_loop_hf_profile("ok_prof", clip, clip, sys.maxsize + 1, 0.0, 0.0, 0.0))
+    with pytest.raises(ValueError):
+        asyncio.run(mod.run_whisper_loop_hf_profile("ok_prof", clip, clip, 16000, 0.0, 0.0, 0.0, bargein_after_ms=1e308))
+
+    # Source checks: Mapping acceptance & strict bool passed in main()
+    hf_src = (PROBES / "whisper_loop_ws_hands_free_probe.py").read_text(encoding="utf-8")
+    assert "isinstance(msg, Mapping)" in hf_src
+    assert "isinstance(ev, Mapping)" in hf_src
+
+    # main() rejects truthy non-bool passed ("false", 1) and accepts MappingProxyType with passed=True
+    (tmp_path / "fixtures" / "audio").mkdir(parents=True)
+    (tmp_path / "fixtures" / "audio" / "probe_clip_24k.pcm").write_bytes(b"\x00\x01" * 2400)
+    (tmp_path / "fixtures" / "audio" / "synth_pause_clip_24k.pcm").write_bytes(b"\x00\x01" * 2400)
+    monkeypatch.setattr(mod, "ROOT", tmp_path)
+    monkeypatch.setattr(mod.wl, "preload_models", lambda **kw: {"ok": True})
+
+    async def _fake_truthy_nonbool(**kw):
+        return {"passed": "false"}
+
+    monkeypatch.setattr(mod, "run_whisper_loop_hf_profile", _fake_truthy_nonbool)
+    assert mod.main() == 1
+    out1 = json.loads(capsys.readouterr().out)
+    assert out1["all_passed"] is False
+
+    async def _fake_ro_pass(**kw):
+        return types.MappingProxyType({"passed": True})
+
+    monkeypatch.setattr(mod, "run_whisper_loop_hf_profile", _fake_ro_pass)
+    assert mod.main() == 0
+    out2 = json.loads(capsys.readouterr().out)
+    assert out2["all_passed"] is True

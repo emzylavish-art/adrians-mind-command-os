@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import Any, Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
 
 sys.path.insert(0, os.path.dirname(__file__))
-from _common import fail, ok, skip  # noqa: E402
+from _common import fail, ok, redact_secret, skip  # noqa: E402
 
 PROBE = "llm_punctuation"
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
@@ -26,15 +27,19 @@ VARIANTS = [
 ]
 
 
+def _has_disallowed_control_chars(text: str) -> bool:
+    return any((ord(ch) < 32 and ch not in ("\n", "\r", "\t")) or ord(ch) == 127 for ch in text)
+
+
 def extract_reply(resp: Any) -> str:
-    if not isinstance(resp, dict):
-        raise ValueError(f"LLM response must be a dict, got {type(resp).__name__}")
+    if not isinstance(resp, Mapping):
+        raise ValueError(f"LLM response must be a Mapping, got {type(resp).__name__}")
     choices = resp.get("choices")
-    if not isinstance(choices, list) or not choices:
+    if isinstance(choices, (str, bytes, bytearray, memoryview)) or not isinstance(choices, Sequence) or not choices:
         raise ValueError("LLM response missing non-empty 'choices'")
     first = choices[0]
-    if not isinstance(first, dict) or not isinstance(first.get("message"), dict):
-        raise ValueError("LLM response choice missing 'message' dict")
+    if not isinstance(first, Mapping) or not isinstance(first.get("message"), Mapping):
+        raise ValueError("LLM response choice missing 'message' mapping")
     content = first["message"].get("content")
     if not isinstance(content, str):
         raise ValueError(f"LLM message content must be str, got {type(content).__name__}")
@@ -49,10 +54,10 @@ def run_variants(
 ) -> dict[str, str]:
     if not callable(getattr(llm, "create_chat_completion", None)):
         raise ValueError("llm must provide a callable create_chat_completion method")
-    if not isinstance(system_prompt, str) or not system_prompt.strip():
-        raise ValueError("system_prompt must be a non-empty string")
-    if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens <= 0:
-        raise ValueError(f"max_tokens must be a positive int, got {max_tokens!r}")
+    if not isinstance(system_prompt, str) or not system_prompt.strip() or _has_disallowed_control_chars(system_prompt):
+        raise ValueError("system_prompt must be a non-empty string without control characters")
+    if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens <= 0 or max_tokens > sys.maxsize:
+        raise ValueError(f"max_tokens must be a positive int <= sys.maxsize, got {max_tokens!r}")
     if isinstance(variants, (str, bytes, bytearray, memoryview)):
         raise ValueError("variants must be a sequence of non-empty strings, not str/bytes")
     try:
@@ -62,8 +67,8 @@ def run_variants(
     if not variant_list:
         raise ValueError("variants must not be empty")
     for v in variant_list:
-        if not isinstance(v, str) or not v.strip():
-            raise ValueError(f"variant must be a non-empty string, got {v!r}")
+        if not isinstance(v, str) or not v.strip() or _has_disallowed_control_chars(v):
+            raise ValueError(f"variant must be a non-empty string without control characters, got {v!r}")
     reset_fn = getattr(llm, "reset", None)
     set_cache_fn = getattr(llm, "set_cache", None)
     out: dict[str, str] = {}
@@ -88,14 +93,14 @@ def main() -> int:
     try:
         from local_llm import SYSTEM, load_llm, model_available
     except Exception as e:
-        return skip(PROBE, f"llama-cpp-python not importable ({e!r})")
+        return skip(PROBE, redact_secret(f"llama-cpp-python not importable ({e!r})"))
     if not model_available():
         return skip(PROBE, "GGUF model missing")
     try:
         llm = load_llm()
         out = run_variants(llm, SYSTEM, VARIANTS, max_tokens=48)
     except Exception as e:
-        return fail(PROBE, f"{type(e).__name__}: {e}")
+        return fail(PROBE, redact_secret(f"{type(e).__name__}: {e}"))
     return ok(
         PROBE,
         {},

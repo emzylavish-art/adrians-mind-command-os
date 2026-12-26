@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+from collections.abc import Mapping
 import json
 import math
 import os
@@ -212,11 +213,11 @@ async def run_whisper_loop_hf_profile(
     echo_delay_ms: float = 40.0,
     rt60_ms: float = 400.0,
 ) -> dict:
-    if not isinstance(name, str) or not name.strip():
-        raise ValueError(f"name must be a non-empty string, got {name!r}")
+    if not isinstance(name, str) or not name.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in name):
+        raise ValueError(f"name must be a non-empty string without control characters, got {name!r}")
     _validate_pos_int("wire_sr", wire_sr)
-    if wire_sr < 50:
-        raise ValueError(f"wire_sr must be >= 50 Hz for 20 ms framing, got {wire_sr!r}")
+    if wire_sr < 50 or wire_sr > sys.maxsize:
+        raise ValueError(f"wire_sr must be in [50, sys.maxsize] Hz for 20 ms framing, got {wire_sr!r}")
     _validate_finite("one_way_ms", one_way_ms, min_val=0.0)
     _validate_finite("jitter_ms", jitter_ms, min_val=0.0)
     _validate_finite("loss_pct", loss_pct, min_val=0.0, max_val=100.0)
@@ -225,19 +226,24 @@ async def run_whisper_loop_hf_profile(
     _validate_finite("echo_db", echo_db)
     _validate_finite("echo_delay_ms", echo_delay_ms, min_val=0.0)
     _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
+    chunk_samples_f = wire_sr * 0.020
+    bargein_trigger_f = wire_sr * 2 * (bargein_after_ms / 1000.0)
+    if not math.isfinite(chunk_samples_f) or not math.isfinite(bargein_trigger_f):
+        raise ValueError(f"wire_sr={wire_sr!r} / bargein_after_ms={bargein_after_ms!r} overflows framing bounds")
     rng = random.Random(seed)
     t1_pcm = _load_slice_at_sr(clip1_path, wire_sr, start_secs=0.0, end_secs=2.15) + _silence(wire_sr, 1.0)
     t2_pcm = _load_slice_at_sr(clip2_path, wire_sr, start_secs=0.32, end_secs=2.40) + _silence(wire_sr, 1.0)
 
-    chunk_samples = int(wire_sr * 0.020)
+    chunk_samples = int(chunk_samples_f)
     chunk_bytes = chunk_samples * 2
-    bargein_trigger_bytes = int(wire_sr * 2 * (bargein_after_ms / 1000.0))
+    bargein_trigger_bytes = int(bargein_trigger_f)
     port = _free_port()
 
     events: list[tuple[float, dict]] = []
 
-    def _emit(ev: dict) -> None:
-        events.append((time.perf_counter(), ev))
+    def _emit(ev: Mapping) -> None:
+        if isinstance(ev, Mapping):
+            events.append((time.perf_counter(), dict(ev)))
 
     saved_env = dict(os.environ)
     try:
@@ -419,8 +425,9 @@ async def run_whisper_loop_hf_profile(
                                 msg = json.loads(raw)
                             except (json.JSONDecodeError, TypeError):
                                 continue
-                            if not isinstance(msg, dict):
+                            if not isinstance(msg, Mapping):
                                 continue
+                            msg = dict(msg)
                             ws_json_msgs.append((now, msg))
                             if first_ws_json is None:
                                 first_ws_json = msg
@@ -656,7 +663,11 @@ def main() -> int:
         }
 
     results = asyncio.run(_run_all())
-    all_passed = all(r["passed"] for r in results.values())
+    all_passed = bool(
+        isinstance(results, Mapping)
+        and results
+        and all(isinstance(r, Mapping) and r.get("passed") is True for r in results.values())
+    )
     out = {
         "probe": "whisper_loop_ws_hands_free",
         "scope_honesty": (
@@ -667,12 +678,13 @@ def main() -> int:
         ),
         "all_passed": all_passed,
         "preload_ms": preload_ms,
-        "profiles": results,
+        "profiles": {k: dict(v) if isinstance(v, Mapping) else v for k, v in results.items()} if isinstance(results, Mapping) else results,
     }
     out_path = ROOT / "probe-results" / "whisper_loop_ws_hands_free_probe.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(out, indent=2, allow_nan=False) + "\n")
-    print(json.dumps(out, indent=2, allow_nan=False))
+    rendered = json.dumps(out, indent=2, allow_nan=False)
+    out_path.write_text(rendered + "\n", encoding="utf-8")
+    print(rendered)
     return 0 if all_passed else 1
 
 

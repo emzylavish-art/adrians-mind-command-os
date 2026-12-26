@@ -547,3 +547,51 @@ def test_cycle722_fixture_builders_control_char_streaming_and_output_guards(
     assert written == out_ok and out_ok.is_file() and secs > 0
     assert mc.main(["a.pcm", "b.pcm"]) == 2
     assert "usage:" in capsys.readouterr().err
+
+
+def test_cycle730_llm_punctuation_mapping_bounds_and_control_char_guards(monkeypatch, capsys):
+    """Cycle 730: llm_punctuation_probe accepts Mapping/Sequence responses, rejects control chars and oversized max_tokens, and redacts secrets in errors."""
+    import sys
+    import types
+
+    mod = _load("llm_punctuation_probe")
+
+    # MappingProxyType + tuple choices accepted by extract_reply
+    ro_resp = types.MappingProxyType({
+        "choices": (types.MappingProxyType({"message": types.MappingProxyType({"content": "  Yes.  "})}),)
+    })
+    assert mod.extract_reply(ro_resp) == "Yes."
+    # str/bytes choices rejected even though they are Sequence
+    with pytest.raises(ValueError):
+        mod.extract_reply({"choices": "abc"})
+    with pytest.raises(ValueError):
+        mod.extract_reply({"choices": b"abc"})
+
+    class _FakeLLM:
+        def create_chat_completion(self, messages, max_tokens, temperature):
+            return ro_resp
+
+    fake = _FakeLLM()
+    # Multiline system_prompt allowed (\n, \t), NUL/control chars rejected
+    assert mod.run_variants(fake, "Line 1\n\tLine 2", ["Hello?"]) == {"Hello?": "Yes."}
+    for bad_prompt in ("bad\x00prompt", "bad\x1bprompt", "bad\x7fprompt"):
+        with pytest.raises(ValueError):
+            mod.run_variants(fake, bad_prompt, ["Hello?"])
+    for bad_var in ("hi\x00there", "hi\x07bell", "hi\x7fdel"):
+        with pytest.raises(ValueError):
+            mod.run_variants(fake, "Be concise.", [bad_var])
+    with pytest.raises(ValueError):
+        mod.run_variants(fake, "Be concise.", ["Hello?"], max_tokens=sys.maxsize + 1)
+
+    # main() redacts secrets from exception strings
+    secret = "xai-cycle730-secret-token-99999"
+    monkeypatch.setenv("XAI_VOICE_API_KEY", secret)
+    fake_local_llm = types.ModuleType("local_llm")
+    fake_local_llm.SYSTEM = "Be concise."
+    fake_local_llm.model_available = lambda: True
+    fake_local_llm.load_llm = lambda: (_ for _ in ()).throw(RuntimeError(f"boom {secret}"))
+    monkeypatch.setitem(sys.modules, "local_llm", fake_local_llm)
+    assert mod.main() == 1
+    out = capsys.readouterr().out
+    assert secret not in out
+    assert "[REDACTED]" in out

@@ -2255,3 +2255,35 @@ def test_dry_construct_all_cycle718_immutability_bounds_and_env_restore(monkeypa
     assert res_env["ok"] is False
     assert os.environ["VS_WHISPER_STT"] == "orig_stt"
     assert os.environ["VS_WHISPER_LOOP_PROFILE"] == "orig_profile"
+
+
+def test_cycle730_ws_loopback_mapping_and_main_exit_guards(monkeypatch, tmp_path, capsys):
+    """Cycle 730: pipecat_ws_loopback_probe accepts Mapping events/messages, guards memoryview cast, and enforces strict bool ok in main()."""
+    import json
+    import types
+
+    lp = _load_mod("pipecat_ws_loopback_probe_c730", "scripts/voice/probes/pipecat_ws_loopback_probe.py")
+    lb_src = (ROOT / "scripts/voice/probes/pipecat_ws_loopback_probe.py").read_text(encoding="utf-8")
+    assert "isinstance(ev, Mapping)" in lb_src
+    assert "isinstance(parsed, Mapping)" in lb_src
+    assert "except (BufferError, TypeError, ValueError):" in lb_src
+
+    (tmp_path / "fixtures" / "audio").mkdir(parents=True)
+    (tmp_path / "fixtures" / "audio" / "probe_clip_24k.pcm").write_bytes(b"\x00\x01" * 2400)
+    monkeypatch.setattr(lp, "ROOT", tmp_path)
+    monkeypatch.setattr(lp.wl, "preload_models", lambda **kw: {"ok": True})
+
+    async def _fake_truthy_nonbool(pcm16, bargein_after_ms=None, sim_one_way_ms=0.0):
+        return {"ok": "false"}
+
+    monkeypatch.setattr(lp, "run_one_ws_trial", _fake_truthy_nonbool)
+    assert lp.main() == 1
+    capsys.readouterr()
+
+    async def _fake_ro_ok(pcm16, bargein_after_ms=None, sim_one_way_ms=0.0):
+        return types.MappingProxyType({"ok": True})
+
+    monkeypatch.setattr(lp, "run_one_ws_trial", _fake_ro_ok)
+    assert lp.main() == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["trials"]["full_reply"]["ok"] is True
