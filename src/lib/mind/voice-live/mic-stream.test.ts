@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { bufferToBase64, LiveMicStream } from "./mic-stream.ts";
+import { bufferToBase64, LiveMicStream , MAX_MIC_FRAME_SAMPLES, MAX_MIC_PCM_BYTES } from "./mic-stream.ts";
 
 type FakeTrack = {
   readyState: "live" | "ended";
@@ -892,6 +892,96 @@ describe("LiveMicStream lifecycle and teardown hardening", () => {
       assert.doesNotThrow(() => mic.stop());
       assert.equal(mic.isRunning, false);
       assert.equal(stoppedCount, 64);
+    } finally {
+      (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
+    }
+  });
+
+  it("bounds oversized same-rate mic frames, rejects oversized bufferToBase64, and suppresses stale onTrackEnded error after re-entrant start (cycle 747)", async () => {
+    // Oversized bufferToBase64 returns empty string instead of allocating huge base64
+    assert.equal(bufferToBase64(new ArrayBuffer(MAX_MIC_PCM_BYTES + 2)), "");
+
+    const origCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
+    let capturedOnAudioProcess: null | ((ev: { inputBuffer: { getChannelData: (c: number) => Float32Array } }) => void) = null;
+    const pcmChunks: ArrayBuffer[] = [];
+    const errors: unknown[] = [];
+    const endedListeners: Array<() => void> = [];
+    let restartTriggered = false;
+
+    class SameRateCtx {
+      state = "running";
+      sampleRate = 24_000;
+      destination = {};
+      createMediaStreamSource() {
+        return { connect() {}, disconnect() {} };
+      }
+      createScriptProcessor() {
+        return {
+          set onaudioprocess(fn: typeof capturedOnAudioProcess) {
+            capturedOnAudioProcess = fn;
+          },
+          get onaudioprocess() {
+            return capturedOnAudioProcess;
+          },
+          connect() {},
+          disconnect() {},
+        };
+      }
+      createGain() {
+        return { gain: { value: 0 }, connect() {}, disconnect() {} };
+      }
+      close() {
+        this.state = "closed";
+        return Promise.resolve();
+      }
+    }
+
+    (globalThis as { AudioContext?: unknown }).AudioContext = SameRateCtx;
+    try {
+      const makeStream = () => ({
+        getTracks: () => [
+          {
+            readyState: "live",
+            stop() {
+              this.readyState = "ended";
+            },
+            addEventListener(type: string, fn: () => void) {
+              if (type === "ended") endedListeners.push(fn);
+            },
+            removeEventListener() {},
+          },
+        ],
+      }) as unknown as MediaStream;
+
+      const mic = new LiveMicStream(
+        {
+          onPcm16: (buf) => pcmChunks.push(buf),
+          onError: (err) => errors.push(err),
+          onLevel: (lvl) => {
+            if (lvl === 0 && !restartTriggered) {
+              restartTriggered = true;
+              void mic.start();
+            }
+          },
+        },
+        { sampleRate: 24_000, getUserMediaImpl: async () => makeStream() },
+      );
+
+      await mic.start();
+      assert.ok(capturedOnAudioProcess);
+      // Same-rate frame larger than MAX_MIC_FRAME_SAMPLES is bounded to MAX_MIC_FRAME_SAMPLES * 2 bytes
+      const huge = new Float32Array(MAX_MIC_FRAME_SAMPLES + 1024);
+      huge[0] = 0.5;
+      capturedOnAudioProcess!({ inputBuffer: { getChannelData: () => huge } });
+      assert.equal(pcmChunks.length, 1);
+      assert.equal(pcmChunks[0]!.byteLength, MAX_MIC_FRAME_SAMPLES * 2);
+
+      // External track ended triggers stop() -> onLevel(0) -> re-entrant start(); stale onError must be suppressed
+      assert.ok(endedListeners.length >= 1);
+      endedListeners[0]!();
+      await Promise.resolve();
+      assert.equal(errors.length, 0);
+      mic.stop();
     } finally {
       (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
     }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { LiveSpeakerGain, readStoredVolume, writeStoredVolume, SPEAKER_VOLUME_KEY } from "./speaker-gain.ts";
+import { LiveSpeakerGain, readStoredVolume, writeStoredVolume, SPEAKER_VOLUME_KEY , MAX_QUEUED_SPEAKER_SOURCES, MAX_SPEAKER_BASE64_CHARS } from "./speaker-gain.ts";
 import { sharedAudioOutput } from "../voice/audio-output.ts";
 
 describe("speaker-gain volume store", () => {
@@ -709,6 +709,94 @@ it("normalizes -0 volumes and isolates hostile GainNode setters and sync/non-Pro
       assert.equal(sp.isPlaying, false);
       assert.doesNotThrow(() => sp.dispose());
       assert.equal(closeReads, 1);
+    } finally {
+      (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
+    }
+  });
+
+  it("drops oversized base64 deltas, caps queued sources, isolates throwing onended setter, and preserves nextStartTime reset on sync onended (cycle 747)", async () => {
+    const origCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
+    let createBufferCalls = 0;
+    const startTimes: number[] = [];
+    let mode: "sync-end" | "hostile-onended" | "hold" = "sync-end";
+
+    class Cycle747Ctx {
+      state: AudioContextState = "running";
+      currentTime = 1.0;
+      destination = {};
+      createGain() {
+        return { gain: { value: 1 }, connect() {}, disconnect() {} };
+      }
+      createBuffer(_ch: number, len: number) {
+        createBufferCalls++;
+        const data = new Float32Array(len);
+        return { duration: 0.5, getChannelData: () => data };
+      }
+      createBufferSource() {
+        let onendedFn: (() => void) | null = null;
+        return {
+          buffer: null as unknown,
+          set onended(fn: (() => void) | null) {
+            if (mode === "hostile-onended" && fn !== null) {
+              throw new Error("hostile onended setter");
+            }
+            onendedFn = fn;
+          },
+          get onended() {
+            return onendedFn;
+          },
+          connect() {},
+          disconnect() {},
+          start(when?: number) {
+            if (typeof when === "number") startTimes.push(when);
+            if (mode === "sync-end") {
+              onendedFn?.();
+            }
+          },
+          stop() {},
+        };
+      }
+      close() {
+        this.state = "closed";
+        return Promise.resolve();
+      }
+    }
+
+    (globalThis as { AudioContext?: unknown }).AudioContext = Cycle747Ctx;
+    try {
+      const sp = new LiveSpeakerGain(1);
+      const pcm = Buffer.from(new Int16Array([100, -100]).buffer).toString("base64");
+
+      // 1. Oversized base64 string dropped before decodeBase64 / createBuffer
+      await sp.playPcm16Base64("A".repeat(MAX_SPEAKER_BASE64_CHARS + 4));
+      assert.equal(createBufferCalls, 0);
+      assert.equal(sp.isPlaying, false);
+
+      // 2. Synchronous onended inside source.start() resets nextStartTime to 0 so next chunk starts at currentTime (1.0), not 1.5
+      mode = "sync-end";
+      await sp.playPcm16Base64(pcm);
+      assert.equal(sp.isPlaying, false);
+      await sp.playPcm16Base64(pcm);
+      assert.deepEqual(startTimes, [1.0, 1.0]);
+
+      // 3. Hostile throwing source.onended setter resolves cleanly and does not leak isPlaying
+      mode = "hostile-onended";
+      await sp.playPcm16Base64(pcm);
+      assert.equal(sp.isPlaying, false);
+
+      // 4. Queued sources are capped at MAX_QUEUED_SPEAKER_SOURCES
+      mode = "hold";
+      const beforeCap = createBufferCalls;
+      const pending: Promise<void>[] = [];
+      for (let i = 0; i < MAX_QUEUED_SPEAKER_SOURCES + 5; i++) {
+        pending.push(sp.playPcm16Base64(pcm));
+      }
+      await Promise.resolve();
+      assert.equal(createBufferCalls - beforeCap, MAX_QUEUED_SPEAKER_SOURCES);
+      sp.interrupt();
+      await Promise.all(pending);
+      assert.equal(sp.isPlaying, false);
+      sp.dispose();
     } finally {
       (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
     }

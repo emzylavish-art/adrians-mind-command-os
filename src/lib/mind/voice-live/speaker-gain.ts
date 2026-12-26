@@ -9,6 +9,8 @@ import { REALTIME_SAMPLE_RATE } from "../voice/realtime-session.ts";
 
 export const SPEAKER_VOLUME_KEY = "amcos.voice.output.volume.v1";
 export const MAX_SPEAKER_SAMPLE_RATE = 384_000;
+export const MAX_SPEAKER_BASE64_CHARS = 1_398_104; // ~1 MiB decoded PCM16
+export const MAX_QUEUED_SPEAKER_SOURCES = 256;
 const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 
 function safeReadProp<T = unknown>(obj: unknown, key: string): T | undefined {
@@ -266,7 +268,7 @@ export class LiveSpeakerGain {
   }
 
   async playPcm16Base64(b64: string, sampleRate: number = REALTIME_SAMPLE_RATE) {
-    if (typeof b64 !== "string" || !b64) return;
+    if (typeof b64 !== "string" || !b64 || b64.length > MAX_SPEAKER_BASE64_CHARS) return;
     const bytes = decodeBase64(b64);
     if (!bytes || bytes.byteLength < 2) return;
     const { ctx, gain } = this.ensure();
@@ -284,6 +286,7 @@ export class LiveSpeakerGain {
       this.clearDeadContextState();
       return;
     }
+    if (this.sources.length >= MAX_QUEUED_SPEAKER_SOURCES) return;
 
     const aligned = bytes.byteOffset % 2 === 0 ? bytes : bytes.slice();
     const samples = new Int16Array(aligned.buffer, aligned.byteOffset, Math.floor(aligned.byteLength / 2));
@@ -319,12 +322,13 @@ export class LiveSpeakerGain {
         resolve();
       };
       this.pendingResolvers.add(finish);
-      source.onended = finish;
       if (this.playGen !== myGen) {
         finish();
         return;
       }
+      let prevNextStartTime: number | null = null;
       try {
+        source.onended = finish;
         const now = safeReadProp<unknown>(ctx, "currentTime");
         if (typeof now === "number" && Number.isFinite(now)) {
           const startAt = Math.max(0, now, this.nextStartTime);
@@ -333,12 +337,16 @@ export class LiveSpeakerGain {
             typeof rawDur === "number" && Number.isFinite(rawDur) && rawDur >= 0
               ? rawDur
               : samples.length / rate;
-          source.start(startAt);
+          prevNextStartTime = this.nextStartTime;
           this.nextStartTime = startAt + duration;
+          source.start(startAt);
         } else {
           source.start();
         }
       } catch {
+        if (prevNextStartTime !== null && this.playGen === myGen && this.ctx === ctx && !settled) {
+          this.nextStartTime = prevNextStartTime;
+        }
         finish();
       }
     });

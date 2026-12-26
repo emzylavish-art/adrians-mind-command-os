@@ -6292,3 +6292,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --experimental-strip-types --test src/lib/mind/voice-live/live-session.test.ts src/lib/mind/voice-live/playback.test.ts src/lib/mind/voice-live/barge-in.test.ts src/lib/mind/voice-live/use-live-voice-session.test.ts`: **49 passed** (0 failures, 479.6 ms).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 444.1 ms, `pipecat_ws`: 11.8 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 60.0 ms).
 - **Honest scope note**: Cycle 746 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 61.4% < 90%; not pushed).
+### Cycle 747 — Harden LiveMicStream & LiveSpeakerGain Bounds, Queue Cap & Scheduling Guards (`mic-stream.ts`, `speaker-gain.ts`) (2026-12-26)
+- **Changes**:
+  - `src/lib/mind/voice-live/mic-stream.ts`:
+    - Exported `MAX_MIC_FRAME_SAMPLES = 262_144` and `MAX_MIC_PCM_BYTES = 1_048_576`.
+    - Bounded `onaudioprocess` input frames to `MAX_MIC_FRAME_SAMPLES` before RMS, downsampling, and PCM16 conversion so same-rate (`fromRate === toRate`) or degenerate-ratio hostile AudioBuffers cannot allocate unbounded PCM buffers.
+    - Bounded `bufferToBase64()` to `MAX_MIC_PCM_BYTES` (returning `""` for oversized buffers).
+    - Guarded `onTrackEnded` with `if (this.runGen !== myGen + 1) return;` after `this.stop()` so a re-entrant `start()` inside `onLevel(0)` does not receive a stale track-ended `onError`.
+  - `src/lib/mind/voice-live/speaker-gain.ts`:
+    - Exported `MAX_SPEAKER_BASE64_CHARS = 1_398_104` (~1 MiB decoded PCM16) and `MAX_QUEUED_SPEAKER_SOURCES = 256`.
+    - Dropped oversized base64 deltas in `playPcm16Base64()` before `decodeBase64()` / `createBuffer()` and capped queued `AudioBufferSourceNode` instances at `MAX_QUEUED_SPEAKER_SOURCES`.
+    - Advanced `nextStartTime` before `source.start(startAt)` (reverting only on throw while still active) so synchronous `onended` or re-entrant `interrupt()` inside `source.start()` is not overwritten with a stale future `nextStartTime`.
+    - Moved `source.onended = finish` inside the `try/catch` block so a hostile `AudioBufferSourceNode` throwing on `onended` assignment tears down cleanly and resolves instead of leaking `isPlaying`.
+  - **Tests**: Added Cycle 747 regression tests in `src/lib/mind/voice-live/mic-stream.test.ts` and `src/lib/mind/voice-live/speaker-gain.test.ts`.
+- **Tests & verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/mic-stream.test.ts src/lib/mind/voice-live/speaker-gain.test.ts src/lib/mind/voice-live/playback.test.ts src/lib/mind/voice-live/live-session.test.ts`: **59 passed** (0 failures, 458.2 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 466.2 ms, `pipecat_ws`: 11.6 ms, `whisper_loop`: 2.2 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 60.6 ms).
+- **Honest scope note**: Cycle 747 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 61.6% < 90%; not pushed).

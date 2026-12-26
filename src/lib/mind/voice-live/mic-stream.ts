@@ -26,7 +26,9 @@ function floatTo16BitPCM(input: Float32Array): ArrayBuffer {
 
 export const MAX_MIC_SAMPLE_RATE = 384_000;
 export const MAX_MEDIA_TRACKS = 64;
-const MAX_DOWNSAMPLE_OUTPUT_SAMPLES = 262_144;
+export const MAX_MIC_FRAME_SAMPLES = 262_144;
+export const MAX_MIC_PCM_BYTES = 1_048_576;
+const MAX_DOWNSAMPLE_OUTPUT_SAMPLES = MAX_MIC_FRAME_SAMPLES;
 
 function safeReadProp<T = unknown>(obj: unknown, key: string): T | undefined {
   if (obj === null || (typeof obj !== "object" && typeof obj !== "function")) return undefined;
@@ -301,7 +303,7 @@ export class LiveMicStream {
         try {
           const ch = ev?.inputBuffer?.getChannelData?.(0);
           if (!ch || ch.length === 0) return;
-          input = ch;
+          input = ch.length > MAX_MIC_FRAME_SAMPLES ? ch.subarray(0, MAX_MIC_FRAME_SAMPLES) : ch;
         } catch {
           return;
         }
@@ -348,6 +350,8 @@ export class LiveMicStream {
       const onTrackEnded = () => {
         if (this.runGen !== myGen || !this.running) return;
         this.stop();
+        // If onLevel(0) inside stop() re-entrantly restarted the mic, do not emit stale error.
+        if (this.runGen !== myGen + 1) return;
         try {
           this.handlers.onError?.(
             Object.assign(new Error("Microphone track ended unexpectedly."), { name: "NotReadableError" }),
@@ -500,7 +504,7 @@ export function bufferToBase64(buffer: ArrayBuffer): string {
   } catch {
     return "";
   }
-  if (bytes.length === 0) return "";
+  if (bytes.length === 0 || bytes.byteLength > MAX_MIC_PCM_BYTES) return "";
   let binary = "";
   const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) {
