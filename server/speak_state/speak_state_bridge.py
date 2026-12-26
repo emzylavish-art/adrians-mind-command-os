@@ -69,6 +69,10 @@ def _frame_metadata(frame: Frame) -> dict[str, Any]:
     return meta if isinstance(meta, dict) else {}
 
 
+def _has_control_chars(value: str) -> bool:
+    return any(ord(c) < 32 or ord(c) == 127 for c in value)
+
+
 def mode_event(mode: str) -> dict[str, Any]:
     if not isinstance(mode, str) or mode not in PIPELINE_MODES:
         raise ValueError(f"pipeline.mode must be one of {PIPELINE_MODES}, got {mode!r}")
@@ -121,7 +125,7 @@ class BridgeState:
             self.utterance_seq += 1
             ctx = getattr(frame, "context_id", None)
             stripped = ctx.strip() if isinstance(ctx, str) else ""
-            if stripped and len(stripped) <= _MAX_UTTERANCE_ID_CHARS:
+            if stripped and len(stripped) <= _MAX_UTTERANCE_ID_CHARS and not _has_control_chars(ctx):
                 self.utterance_id = stripped
             else:
                 self.utterance_id = f"utt-{self.utterance_seq}"
@@ -163,6 +167,7 @@ class BridgeState:
             target = event.get("tts_utterance_id")
             if target is not None and (
                 not isinstance(target, str)
+                or _has_control_chars(target)
                 or len(target.strip()) > _MAX_UTTERANCE_ID_CHARS
                 or target.strip() != self.utterance_id
             ):
@@ -254,7 +259,12 @@ class SpeakStateBridge(FrameProcessor):
             if source == "mode_switch":
                 target_mode = meta.get("mode")
                 if isinstance(target_mode, str) and target_mode in PIPELINE_MODES:
-                    if not self.set_mode(target_mode):
+                    try:
+                        changed = self.set_mode(target_mode)
+                    except Exception:
+                        self.emit_errors += 1
+                        changed = True
+                    if not changed:
                         self._reset_gen += 1
                         self.state.reset()
                 else:

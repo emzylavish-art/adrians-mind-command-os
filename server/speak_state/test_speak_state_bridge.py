@@ -663,3 +663,57 @@ def test_cycle713_bridge_bounds_and_process_frame_emit_isolation():
         assert [e["type"] for e in emitted] == ["pipeline.mode", "stt.final"]
 
     asyncio.run(run())
+
+def test_cycle723_bridge_control_char_ids_and_mode_switch_emit_isolation():
+    """Cycle 723: control-char utterance IDs are rejected and mode_switch emit errors never drop frames."""
+    import asyncio
+    from pipecat.frames.frames import InterruptionFrame, TTSStartedFrame, TranscriptionFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    from speak_state_bridge import BridgeState, SpeakStateBridge
+
+    state = BridgeState(clock=lambda: 1.0)
+    ev = state.frame_to_inbound(TTSStartedFrame(context_id="utt-bad\x00id"))
+    assert ev == {"type": "tts.start", "utterance_id": "utt-1"}
+    ev2 = state.frame_to_inbound(TTSStartedFrame(context_id="utt-newline\n"))
+    assert ev2 == {"type": "tts.start", "utterance_id": "utt-2"}
+
+    # Control-char bargein target is treated as stale and does not cancel active utterance
+    assert state.on_speak_event({"type": "bargein", "tts_utterance_id": "utt-2\x00"}) is None
+    assert state.stale_bargeins == 1
+    assert state.utterance_id == "utt-2"
+
+    async def run():
+        pushed = []
+        emitted = []
+        fail_next = [True]
+
+        def flaky_emit(e):
+            if fail_next[0]:
+                fail_next[0] = False
+                raise RuntimeError("sink down on mode_switch")
+            emitted.append(e)
+
+        bridge = SpeakStateBridge(emit=flaky_emit, mode="pipecat")
+
+        async def fake_push(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        bridge.push_frame = fake_push
+
+        sw = InterruptionFrame()
+        sw.metadata = {"source": "mode_switch", "mode": "whisper_loop"}
+        await bridge.process_frame(sw, FrameDirection.DOWNSTREAM)
+        assert sw in pushed
+        assert bridge.mode == "whisper_loop"
+        assert bridge._announced is False
+        assert bridge.emit_errors == 1
+
+        # Next frame retries announce_mode for whisper_loop and emits stt.final
+        f2 = TranscriptionFrame(text="ok", user_id="u", timestamp="0")
+        await bridge.process_frame(f2, FrameDirection.DOWNSTREAM)
+        assert [f for f in pushed if f in (sw, f2)] == [sw, f2]
+        assert bridge._announced is True
+        assert emitted[0] == {"type": "pipeline.mode", "mode": "whisper_loop"}
+        assert emitted[1]["type"] == "stt.final"
+
+    asyncio.run(run())

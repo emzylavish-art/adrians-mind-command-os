@@ -591,3 +591,45 @@ def test_cycle713_feeder_isolates_handler_and_reset_exceptions():
         assert feeder.reset_errors == 1
 
     asyncio.run(run())
+
+def test_cycle723_feeder_nested_payload_isolation_and_queue_full_guard():
+    """Cycle 723: nested event payloads are isolated across publish/run and QueueFull never crashes publish/close."""
+    import asyncio
+    from bus_feeder import SpeakStateBusFeeder
+
+    class MutatingBridge:
+        def __init__(self):
+            self.seen = []
+
+        async def handle_speak_event(self, ev):
+            ev["meta"]["tags"].append("handler_mut")
+            self.seen.append(ev["meta"]["tags"])
+            return False
+
+    async def run():
+        bridge = MutatingBridge()
+        feeder = SpeakStateBusFeeder(bridge)
+        src = {"type": "vad.speech_end", "meta": {"tags": ["orig"]}}
+        assert feeder.publish(src) is True
+        # Mutating caller dict after publish does not affect queued event
+        src["meta"]["tags"].append("caller_mut")
+        feeder.close()
+        await feeder.run()
+        assert bridge.seen == [["orig", "handler_mut"]]
+        assert src["meta"]["tags"] == ["orig", "caller_mut"]
+
+        # QueueFull guard if queue unexpectedly raises QueueFull on put_nowait
+        class FullQueue:
+            def full(self):
+                return False
+
+            def put_nowait(self, item):
+                raise asyncio.QueueFull()
+
+        feeder2 = SpeakStateBusFeeder(bridge)
+        feeder2.queue = FullQueue()
+        assert feeder2.publish({"type": "bargein"}) is False
+        assert feeder2.dropped_overflow == 1
+        feeder2.close()  # does not raise
+
+    asyncio.run(run())

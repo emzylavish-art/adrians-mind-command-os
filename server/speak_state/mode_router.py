@@ -21,6 +21,30 @@ from typing import Any, Callable, Optional
 from speak_state_bridge import PIPELINE_MODES, mode_event
 
 _MAX_OUTBOUND_MSGS_PER_EVENT = 256
+_MAX_COPY_DEPTH = 16
+
+
+def _copy_payload(value: Any, depth: int = 0) -> Any:
+    if depth >= _MAX_COPY_DEPTH:
+        return value
+    if isinstance(value, dict):
+        return {k: _copy_payload(v, depth + 1) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_copy_payload(v, depth + 1) for v in value]
+    if isinstance(value, tuple):
+        return tuple(_copy_payload(v, depth + 1) for v in value)
+    if isinstance(value, set):
+        return {_copy_payload(v, depth + 1) for v in value}
+    return value
+
+
+def _safe_close(obj: Any) -> None:
+    close_fn = getattr(obj, "close", None)
+    if callable(close_fn):
+        try:
+            close_fn()
+        except Exception:
+            pass
 
 
 
@@ -52,6 +76,7 @@ class SpeakModeRouter:
         self._switch_lock = asyncio.Lock()
         self._reset_gen = 0
         self.truncated_deliveries = 0
+        self.reset_errors = 0
         self.emit(mode_event(mode))
 
     def announce_mode(self) -> None:
@@ -92,7 +117,7 @@ class SpeakModeRouter:
         if callable(handler):
             gen = self._reset_gen
             self.routed[mode] += 1
-            r = handler(dict(event))
+            r = handler(_copy_payload(event))
             res = bool(await r) if inspect.isawaitable(r) else bool(r)
             return False if self._reset_gen != gen else res
         on_ev = getattr(target, "on_speak_event", None)
@@ -102,13 +127,11 @@ class SpeakModeRouter:
             )
         gen = self._reset_gen
         self.routed[mode] += 1
-        out = on_ev(dict(event))
+        out = on_ev(_copy_payload(event))
         if inspect.isawaitable(out):
             out = await out
         if self._reset_gen != gen:
-            close_fn = getattr(out, "close", None)
-            if callable(close_fn):
-                close_fn()
+            _safe_close(out)
             return False
         if out is None:
             msgs: Any = ()
@@ -135,19 +158,18 @@ class SpeakModeRouter:
                 sent_count += 1
                 if self._reset_gen != gen:
                     return False
+                is_cancel = isinstance(msg, dict) and msg.get("type") == "response.cancel"
                 send_fn = self.send
                 if callable(send_fn):
-                    r = send_fn(msg)
+                    r = send_fn(_copy_payload(msg))
                     if inspect.isawaitable(r):
                         await r
                 if self._reset_gen != gen:
                     return False
-                if isinstance(msg, dict) and msg.get("type") == "response.cancel":
+                if is_cancel:
                     cancelled = True
         finally:
-            close_fn = getattr(msgs, "close", None)
-            if callable(close_fn):
-                close_fn()
+            _safe_close(msgs)
         return False if self._reset_gen != gen else cancelled
 
     async def handle(self, event: dict[str, Any]) -> bool:
@@ -171,12 +193,22 @@ class SpeakModeRouter:
                 return None
             old_mode = self.mode
             old_target = self.targets[old_mode]
+            deliver_exc: Optional[BaseException] = None
             try:
                 cut = await self._deliver(old_mode, {"type": "bargein", "source": "mode_switch"})
+            except BaseException as exc:
+                deliver_exc = exc
+                raise
             finally:
                 reset_fn = getattr(old_target, "reset", None)
                 if callable(reset_fn):
-                    reset_fn()
+                    if deliver_exc is not None:
+                        try:
+                            reset_fn()
+                        except Exception:
+                            self.reset_errors += 1
+                    else:
+                        reset_fn()
             self.mode = mode
             self.switches += 1
             self.announce_mode()

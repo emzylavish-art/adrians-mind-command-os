@@ -603,3 +603,81 @@ def test_cycle713_router_caps_outbound_msgs_and_copies_events():
         assert router.truncated_deliveries == 1
 
     asyncio.run(run())
+
+def test_cycle723_router_nested_payload_isolation_cancel_check_close_and_reset_masking():
+    """Cycle 723: nested event/msg copies isolate mutations, throwing close() is safe, and reset errors do not mask deliver errors."""
+    import asyncio
+    from mode_router import SpeakModeRouter
+
+    class MutatingAdapter:
+        def __init__(self):
+            self.msg = {"type": "response.cancel", "meta": {"tags": ["a"]}}
+
+        def on_speak_event(self, ev):
+            ev["nested"]["items"].append("mutated_by_adapter")
+
+            class ThrowingCloseIter:
+                def __init__(self, msg):
+                    self._items = iter([msg])
+                    self.closed = False
+
+                def __iter__(self):
+                    return self
+
+                def __next__(self):
+                    return next(self._items)
+
+                def close(self):
+                    self.closed = True
+                    raise RuntimeError("close boom")
+
+            self.last_iter = ThrowingCloseIter(self.msg)
+            return self.last_iter
+
+    async def run():
+        adapter = MutatingAdapter()
+
+        def mutating_send(m):
+            m["type"] = "hijacked"
+            m["meta"]["tags"].append("mutated_by_send")
+
+        router = SpeakModeRouter(
+            targets={"xai_realtime": adapter},
+            mode="xai_realtime",
+            send=mutating_send,
+        )
+        caller_ev = {"type": "bargein", "nested": {"items": ["orig"]}}
+        res = await router.handle(caller_ev)
+        # response.cancel was detected BEFORE mutating_send altered the copy,
+        # and throwing generator close() did not crash delivery.
+        assert res is True
+        assert adapter.last_iter.closed is True
+        assert caller_ev["nested"]["items"] == ["orig"]
+        assert adapter.msg["type"] == "response.cancel"
+        assert adapter.msg["meta"]["tags"] == ["a"]
+
+        # Failing _deliver + failing old_target.reset() preserves _deliver's original exception
+        class DoubleBoom:
+            async def handle_speak_event(self, ev):
+                raise ValueError("primary deliver error")
+
+            def reset(self):
+                raise RuntimeError("secondary reset error")
+
+        class GoodTarget:
+            async def handle_speak_event(self, ev):
+                return False
+
+        r2 = SpeakModeRouter(
+            targets={"pipecat": DoubleBoom(), "whisper_loop": GoodTarget()},
+            mode="pipecat",
+        )
+        try:
+            await r2.set_mode("whisper_loop")
+            raise AssertionError("expected ValueError")
+        except ValueError as exc:
+            assert "primary deliver error" in str(exc)
+        assert r2.reset_errors == 1
+        assert r2.mode == "pipecat"
+
+    asyncio.run(run())

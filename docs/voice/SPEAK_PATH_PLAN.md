@@ -5877,3 +5877,19 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 431.0 ms, `pipecat_ws`: 11.0 ms, `whisper_loop`: 2.2 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 91.6 ms).
 - **Honest scope note**: Cycle 722 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 56.4% < 90%; not pushed).
 
+### Cycle 723 (20261226T075518Z) — Harden `server/speak_state/` Bridge, Router & Bus Feeder Guards
+- **Changes**:
+  - `server/speak_state/speak_state_bridge.py`:
+    - Added `_has_control_chars()` rejecting ASCII control characters / NUL in `TTSStartedFrame.context_id` (falling back to `utt-<seq>`) and in `bargein.tts_utterance_id` (counting as `stale_bargeins`).
+    - Isolated `emit()` failures inside `SpeakStateBridge.process_frame()` on `source == "mode_switch"` `InterruptionFrame` so `emit_errors` is incremented, `mode` updates with `_announced = False` for retry on next frame, and `push_frame()` is never dropped.
+  - `server/speak_state/mode_router.py`:
+    - Added bounded recursive `_copy_payload()` (`_MAX_COPY_DEPTH = 16`) so nested event/message dicts and lists cannot be mutated across `handle_speak_event`, `on_speak_event`, or `send`.
+    - Evaluated `response.cancel` detection before passing copied message to `send`, guarded iterator/generator `close()` via `_safe_close()`, and preserved `_deliver()`'s primary exception in `set_mode()` when `old_target.reset()` also raises (incrementing `reset_errors`).
+  - `server/speak_state/bus_feeder.py`:
+    - Applied bounded recursive `_copy_payload()` in `publish()` and `run()` to isolate nested event mutations.
+    - Guarded `queue.put_nowait()` in `publish()`, `close()`, and `reset()` against `asyncio.QueueFull` (incrementing `dropped_overflow` and returning `False` in `publish()`).
+  - Unit tests: Added `test_cycle723_bridge_control_char_ids_and_mode_switch_emit_isolation`, `test_cycle723_router_nested_payload_isolation_cancel_check_close_and_reset_masking`, and `test_cycle723_feeder_nested_payload_isolation_and_queue_full_guard`.
+- **Tests & verification**:
+  - `server/pipecat/.venv/bin/pytest -q server/speak_state/`: **57 passed** (0 failures, 0.91s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 412.2 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 48.1 ms).
+- **Honest scope note**: Cycle 723 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 56.6% < 90%; not pushed).

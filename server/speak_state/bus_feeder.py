@@ -19,6 +19,21 @@ from typing import Any, Callable, Optional
 
 STOP = {"type": "__stop__"}
 DEFAULT_MAX_LATENCY_SAMPLES = 4096
+_MAX_COPY_DEPTH = 16
+
+
+def _copy_payload(value: Any, depth: int = 0) -> Any:
+    if depth >= _MAX_COPY_DEPTH:
+        return value
+    if isinstance(value, dict):
+        return {k: _copy_payload(v, depth + 1) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_copy_payload(v, depth + 1) for v in value]
+    if isinstance(value, tuple):
+        return tuple(_copy_payload(v, depth + 1) for v in value)
+    if isinstance(value, set):
+        return {_copy_payload(v, depth + 1) for v in value}
+    return value
 
 
 def _to_finite_float(value: Any) -> Optional[float]:
@@ -96,7 +111,7 @@ class SpeakStateBusFeeder:
         if not isinstance(event, dict) or event.get("type") == STOP["type"]:
             self.dropped_malformed += 1
             return False
-        ev = dict(event)
+        ev = _copy_payload(event)
         ev["_feeder_gen"] = self._reset_gen
         if "t_enq" not in ev:
             now = _safe_clock(self.clock)
@@ -106,7 +121,11 @@ class SpeakStateBusFeeder:
             if not self._evict_oldest_non_stop():
                 self.dropped_overflow += 1
                 return False
-        self.queue.put_nowait(ev)
+        try:
+            self.queue.put_nowait(ev)
+        except asyncio.QueueFull:
+            self.dropped_overflow += 1
+            return False
         return True
 
     def _evict_oldest_non_stop(self) -> bool:
@@ -141,7 +160,10 @@ class SpeakStateBusFeeder:
         if self.max_queue_size > 0 and self.queue.full():
             if not self._evict_oldest_non_stop():
                 return
-        self.queue.put_nowait(dict(STOP))
+        try:
+            self.queue.put_nowait(dict(STOP))
+        except asyncio.QueueFull:
+            pass
 
     def reset(self, *, reset_bridge: bool = True) -> int:
         """Drain queued stale events on client disconnect and optionally reset bridge.
@@ -168,7 +190,10 @@ class SpeakStateBusFeeder:
             else:
                 dropped += 1
         if saw_stop:
-            self.queue.put_nowait(dict(STOP))
+            try:
+                self.queue.put_nowait(dict(STOP))
+            except asyncio.QueueFull:
+                pass
         self.dropped_on_reset += dropped
         if reset_bridge:
             reset_fn = getattr(self.bridge, "reset", None)
@@ -236,7 +261,7 @@ class SpeakStateBusFeeder:
                 self.handler_errors += 1
                 continue
             try:
-                res = handler(dict(ev))
+                res = handler(_copy_payload(ev))
                 interrupted = bool(await res) if inspect.isawaitable(res) else bool(res)
             except Exception:
                 self.handler_errors += 1
