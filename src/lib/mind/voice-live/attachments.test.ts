@@ -1391,5 +1391,133 @@ describe("live-voice attachments", () => {
     });
     assert.equal(nanClockRes.status, "connecting");
   });
-});
+  it("hardens FrameGate, isLivePhaseReadyForSend, vision/video sanitization, ensureLiveSession null/clock, and re-entrant screen-share cancel (Cycle 693)", async () => {
+    // Frozen FrameGate fails closed without throwing
+    const frozenGate = Object.freeze({ inflight: false, dropped: 0 }) as FrameGate;
+    assert.equal(beginFrame(frozenGate), false);
+    assert.doesNotThrow(() => endFrame(frozenGate));
 
+    const frozenBusy = Object.freeze({ inflight: true, dropped: 2 }) as FrameGate;
+    assert.equal(beginFrame(frozenBusy), false);
+
+    // isLivePhaseReadyForSend uses allowlist and rejects malformed/unknown phases
+    assert.equal(isLivePhaseReadyForSend(undefined as unknown as LiveVoicePhase), false);
+    assert.equal(isLivePhaseReadyForSend("" as unknown as LiveVoicePhase), false);
+    assert.equal(isLivePhaseReadyForSend("unknown_phase" as unknown as LiveVoicePhase), false);
+    assert.equal(isLivePhaseReadyForSend("listening"), true);
+    assert.equal(isLivePhaseReadyForSend("muted"), true);
+
+    // dispatchVisionAttachment sanitizes fileName on chat fallback and isolates attachImageContext throws
+    const chatNames: string[] = [];
+    const visFallback = dispatchVisionAttachment({
+      jpegBase64: "abc",
+      caption: "check",
+      analysis: "ok",
+      fileName: "spoof\u202e\n.jpg",
+      sendText: () => false,
+      onChatAttachText: (_t, name) => chatNames.push(name),
+    });
+    assert.equal(visFallback.deliveredTo, "chat");
+    assert.deepEqual(chatNames, ["spoof.jpg"]);
+
+    const visLive = dispatchVisionAttachment({
+      jpegBase64: "abc",
+      caption: "check",
+      analysis: "ok",
+      sendText: () => true,
+      attachImageContext: () => {
+        throw new Error("hook failed");
+      },
+    });
+    assert.equal(visLive.deliveredTo, "live");
+
+    // ensureLiveSession tolerates nullish/throwing getLiveState and backwards clock jumps
+    const nullStateRes = await ensureLiveSession({
+      getLiveState: () => null as unknown as { active: boolean; phase: LiveVoicePhase },
+      pressMic: () => {},
+      timeoutMs: 20,
+      pollMs: 5,
+      sleep: async () => {},
+      now: (() => {
+        let t = 1000;
+        return () => {
+          t += 30;
+          return t;
+        };
+      })(),
+    });
+    assert.equal(nullStateRes.ok, false);
+    assert.equal(nullStateRes.status, "failed");
+
+    let clockCalls = 0;
+    const backwardsRes = await ensureLiveSession({
+      getLiveState: () => ({ active: false, phase: "connecting" }),
+      pressMic: () => {},
+      timeoutMs: 50,
+      pollMs: 10,
+      sleep: async () => {},
+      now: () => {
+        clockCalls += 1;
+        if (clockCalls === 1) return 10_000;
+        if (clockCalls === 2) return 100; // backwards jump
+        return 100 + clockCalls * 30;
+      },
+    });
+    assert.equal(backwardsRes.status, "connecting");
+    assert.ok(clockCalls <= 5, "should resync deadline after backwards clock jump");
+
+    // dispatchVideoAttachment sanitizes fileName and skips blank/non-string frames
+    const pushed: Array<{ frame: string; caption: string }> = [];
+    const vidRes = await dispatchVideoAttachment({
+      fileName: "clip\u202e\r\n.mp4",
+      frames: ["   ", "frame-a", "" as string, "frame-b"],
+      maxFrames: 4,
+      isCancelled: () => false,
+      getLiveActive: () => true,
+      pushFrame: async (frame, caption) => {
+        pushed.push({ frame, caption });
+      },
+    });
+    assert.equal(vidRes.aborted, false);
+    assert.equal(vidRes.sent, 2);
+    assert.deepEqual(pushed, [
+      { frame: "frame-a", caption: "Video frame from clip.mp4" },
+      { frame: "frame-b", caption: "Video frame from clip.mp4" },
+    ]);
+
+    // createScreenShareController does not leak ended listener if onScreenOnChange(true) re-entrantly stops
+    let addedEnded = 0;
+    let handleStopped = 0;
+    let ctrlRef: ReturnType<typeof createScreenShareController> | null = null;
+    ctrlRef = createScreenShareController({
+      openScreenStream: async () => ({
+        ok: true as const,
+        stream: {
+          getTracks: () => [{ stop: () => {} }],
+          getVideoTracks: () => [
+            {
+              stop: () => {},
+              addEventListener: () => {
+                addedEnded += 1;
+              },
+            },
+          ],
+        },
+      }),
+      getLiveActive: () => true,
+      ensureLive: async () => ({ ok: true, status: "already_ready", phase: "listening", started: false }),
+      startFrameStream: async () => ({
+        stop: () => {
+          handleStopped += 1;
+        },
+      }),
+      onScreenOnChange: (on) => {
+        if (on) ctrlRef?.stop();
+      },
+    });
+    const reentrantRes = await ctrlRef.toggle();
+    assert.equal(reentrantRes.status, "cancelled");
+    assert.equal(handleStopped, 1);
+    assert.equal(addedEnded, 0);
+  });
+});

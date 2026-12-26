@@ -47,7 +47,7 @@ export type LiveVoicePublicState = {
 export function phaseToUiAttr(phase: LiveVoicePhase, muted: boolean): LiveVoiceUiAttr {
   if (phase === "off") return "off";
   if (phase === "error") return "error";
-  if (muted === true) return "muted";
+  if (muted === true && phase !== "connecting" && phase !== "reconnecting") return "muted";
   switch (phase) {
     case "connecting":
     case "reconnecting":

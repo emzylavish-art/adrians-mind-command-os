@@ -5369,3 +5369,19 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test src/lib/mind/voice-live/connect-timeout.test.ts src/lib/mind/voice-live/spam-guard.test.ts src/lib/mind/voice-live/occupancy.test.ts`: **19 passed** (3 suites, 0 failures, 0.25 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 520.1 ms, `pipecat_ws`: 13.5 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 82.5 ms).
 - **Honest scope note**: Cycle 692 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 51% < 90%; not pushed).
+
+### Cycle 693 — Harden Attachments FrameGate/Allowlist/Sanitization/Clock/Re-Entrant Cancel & Align Muted Connecting uiAttr (2026-12-26)
+- **Changes**:
+  - **Voice-live types (`src/lib/mind/voice-live/types.ts`)**:
+    - Aligned `phaseToUiAttr(phase, muted)` with `phaseToLabel(phase, muted)` so `connecting` and `reconnecting` phases report `"connecting"` even when `muted === true`, preventing the CSS `data-live-voice` attribute from contradicting the `"Connecting"` label during handshakes and `1013` reconnects.
+  - **Attachments (`src/lib/mind/voice-live/attachments.ts`)**:
+    - Hardened `beginFrame()`, `endFrame()`, and `createScreenFrameDispatcher()` (`safeDropped()`, `reset()`) with `try/catch` guards so frozen or hostile-getter/setter `FrameGate` objects fail closed instead of throwing synchronously.
+    - Switched `isLivePhaseReadyForSend()` from a denylist to an explicit allowlist of connected phases (`listening`, `user_speaking`, `thinking`, `assistant_speaking`, `interrupted`, `muted`) so `undefined`, empty, or unknown phase values fail closed (`false`).
+    - Sanitized `fileName` in `dispatchVisionAttachment()` (chat fallback) and `dispatchVideoAttachment()` (frame caption) via `sanitizeAttachmentName()` to strip BiDi/control spoofing; isolated `attachImageContext()` in `dispatchVisionAttachment()` after live text delivery; skipped blank/non-string frames in `dispatchVideoAttachment()`.
+    - Hardened `ensureLiveSession()` with nullish/throwing `getLiveState()` and `now()` guards plus backwards-clock deadline resync so clock jumps cannot extend polling indefinitely past `timeoutMs`.
+    - Guarded nullish resolutions from `openScreenStream()` / `ensureLive()` in `createScreenShareController()` and `runVisionFallback()`, and added an `isCancelled()` re-check immediately after `onScreenOnChange(true)` so re-entrant `stop()`/`dispose()` never leaks an orphaned video track `ended` listener or returns `"started"`.
+- **Tests & verification**:
+  - Added Cycle 693 unit tests in `src/lib/mind/voice-live/types.test.ts` and `src/lib/mind/voice-live/attachments.test.ts`.
+  - `node --test src/lib/mind/voice-live/bar-state.test.ts src/lib/mind/voice-live/attachments.test.ts src/lib/mind/voice-live/types.test.ts`: **33 passed** (3 suites, 0 failures, 0.18 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 512.3 ms, `pipecat_ws`: 11.4 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 103.4 ms).
+- **Honest scope note**: Cycle 693 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 51.2% < 90%; not pushed).

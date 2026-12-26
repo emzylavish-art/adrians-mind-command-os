@@ -60,4 +60,10 @@ it("enforces strict boolean muted and normalizes -0 in throttleLiveLevel (Cycle 
     assert.equal(Object.is(negZero.value, 0), true);
     assert.equal(Object.is(negZero.at, 0), true);
   });
+  it("keeps uiAttr aligned with connecting/reconnecting when muted (Cycle 693)", () => {
+    assert.equal(phaseToUiAttr("connecting", true), "connecting");
+    assert.equal(phaseToUiAttr("reconnecting", true), "connecting");
+    assert.equal(phaseToLabel("connecting", true), "Connecting");
+    assert.equal(phaseToLabel("reconnecting", true), "Connecting");
+  });
 });

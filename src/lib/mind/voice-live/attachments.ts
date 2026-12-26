@@ -120,19 +120,40 @@ export function createFrameGate(): FrameGate {
   return { inflight: false, dropped: 0 };
 }
 
+function safeDropped(gate: FrameGate): number {
+  try {
+    const d = gate?.dropped;
+    return Number.isSafeInteger(d) && d >= 0 ? d : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export function beginFrame(gate: FrameGate): boolean {
   if (!gate || typeof gate !== "object" || Array.isArray(gate)) return false;
-  if (gate.inflight === true) {
-    gate.dropped = Number.isSafeInteger(gate.dropped) && gate.dropped >= 0 ? gate.dropped + 1 : 1;
+  try {
+    if (gate.inflight === true) {
+      try {
+        gate.dropped = Number.isSafeInteger(gate.dropped) && gate.dropped >= 0 ? gate.dropped + 1 : 1;
+      } catch {
+        /* ignore non-writable dropped counter */
+      }
+      return false;
+    }
+    gate.inflight = true;
+    return true;
+  } catch {
     return false;
   }
-  gate.inflight = true;
-  return true;
 }
 
 export function endFrame(gate: FrameGate): void {
   if (!gate || typeof gate !== "object" || Array.isArray(gate)) return;
-  gate.inflight = false;
+  try {
+    gate.inflight = false;
+  } catch {
+    /* ignore frozen/non-writable frame gate */
+  }
 }
 
 export function revokeUrl(url: string | null | undefined) {
@@ -196,13 +217,18 @@ export function dispatchVisionAttachment(params: {
   } catch {
     sent = false;
   }
+  const safeFileName = sanitizeAttachmentName(params.fileName) || "live-attach.jpg";
   if (!sent) {
-    params.onChatAttachText?.(prompt, params.fileName ?? "live-attach.jpg");
+    params.onChatAttachText?.(prompt, safeFileName);
     params.onNotice?.("Attached to normal chat (live session was not open).");
     return { deliveredTo: "chat", prompt, captionSent: false };
   }
   // Pass caption=undefined so transports do not emit a duplicate "(Attached image) ..." turn.
-  params.attachImageContext?.(params.jpegBase64);
+  try {
+    params.attachImageContext?.(params.jpegBase64);
+  } catch {
+    /* ignore non-fatal image-context hook errors after text turn succeeded */
+  }
   return { deliveredTo: "live", prompt, captionSent: true };
 }
 
@@ -292,25 +318,25 @@ export function createScreenFrameDispatcher(params: {
     gate,
     dispatch(jpegBase64: string): ScreenFrameDispatchResult {
       if (typeof jpegBase64 !== "string" || !jpegBase64.trim()) {
-        return { sent: false, reason: "empty", dropped: gate.dropped };
+        return { sent: false, reason: "empty", dropped: safeDropped(gate) };
       }
       let liveState: { active: boolean; phase: LiveVoicePhase } | null | undefined;
       try {
         liveState = params.getLiveState();
       } catch {
-        return { sent: false, reason: "inactive", dropped: gate.dropped };
+        return { sent: false, reason: "inactive", dropped: safeDropped(gate) };
       }
       const active = liveState?.active === true;
       const phase = liveState?.phase ?? "off";
-      if (!active) return { sent: false, reason: "inactive", dropped: gate.dropped };
+      if (!active) return { sent: false, reason: "inactive", dropped: safeDropped(gate) };
       if (!isScreenFramePhaseReady(phase)) {
-        return { sent: false, reason: "phase_busy", dropped: gate.dropped };
+        return { sent: false, reason: "phase_busy", dropped: safeDropped(gate) };
       }
       if (jpegBase64 === lastSentFrame) {
-        return { sent: false, reason: "unchanged", dropped: gate.dropped };
+        return { sent: false, reason: "unchanged", dropped: safeDropped(gate) };
       }
       if (!beginFrame(gate)) {
-        return { sent: false, reason: "inflight", dropped: gate.dropped };
+        return { sent: false, reason: "inflight", dropped: safeDropped(gate) };
       }
       try {
         let ok = false;
@@ -319,21 +345,21 @@ export function createScreenFrameDispatcher(params: {
         } catch {
           ok = false;
         }
-        if (!ok) return { sent: false, reason: "send_failed", dropped: gate.dropped };
+        if (!ok) return { sent: false, reason: "send_failed", dropped: safeDropped(gate) };
         lastSentFrame = jpegBase64;
         try {
           params.attachImageContext?.(jpegBase64);
         } catch {
           /* ignore non-fatal image-context hook errors after text turn succeeded */
         }
-        return { sent: true, dropped: gate.dropped };
+        return { sent: true, dropped: safeDropped(gate) };
       } finally {
         endFrame(gate);
       }
     },
     reset() {
       lastSentFrame = null;
-      gate.inflight = false;
+      endFrame(gate);
     },
   };
 }
@@ -345,10 +371,12 @@ export function createScreenFrameDispatcher(params: {
  */
 export function isLivePhaseReadyForSend(phase: LiveVoicePhase): boolean {
   return (
-    phase !== "off" &&
-    phase !== "error" &&
-    phase !== "connecting" &&
-    phase !== "reconnecting"
+    phase === "listening" ||
+    phase === "user_speaking" ||
+    phase === "thinking" ||
+    phase === "assistant_speaking" ||
+    phase === "interrupted" ||
+    phase === "muted"
   );
 }
 
@@ -387,7 +415,25 @@ export async function ensureLiveSession(params: {
   const sleep = params.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const now = params.now ?? Date.now;
 
-  const initial = params.getLiveState();
+  const readLiveState = (): { active: boolean; phase: LiveVoicePhase } => {
+    try {
+      const s = params.getLiveState();
+      if (!s || typeof s !== "object") return { active: false, phase: "off" };
+      return { active: s.active === true, phase: s.phase ?? "off" };
+    } catch {
+      return { active: false, phase: "off" };
+    }
+  };
+  const safeNow = (): number => {
+    try {
+      const t = now();
+      return typeof t === "number" && Number.isFinite(t) ? t : Number.NaN;
+    } catch {
+      return Number.NaN;
+    }
+  };
+
+  const initial = readLiveState();
   if (initial.active && isLivePhaseReadyForSend(initial.phase)) {
     return { ok: true, status: "already_ready", phase: initial.phase, started: false };
   }
@@ -400,11 +446,11 @@ export async function ensureLiveSession(params: {
     started = true;
   }
 
-  const startNow = now();
-  const deadline = Number.isFinite(startNow) ? startNow + timeoutMs : Number.NaN;
+  const startNow = safeNow();
+  let deadline = Number.isFinite(startNow) ? startNow + timeoutMs : Number.NaN;
   let polled = false;
   while (true) {
-    const cur = params.getLiveState() ?? { active: false, phase: "off" as LiveVoicePhase };
+    const cur = readLiveState();
     if (cur.phase === "connecting" || cur.phase === "reconnecting") {
       sawConnecting = true;
     }
@@ -419,13 +465,17 @@ export async function ensureLiveSession(params: {
         return { ok: false, status: "failed", phase: "off", started };
       }
     }
-    const remaining = deadline - now();
+    const curNow = safeNow();
+    if (Number.isFinite(curNow) && Number.isFinite(deadline) && curNow + timeoutMs < deadline) {
+      deadline = curNow + timeoutMs;
+    }
+    const remaining = deadline - curNow;
     if (!Number.isFinite(remaining) || remaining <= 0) break;
     await sleep(Math.min(pollMs, remaining));
     polled = true;
   }
 
-  const finalState = params.getLiveState();
+  const finalState = readLiveState();
   if (finalState.active && isLivePhaseReadyForSend(finalState.phase)) {
     return { ok: true, status: "ready", phase: finalState.phase, started };
   }
@@ -602,6 +652,7 @@ export async function dispatchVideoAttachment(params: {
     typeof params.maxFrames === "number" && Number.isFinite(params.maxFrames)
       ? Math.max(1, Math.floor(params.maxFrames))
       : 3;
+  const safeFileName = sanitizeAttachmentName(params.fileName) || "video.mp4";
   const batch = params.frames.slice(0, maxFrames);
   let sent = 0;
   let wasLiveActive = params.getLiveActive();
@@ -610,11 +661,15 @@ export async function dispatchVideoAttachment(params: {
     if (params.isCancelled()) {
       return { sent, aborted: true, reason: "cancelled" };
     }
-    if (i > 0 && wasLiveActive && !params.getLiveActive()) {
+    const frame = batch[i];
+    if (typeof frame !== "string" || !frame.trim()) {
+      continue;
+    }
+    if (sent > 0 && wasLiveActive && !params.getLiveActive()) {
       params.onNotice?.("Stopped sending remaining video frames because live voice ended.");
       return { sent, aborted: true, reason: "live_ended" };
     }
-    await params.pushFrame(batch[i], `Video frame from ${params.fileName}`);
+    await params.pushFrame(frame, `Video frame from ${safeFileName}`);
     sent += 1;
     if (params.getLiveActive()) {
       wasLiveActive = true;
@@ -759,8 +814,8 @@ export function createScreenShareController<S extends ScreenShareStreamLike>(par
       }
       return { status: "open_failed", error: msg };
     }
-    if (!opened.ok) {
-      const msg = opened.error || "Screen share was cancelled or isn't available.";
+    if (!opened || !opened.ok) {
+      const msg = opened?.error || "Screen share was cancelled or isn't available.";
       if (!isCancelled()) {
         starting = false;
         params.onAttachMsg?.(msg);
@@ -794,7 +849,7 @@ export function createScreenShareController<S extends ScreenShareStreamLike>(par
         stopStreamTracks(opened.stream);
         return { status: "cancelled" };
       }
-      if (!started.ok) {
+      if (!started || !started.ok) {
         starting = false;
         stopStreamTracks(opened.stream);
         const msg = "Could not start live voice for screen share.";
@@ -828,6 +883,9 @@ export function createScreenShareController<S extends ScreenShareStreamLike>(par
     starting = false;
     active = true;
     params.onScreenOnChange(true);
+    if (isCancelled()) {
+      return { status: "cancelled" };
+    }
     try {
       const videoTrack = opened.stream.getVideoTracks?.()[0];
       if (videoTrack && typeof videoTrack.addEventListener === "function") {
@@ -902,7 +960,7 @@ export async function runVisionFallback(params: {
     if (params.isCancelled()) {
       return { status: "cancelled", stage: "after_ensure_live" };
     }
-    if (!started.ok && !params.onChatAttachText) {
+    if (!started?.ok && !params.onChatAttachText) {
       return { status: "live_failed" };
     }
   } else if (!nativeImage) {
