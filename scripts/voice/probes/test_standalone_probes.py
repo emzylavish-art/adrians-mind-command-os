@@ -595,3 +595,53 @@ def test_cycle730_llm_punctuation_mapping_bounds_and_control_char_guards(monkeyp
     out = capsys.readouterr().out
     assert secret not in out
     assert "[REDACTED]" in out
+
+
+def test_cycle737_standalone_vad_probes_maxsize_path_and_control_char_guards(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Cycle 737: vad_echo_guard, vad_false_start & silero_vad_stop enforce sys.maxsize, path/control-char, and float64 overflow guards."""
+    import sys
+
+    eg = _load("vad_echo_guard_probe")
+    fs = _load("vad_false_start_probe")
+    sv = _load("silero_vad_stop_probe")
+    rng = np.random.default_rng(0)
+
+    class _BytesPathLike:
+        def __fspath__(self):
+            return b"/tmp/clip.pcm"
+
+    huge_obj = np.array([10**400], dtype=object)
+
+    # 1. vad_echo_guard_probe: _validate_1d_audio overflow, load24 path guards, pink maxsize, mode/env control chars
+    with pytest.raises(ValueError, match="numeric 1D array"):
+        eg._validate_1d_audio(huge_obj)
+    for bad_path in (None, 123, b"/tmp/a.pcm", _BytesPathLike(), "", "   ", "/tmp/bad\x00.pcm", "/tmp/bad\n.pcm"):
+        with pytest.raises(ValueError, match="path"):
+            eg.load24(bad_path)
+    with pytest.raises(ValueError, match="positive int"):
+        eg.pink(sys.maxsize + 1, rng, 100.0)
+    with pytest.raises(ValueError, match="unsupported VS_GUARD mode"):
+        asyncio.run(eg.run_probe(mode="onetap\n"))
+    monkeypatch.setenv("VS_GUARD", "nlms\n")
+    with pytest.raises(ValueError, match="unsupported VS_GUARD mode"):
+        asyncio.run(eg.run_probe(mode=None))
+    monkeypatch.delenv("VS_GUARD", raising=False)
+
+    # 2. vad_false_start_probe: _validate_1d_audio overflow, load24 path guards, pink maxsize
+    with pytest.raises(ValueError, match="numeric 1D array"):
+        fs._validate_1d_audio(huge_obj)
+    for bad_path in (None, 123, b"/tmp/a.pcm", _BytesPathLike(), "", "   ", "/tmp/bad\x00.pcm", "/tmp/bad\r.pcm"):
+        with pytest.raises(ValueError, match="path"):
+            fs.load24(bad_path)
+    with pytest.raises(ValueError, match="positive int"):
+        fs.pink(sys.maxsize + 1, rng)
+
+    # 3. silero_vad_stop_probe: _parse_trail_ms control chars, _load_pcm24_to_16k path guards
+    for bad_trail in ("250\n", "250\x00", "\t100", b"250"):
+        with pytest.raises(ValueError, match="trail_ms"):
+            sv._parse_trail_ms(bad_trail)
+    for bad_path in (None, 123, b"/tmp/a.pcm", _BytesPathLike(), "", "   ", "/tmp/bad\x00.pcm", "/tmp/bad\n.pcm"):
+        with pytest.raises(ValueError, match="path"):
+            sv._load_pcm24_to_16k(bad_path)

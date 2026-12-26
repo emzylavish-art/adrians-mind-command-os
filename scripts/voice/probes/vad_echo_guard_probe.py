@@ -42,13 +42,26 @@ def _validate_finite(val: object, name: str, *, min_val: float | None = None, po
     return f
 
 
+def _has_control_chars(s: str) -> bool:
+    return any(ord(c) < 0x20 or ord(c) == 0x7F for c in s)
+
+
+def _validate_path(raw: object, name: str = "path") -> Path:
+    if not isinstance(raw, (str, os.PathLike)):
+        raise ValueError(f"{name} must be a path or str, got {type(raw).__name__}")
+    raw_s = os.fspath(raw)
+    if not isinstance(raw_s, str) or not raw_s.strip() or _has_control_chars(raw_s):
+        raise ValueError(f"{name} must be a non-empty str path without ASCII control characters")
+    return Path(raw_s)
+
+
 def _validate_1d_audio(pcm: object, name: str = "pcm") -> np.ndarray:
     raw = np.asarray(pcm)
     if raw.dtype == np.bool_:
         raise ValueError(f"{name} must be numeric audio, not bool")
     try:
         arr = raw.astype(np.float64, copy=False)
-    except (TypeError, ValueError) as e:
+    except (TypeError, ValueError, OverflowError) as e:
         raise ValueError(f"{name} must be a numeric 1D array") from e
     if arr.ndim != 1 or arr.size == 0 or not np.all(np.isfinite(arr)):
         raise ValueError(f"{name} must be a non-empty 1D array of finite samples")
@@ -56,7 +69,7 @@ def _validate_1d_audio(pcm: object, name: str = "pcm") -> np.ndarray:
 
 
 def load24(p: str | Path) -> np.ndarray:
-    path = Path(p)
+    path = _validate_path(p, "path")
     if not path.is_file():
         alt = ROOT / path
         if alt.is_file():
@@ -73,8 +86,8 @@ def load24(p: str | Path) -> np.ndarray:
 
 
 def pink(n: int, rng: np.random.Generator, rms: float) -> np.ndarray:
-    if isinstance(n, bool) or not isinstance(n, int) or n <= 0:
-        raise ValueError(f"n must be a positive int, got {n!r}")
+    if isinstance(n, bool) or not isinstance(n, int) or n <= 0 or n > sys.maxsize:
+        raise ValueError(f"n must be a positive int <= {sys.maxsize}, got {n!r}")
     if not callable(getattr(rng, "standard_normal", None)):
         raise ValueError("rng must provide a callable standard_normal method")
     target_rms = _validate_finite(rms, "rms", min_val=0.0)
@@ -112,9 +125,12 @@ async def run_probe(
     user_clip: str | Path = DEFAULT_USER_CLIP,
 ) -> dict:
     if mode is None:
-        guard_mode = (os.environ.get("VS_GUARD") or "").strip() or "onetap"
+        raw_env = os.environ.get("VS_GUARD")
+        if raw_env is not None and _has_control_chars(raw_env):
+            raise ValueError(f"unsupported VS_GUARD mode {raw_env!r}; expected one of {VALID_MODES}")
+        guard_mode = (raw_env or "").strip() or "onetap"
     else:
-        if not isinstance(mode, str):
+        if not isinstance(mode, str) or _has_control_chars(mode):
             raise ValueError(f"unsupported VS_GUARD mode {mode!r}; expected one of {VALID_MODES}")
         guard_mode = mode.strip()
     if guard_mode not in VALID_MODES:

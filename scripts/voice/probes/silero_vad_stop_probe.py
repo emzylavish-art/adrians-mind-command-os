@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import os
 import sys
 from pathlib import Path
 from typing import Iterable, Sequence
@@ -38,8 +39,21 @@ def _validate_finite(val: object, name: str, *, min_val: float | None = None, po
     return f
 
 
+def _has_control_chars(s: str) -> bool:
+    return any(ord(c) < 0x20 or ord(c) == 0x7F for c in s)
+
+
+def _validate_path(raw: object, name: str = "path") -> Path:
+    if not isinstance(raw, (str, os.PathLike)):
+        raise ValueError(f"{name} must be a path or str, got {type(raw).__name__}")
+    raw_s = os.fspath(raw)
+    if not isinstance(raw_s, str) or not raw_s.strip() or _has_control_chars(raw_s):
+        raise ValueError(f"{name} must be a non-empty str path without ASCII control characters")
+    return Path(raw_s)
+
+
 def _parse_trail_ms(raw: str) -> float:
-    if not isinstance(raw, str) or not raw.strip():
+    if not isinstance(raw, str) or not raw.strip() or _has_control_chars(raw):
         raise ValueError(f"trail_ms must be a non-negative finite number, got {raw!r}")
     try:
         val = float(raw.strip())
@@ -49,7 +63,7 @@ def _parse_trail_ms(raw: str) -> float:
 
 
 def _load_pcm24_to_16k(path: str | Path) -> np.ndarray:
-    p = Path(path)
+    p = _validate_path(path, "path")
     if not p.is_file():
         alt = ROOT / p
         if alt.is_file():

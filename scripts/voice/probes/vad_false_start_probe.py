@@ -8,6 +8,8 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import os
+import sys
 from pathlib import Path
 from typing import Iterable, Sequence
 
@@ -38,13 +40,26 @@ def _validate_finite(val: object, name: str, *, min_val: float | None = None, po
     return f
 
 
+def _has_control_chars(s: str) -> bool:
+    return any(ord(c) < 0x20 or ord(c) == 0x7F for c in s)
+
+
+def _validate_path(raw: object, name: str = "path") -> Path:
+    if not isinstance(raw, (str, os.PathLike)):
+        raise ValueError(f"{name} must be a path or str, got {type(raw).__name__}")
+    raw_s = os.fspath(raw)
+    if not isinstance(raw_s, str) or not raw_s.strip() or _has_control_chars(raw_s):
+        raise ValueError(f"{name} must be a non-empty str path without ASCII control characters")
+    return Path(raw_s)
+
+
 def _validate_1d_audio(x: object, name: str = "x") -> np.ndarray:
     raw = np.asarray(x)
     if raw.dtype == np.bool_:
         raise ValueError(f"{name} must be numeric audio, not bool")
     try:
         arr = raw.astype(np.float64, copy=False)
-    except (TypeError, ValueError) as e:
+    except (TypeError, ValueError, OverflowError) as e:
         raise ValueError(f"{name} must be a numeric 1D array") from e
     if arr.ndim != 1 or arr.size == 0 or not np.all(np.isfinite(arr)):
         raise ValueError(f"{name} must be a non-empty 1D array of finite samples")
@@ -52,7 +67,7 @@ def _validate_1d_audio(x: object, name: str = "x") -> np.ndarray:
 
 
 def load24(path: str | Path) -> np.ndarray:
-    p = Path(path)
+    p = _validate_path(path, "path")
     if not p.is_file():
         alt = ROOT / p
         if alt.is_file():
@@ -82,8 +97,8 @@ def scale(x: np.ndarray, rms: float) -> np.ndarray:
 
 
 def pink(n: int, rng: np.random.Generator) -> np.ndarray:
-    if isinstance(n, bool) or not isinstance(n, int) or n <= 0:
-        raise ValueError(f"n must be a positive int, got {n!r}")
+    if isinstance(n, bool) or not isinstance(n, int) or n <= 0 or n > sys.maxsize:
+        raise ValueError(f"n must be a positive int <= {sys.maxsize}, got {n!r}")
     if not callable(getattr(rng, "standard_normal", None)):
         raise ValueError("rng must provide a callable standard_normal method")
     w = np.fft.rfft(rng.standard_normal(n))

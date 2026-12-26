@@ -6111,3 +6111,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_echo_probes.py`: **12 passed** (0 failures, 1.79s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 489.6 ms, `pipecat_ws`: 11.5 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 71.3 ms).
 - **Honest scope note**: Cycle 736 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 59.2% < 90%; not pushed).
+
+### Cycle 737 — Harden Standalone VAD Probes Int Bounds, Path/Control-Char & Float64 Overflow Guards (2026-12-26)
+- **Changes**:
+  - `scripts/voice/probes/vad_echo_guard_probe.py`:
+    - Added `_has_control_chars()` and `_validate_path()` to harden `load24()`, rejecting non-`str`/`os.PathLike` inputs, `bytes` paths, empty/whitespace paths, and ASCII control characters / NUL.
+    - Caught `OverflowError` alongside `(TypeError, ValueError)` on `.astype(np.float64)` in `_validate_1d_audio()` so huge-int object arrays raise `ValueError`.
+    - Bounded `pink(n, ...)` to `n <= sys.maxsize` and rejected ASCII control characters / NUL in both explicit `mode` and `VS_GUARD` environment values before stripping.
+  - `scripts/voice/probes/vad_false_start_probe.py`:
+    - Added `_has_control_chars()` and `_validate_path()` to harden `load24()`.
+    - Caught `OverflowError` on `.astype(np.float64)` in `_validate_1d_audio()` and bounded `pink(n, ...)` to `n <= sys.maxsize`.
+  - `scripts/voice/probes/silero_vad_stop_probe.py`:
+    - Added `_has_control_chars()` and `_validate_path()` to harden `_load_pcm24_to_16k()`, and rejected ASCII control characters / NUL in `_parse_trail_ms()`.
+  - Audited `network_latency_probe.py`, `stt_probe.py`, `tts_probe.py`, and `_common.py` (confirmed existing control-char, URL, finite-number, strict HTTP status, and `Mapping` guards are intact).
+  - Unit tests: Added `test_cycle737_standalone_vad_probes_maxsize_path_and_control_char_guards` in `scripts/voice/probes/test_standalone_probes.py`.
+- **Tests & verification**:
+  - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_standalone_probes.py scripts/voice/probes/test_core_probes.py`: **40 passed** (0 failures).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 417.9 ms, `pipecat_ws`: 10.8 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 90.5 ms).
+- **Honest scope note**: Cycle 737 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 59.3% < 90%; not pushed).
