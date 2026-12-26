@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   MAX_AUDIO_DELTA_BASE64_CHARS,
+  MAX_CAPTURE_PCM_SAMPLES,
+  MAX_REALTIME_MESSAGE_CHARS,
+  MAX_REALTIME_TEXT_CHARS,
   REALTIME_ENDPOINT,
   RealtimeVoiceSession,
 } from "./realtime-session.ts";
@@ -1035,5 +1038,188 @@ describe("RealtimeVoiceSession", () => {
       if (prevCancelRaf) Object.defineProperty(globalThis, "cancelAnimationFrame", prevCancelRaf);
       else delete (globalThis as Record<string, unknown>).cancelAnimationFrame;
     }
+  });
+
+  it("drops oversized WS JSON frames, hostile event.data getters, and caps transcript/partial/error lengths (cycle 749)", async () => {
+    let ws!: FakeSocket;
+    const errors: string[] = [];
+    const partials: string[] = [];
+    const transcripts: string[] = [];
+    const session = new RealtimeVoiceSession(
+      {
+        onError: (m) => errors.push(m),
+        onPartialTranscript: (t) => partials.push(t),
+        onTranscript: (t) => transcripts.push(t),
+      },
+      new SharedAudioOutput(),
+      () => {
+        ws = new FakeSocket();
+        queueMicrotask(() => ws.openNow());
+        return ws;
+      },
+    );
+    await session.connect("ephemeral-test");
+
+    // Hostile event.data getter must not throw
+    const hostileEvent = {};
+    Object.defineProperty(hostileEvent, "data", {
+      get() {
+        throw new Error("hostile data getter");
+      },
+    });
+    for (const listener of ws.listeners.get("message") ?? []) {
+      listener(hostileEvent as MessageEvent);
+    }
+
+    // Oversized raw frame (> MAX_REALTIME_MESSAGE_CHARS) must be dropped before JSON.parse
+    const hugeFrame = JSON.stringify({
+      type: "conversation.item.input_audio_transcription.completed",
+      transcript: "x".repeat(MAX_REALTIME_MESSAGE_CHARS + 100),
+    });
+    ws.emitRaw(hugeFrame);
+    assert.equal(transcripts.length, 0, "oversized frame must be dropped");
+
+    // Long transcript / partial / error within frame limit are bounded to MAX_REALTIME_TEXT_CHARS
+    const longText = "a".repeat(MAX_REALTIME_TEXT_CHARS + 500);
+    ws.emitMessage({ type: "error", error: { message: longText } });
+    ws.emitMessage({ type: "conversation.item.input_audio_transcription.delta", delta: longText });
+    ws.emitMessage({ type: "conversation.item.input_audio_transcription.completed", transcript: longText });
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0]!.length, MAX_REALTIME_TEXT_CHARS);
+    assert.equal(partials.length, 2);
+    assert.equal(partials[0]!.length, MAX_REALTIME_TEXT_CHARS);
+    assert.equal(transcripts.length, 1);
+    assert.equal(transcripts[0]!.length, MAX_REALTIME_TEXT_CHARS);
+
+    session.close();
+  });
+
+  it("drops oversized capture PCM frames in onaudioprocess (cycle 749)", async () => {
+    const prevNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    const prevAudio = Object.getOwnPropertyDescriptor(globalThis, "AudioContext");
+    const prevRaf = Object.getOwnPropertyDescriptor(globalThis, "requestAnimationFrame");
+    const prevCancelRaf = Object.getOwnPropertyDescriptor(globalThis, "cancelAnimationFrame");
+
+    let audioCb: ((ev: { inputBuffer: { getChannelData: (ch: number) => Float32Array } }) => void) | null = null;
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: {
+        mediaDevices: {
+          getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }),
+        },
+      },
+    });
+    Object.defineProperty(globalThis, "AudioContext", {
+      configurable: true,
+      value: class {
+        state = "running";
+        destination = {};
+        createMediaStreamSource() {
+          return { connect() {}, disconnect() {} };
+        }
+        createAnalyser() {
+          return { fftSize: 2048, disconnect() {}, getByteTimeDomainData() {} };
+        }
+        createScriptProcessor() {
+          return {
+            set onaudioprocess(fn: typeof audioCb) {
+              audioCb = fn;
+            },
+            connect() {},
+            disconnect() {},
+          };
+        }
+        close() {
+          return Promise.resolve();
+        }
+      },
+    });
+    Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: () => 0 });
+    Object.defineProperty(globalThis, "cancelAnimationFrame", { configurable: true, value: () => {} });
+
+    try {
+      let ws!: FakeSocket;
+      const session = new RealtimeVoiceSession(
+        {},
+        new SharedAudioOutput(),
+        () => {
+          ws = new FakeSocket();
+          queueMicrotask(() => ws.openNow());
+          return ws;
+        },
+      );
+      await session.connect("ephemeral-test");
+      await session.startCapture();
+      const before = ws.sent.length;
+      audioCb!({ inputBuffer: { getChannelData: () => new Float32Array(MAX_CAPTURE_PCM_SAMPLES + 1) } });
+      assert.equal(ws.sent.length, before, "oversized capture buffer must be dropped");
+      audioCb!({ inputBuffer: { getChannelData: () => new Float32Array(128) } });
+      assert.equal(ws.sent.length, before + 1, "normal capture buffer must still append");
+      session.close();
+    } finally {
+      if (prevNav) Object.defineProperty(globalThis, "navigator", prevNav);
+      else delete (globalThis as Record<string, unknown>).navigator;
+      if (prevAudio) Object.defineProperty(globalThis, "AudioContext", prevAudio);
+      else delete (globalThis as Record<string, unknown>).AudioContext;
+      if (prevRaf) Object.defineProperty(globalThis, "requestAnimationFrame", prevRaf);
+      else delete (globalThis as Record<string, unknown>).requestAnimationFrame;
+      if (prevCancelRaf) Object.defineProperty(globalThis, "cancelAnimationFrame", prevCancelRaf);
+      else delete (globalThis as Record<string, unknown>).cancelAnimationFrame;
+    }
+  });
+
+  it("close() preserves a re-entrant connect() started inside stopCapture() callbacks and guards stale onMessage playback (cycle 749)", async () => {
+    const sockets: FakeSocket[] = [];
+    const statuses: string[] = [];
+    let reconnected = false;
+    let playCalls = 0;
+    const output = new SharedAudioOutput();
+    output.playPcm16Base64 = () => {
+      playCalls++;
+      return Promise.resolve();
+    };
+
+    const session = new RealtimeVoiceSession(
+      {
+        onStatus: (s) => {
+          statuses.push(s);
+          if (s === "idle" && !reconnected) {
+            reconnected = true;
+            void session.connect("ephemeral-second");
+          }
+          if (s === "speaking" && sockets.length === 2) {
+            // Re-entrantly reconnect during audio delta on socket 2
+            void session.connect("ephemeral-third");
+          }
+        },
+      },
+      output,
+      () => {
+        const ws = new FakeSocket();
+        sockets.push(ws);
+        queueMicrotask(() => ws.openNow());
+        return ws;
+      },
+    );
+
+    await session.connect("ephemeral-first");
+    session.close();
+    // Allow microtask for second socket open
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(sockets.length, 2, "re-entrant connect() from close() -> stopCapture() must create socket 2");
+    assert.equal(session.isOpen, true, "close() must not clobber re-entrantly connected session");
+    assert.ok(
+      sockets[0]!.sent.some((line) => line.includes("response.cancel")),
+      "close() must still send response.cancel on the old socket before closing it",
+    );
+    assert.notEqual(statuses[statuses.length - 1], "closed", "stale close() must not emit closed over new session");
+
+    // Now emit audio delta on socket 2 where onStatus('speaking') re-entrantly starts socket 3
+    sockets[1]!.emitMessage({ type: "response.output_audio.delta", delta: "AAAA" });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(sockets.length, 3);
+    assert.equal(playCalls, 0, "stale audio delta must not play after re-entrant reconnect in onStatus('speaking')");
+
+    session.close();
   });
 });

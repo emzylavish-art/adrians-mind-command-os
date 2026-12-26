@@ -6323,3 +6323,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --experimental-strip-types --test src/lib/mind/voice/audio-output.test.ts src/lib/mind/voice-live/mic-probe.test.ts src/lib/mind/voice-live/connect-timeout.test.ts src/lib/mind/voice-live/use-live-voice-session.test.ts`: **41 passed** (0 failures, 705.2 ms).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 469.9 ms, `pipecat_ws`: 12.1 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 97.0 ms).
 - **Honest scope note**: Cycle 748 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 61.7% < 90%; not pushed).
+
+### Cycle 749 — Harden RealtimeVoiceSession Frame/Text/PCM Bounds & Re-entrancy Guards (`realtime-session.ts`) (2026-12-26)
+- **Changes**:
+  - `src/lib/mind/voice/realtime-session.ts`:
+    - Exported `MAX_REALTIME_MESSAGE_CHARS = 2_200_000`, `MAX_REALTIME_TEXT_CHARS = 16_384`, and `MAX_CAPTURE_PCM_SAMPLES = 65_536`.
+    - Hardened `onMessage()` to wrap `event.data` reads in `try/catch`, drop oversized WebSocket JSON frames (`> MAX_REALTIME_MESSAGE_CHARS`) before `JSON.parse()`, cap incoming `error.message` / partial / final transcript strings to `MAX_REALTIME_TEXT_CHARS` without splitting UTF-16 surrogate pairs, and pass `msgToken` so stale message callbacks cannot play audio or overwrite status after a re-entrant `close()` / `connect()`.
+    - Bounded `onaudioprocess` in `startCapture()` to drop oversized capture PCM buffers (`> MAX_CAPTURE_PCM_SAMPLES`) before `floatTo16BitPCM()` / `bufferToBase64()`.
+    - Hardened `stopCapture()` with `myStopToken` so re-entrant `startCapture()` inside `interruptPlayback()` or `onLevel(0)` is not clobbered by stale `onLevel(0)` / `onStatus("idle")` callbacks.
+    - Hardened `close()` to snapshot/clear socket state (`ws`, `open`, `detachSocketListeners`, `pendingConnectReject`), send `response.cancel`, and close the old socket before calling `stopCapture()`, guarding final `onStatus("closed")` with `closeToken` so a re-entrant `connect()` inside `stopCapture()` callbacks is preserved.
+  - **Audit note**: Audited `src/lib/mind/voice/voice-input.ts` and `src/lib/mind/voice/stt.ts` — both already enforce single-read hostile-getter guards, frozen result snapshots, payload size limits, control/bidi/CRLF sanitization, body cancellation, and `AbortSignal` cleanup; their suites remained green.
+  - **Tests**: Added Cycle 749 regression tests in `src/lib/mind/voice/realtime-session.test.ts`.
+- **Tests & verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice/realtime-session.test.ts src/lib/mind/voice/voice-input.test.ts src/lib/mind/voice/stt.test.ts`: **43 passed** (0 failures, 181.9 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 459.8 ms, `pipecat_ws`: 12.0 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 68.2 ms).
+- **Honest scope note**: Cycle 749 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 61.9% < 90%; not pushed).

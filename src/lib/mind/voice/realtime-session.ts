@@ -7,6 +7,12 @@ export const REALTIME_MODEL = "grok-voice-latest";
 export const REALTIME_SAMPLE_RATE = 24000;
 /** ~1.5 MB PCM16 (~31 s at 24 kHz); prevents memory spikes on hostile/corrupt frames. */
 export const MAX_AUDIO_DELTA_BASE64_CHARS = 2_000_000;
+/** Hard cap on raw WebSocket JSON frame length before JSON.parse(). */
+export const MAX_REALTIME_MESSAGE_CHARS = 2_200_000;
+/** Hard cap on incoming transcript / partial / error strings forwarded to UI handlers. */
+export const MAX_REALTIME_TEXT_CHARS = 16_384;
+/** Hard cap on mic capture Float32Array samples per AudioProcessingEvent (~2.73 s at 24 kHz). */
+export const MAX_CAPTURE_PCM_SAMPLES = 65_536;
 
 export type RealtimeHandlers = {
   onTranscript?: (text: string) => void;
@@ -115,6 +121,15 @@ function bufferToBase64(buffer: ArrayBuffer): string {
     return btoa(binary);
   }
   return Buffer.from(bytes).toString("base64");
+}
+
+function sliceTextSafe(text: string, max: number): string {
+  if (max <= 0) return "";
+  if (text.length <= max) return text;
+  let end = max;
+  const code = text.charCodeAt(end - 1);
+  if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+  return text.slice(0, end);
 }
 
 function safeScheduleRaf(cb: () => void): number {
@@ -327,7 +342,7 @@ export class RealtimeVoiceSession {
       };
       const onMessageEvent = (event: MessageEvent | Event) => {
         if (this.ws !== ws || this.connectToken !== myToken) return;
-        this.onMessage(event as MessageEvent);
+        this.onMessage(event as MessageEvent, myToken);
       };
       const onCloseEvent = () => {
         if (!settled) {
@@ -381,9 +396,14 @@ export class RealtimeVoiceSession {
     }
   }
 
-  private onMessage(event: MessageEvent) {
-    const raw = event && typeof event.data === "string" ? event.data : null;
-    if (!raw) return;
+  private onMessage(event: MessageEvent, msgToken: number) {
+    let raw: unknown;
+    try {
+      raw = event ? event.data : null;
+    } catch {
+      return;
+    }
+    if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_REALTIME_MESSAGE_CHARS) return;
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
@@ -404,15 +424,16 @@ export class RealtimeVoiceSession {
       const errObj = msg.error && typeof msg.error === "object" ? (msg.error as { message?: unknown }) : null;
       const errMsg =
         errObj && typeof errObj.message === "string" && errObj.message.trim()
-          ? errObj.message.trim()
+          ? sliceTextSafe(errObj.message.trim(), MAX_REALTIME_TEXT_CHARS)
           : "Voice realtime error.";
       safeCall(() => this.handlers.onError?.(errMsg));
       return;
     }
     if (type === "input_audio_buffer.speech_started") {
       this.interruptPlayback();
+      if (this.connectToken !== msgToken || !this.open) return;
       safeCall(() => this.handlers.onSpeechStarted?.());
-      if (this.open) safeCall(() => this.handlers.onStatus?.("listening"));
+      if (this.connectToken === msgToken && this.open) safeCall(() => this.handlers.onStatus?.("listening"));
       return;
     }
     if (
@@ -426,18 +447,20 @@ export class RealtimeVoiceSession {
           : typeof msg.transcript === "string"
             ? msg.transcript
             : "";
-      const partial = rawPartial.trim();
+      const partial = sliceTextSafe(rawPartial.trim(), MAX_REALTIME_TEXT_CHARS);
       if (partial) safeCall(() => this.handlers.onPartialTranscript?.(partial));
       return;
     }
     if (type === "conversation.item.input_audio_transcription.completed") {
-      const text = typeof msg.transcript === "string" ? msg.transcript.trim() : "";
+      const text =
+        typeof msg.transcript === "string" ? sliceTextSafe(msg.transcript.trim(), MAX_REALTIME_TEXT_CHARS) : "";
       if (text) {
         this.pendingTranscript = text;
         // Final replaces any interim partial in the UI.
         safeCall(() => this.handlers.onPartialTranscript?.(text));
+        if (this.connectToken !== msgToken || !this.open) return;
         safeCall(() => this.handlers.onTranscript?.(text));
-        if (this.open) safeCall(() => this.handlers.onStatus?.("processing"));
+        if (this.connectToken === msgToken && this.open) safeCall(() => this.handlers.onStatus?.("processing"));
       }
       return;
     }
@@ -445,7 +468,7 @@ export class RealtimeVoiceSession {
       const delta = typeof msg.delta === "string" ? msg.delta.trim() : "";
       if (delta && delta.length <= MAX_AUDIO_DELTA_BASE64_CHARS) {
         safeCall(() => this.handlers.onStatus?.("speaking"));
-        if (!this.open) return;
+        if (this.connectToken !== msgToken || !this.open) return;
         try {
           const res = this.output.playPcm16Base64(delta, { sampleRate: REALTIME_SAMPLE_RATE });
           if (res && typeof (res as Promise<unknown>).catch === "function") {
@@ -463,11 +486,15 @@ export class RealtimeVoiceSession {
       } catch {
         /* ignore local interrupt errors on server cancel */
       }
-      if (this.open) safeCall(() => this.handlers.onStatus?.(this.capturing ? "listening" : "idle"));
+      if (this.connectToken === msgToken && this.open) {
+        safeCall(() => this.handlers.onStatus?.(this.capturing ? "listening" : "idle"));
+      }
       return;
     }
     if (type === "response.done") {
-      if (this.open) safeCall(() => this.handlers.onStatus?.(this.capturing ? "listening" : "idle"));
+      if (this.connectToken === msgToken && this.open) {
+        safeCall(() => this.handlers.onStatus?.(this.capturing ? "listening" : "idle"));
+      }
     }
   }
 
@@ -538,7 +565,7 @@ export class RealtimeVoiceSession {
         } catch {
           return;
         }
-        if (!input || input.length === 0) return;
+        if (!input || input.length === 0 || input.length > MAX_CAPTURE_PCM_SAMPLES) return;
         const pcm = floatTo16BitPCM(input);
         this.send({ type: "input_audio_buffer.append", audio: bufferToBase64(pcm) });
       };
@@ -604,7 +631,7 @@ export class RealtimeVoiceSession {
   }
 
   stopCapture() {
-    this.captureToken++;
+    const myStopToken = ++this.captureToken;
     this.startingCapture = false;
     this.capturing = false;
     if (this.levelRaf && typeof cancelAnimationFrame === "function") {
@@ -638,8 +665,8 @@ export class RealtimeVoiceSession {
     this.audioCtx = null;
     safeCloseAudioContext(audioCtx);
     this.interruptPlayback();
-    safeCall(() => this.handlers.onLevel?.(0));
-    safeCall(() => this.handlers.onStatus?.("idle"));
+    if (this.captureToken === myStopToken) safeCall(() => this.handlers.onLevel?.(0));
+    if (this.captureToken === myStopToken) safeCall(() => this.handlers.onStatus?.("idle"));
   }
 
   /** Speak assistant text through the shared realtime → SharedAudioOutput path. */
@@ -663,22 +690,31 @@ export class RealtimeVoiceSession {
 
   close() {
     this.intentionalClose = true;
-    this.connectToken++;
+    const closeToken = ++this.connectToken;
     const rejectPending = this.pendingConnectReject;
     this.pendingConnectReject = null;
-    this.stopCapture();
     const detach = this.detachSocketListeners;
     this.detachSocketListeners = null;
-    detach?.();
     const ws = this.ws;
     this.ws = null;
     this.open = false;
+    detach?.();
+    if (ws && ws.readyState === 1) {
+      try {
+        ws.send(JSON.stringify({ type: "response.cancel" }));
+      } catch {
+        /* ignore closing/closed socket send races */
+      }
+    }
     try {
       ws?.close();
     } catch {
       /* ignore */
     }
+    this.stopCapture();
     rejectPending?.(new Error("Voice realtime session closed."));
-    safeCall(() => this.handlers.onStatus?.("closed"));
+    if (this.connectToken === closeToken) {
+      safeCall(() => this.handlers.onStatus?.("closed"));
+    }
   }
 }
