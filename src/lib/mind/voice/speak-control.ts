@@ -39,7 +39,7 @@ export function interruptMessageSpeak(input: {
 }
 
 export function shouldIgnoreSpeakResult(generation: number, activeGeneration: number, aborted: boolean): boolean {
-  if (aborted) return true;
+  if (aborted !== false) return true;
   if (!Number.isSafeInteger(generation) || !Number.isSafeInteger(activeGeneration)) return true;
   if (generation < 0 || activeGeneration < 0) return true;
   return generation !== activeGeneration;

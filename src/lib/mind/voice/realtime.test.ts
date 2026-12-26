@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { browserWsProtocols, mintRealtimeClientSecret, realtimeWsUrl, transcribeWithXai } from "./realtime.ts";
+import { browserWsProtocols, MAX_REALTIME_API_KEY_CHARS, MAX_REALTIME_MODEL_CHARS, MAX_REALTIME_SECRET_CHARS, mintRealtimeClientSecret, realtimeWsUrl, transcribeWithXai } from "./realtime.ts";
+import { MAX_VOICE_TRANSCRIPT_CHARS } from "./limits.ts";
 
 describe("realtime voice helpers", () => {
   it("refuses to mint a client secret without XAI_API_KEY or with whitespace-only key", async () => {
@@ -318,5 +319,88 @@ describe("realtime voice helpers", () => {
     assert.equal(bytesReads, 1);
     assert.equal(textReads, 1);
     if (sttRes.ok) assert.equal(sttRes.text, "hello world");
+  });
+
+  it("bounds apiKey, model, secret, and STT transcript sizes and requires boolean response.ok (cycle 757)", async () => {
+    // Oversized model falls back to default
+    const hugeModel = "m".repeat(MAX_REALTIME_MODEL_CHARS + 1);
+    assert.equal(realtimeWsUrl(hugeModel), "wss://api.x.ai/v1/realtime?model=grok-voice-latest");
+
+    // Oversized ephemeral value rejected
+    assert.deepEqual(browserWsProtocols("s".repeat(MAX_REALTIME_SECRET_CHARS + 1)), []);
+
+    // Oversized API key rejected before fetch
+    let called = 0;
+    const countingFetch = (async () => {
+      called += 1;
+      return { ok: true, status: 200, async json() { return { value: "ok", text: "ok" }; } } as unknown as Response;
+    }) as typeof fetch;
+
+    const oversizedKeyMint = await mintRealtimeClientSecret({
+      apiKey: "k".repeat(MAX_REALTIME_API_KEY_CHARS + 1),
+      fetch: countingFetch,
+    });
+    assert.equal(oversizedKeyMint.ok, false);
+    const oversizedKeyStt = await transcribeWithXai({
+      apiKey: "k".repeat(MAX_REALTIME_API_KEY_CHARS + 1),
+      bytes: new Uint8Array([1, 2]).buffer,
+      fetch: countingFetch,
+    });
+    assert.equal(oversizedKeyStt.ok, false);
+    assert.equal(called, 0);
+
+    // Non-boolean truthy response.ok rejected for both mint and STT
+    const truthyOkMint = await mintRealtimeClientSecret({
+      apiKey: "test-key",
+      fetch: (async () =>
+        ({
+          ok: "yes",
+          status: 200,
+          async json() { return { value: "tok-1" }; },
+        }) as unknown as Response) as typeof fetch,
+    });
+    assert.equal(truthyOkMint.ok, false);
+
+    const truthyOkStt = await transcribeWithXai({
+      apiKey: "test-key",
+      bytes: new Uint8Array([1, 2]).buffer,
+      fetch: (async () =>
+        ({
+          ok: 1,
+          status: 200,
+          async json() { return { text: "hello" }; },
+        }) as unknown as Response) as typeof fetch,
+    });
+    assert.equal(truthyOkStt.ok, false);
+
+    // Oversized secret token in mint payload rejected
+    const hugeSecretMint = await mintRealtimeClientSecret({
+      apiKey: "test-key",
+      fetch: (async () =>
+        ({
+          ok: true,
+          status: 200,
+          async json() { return { value: "x".repeat(MAX_REALTIME_SECRET_CHARS + 1) }; },
+        }) as unknown as Response) as typeof fetch,
+    });
+    assert.equal(hugeSecretMint.ok, false);
+
+    // Oversized STT transcript clamped to MAX_VOICE_TRANSCRIPT_CHARS without splitting surrogate pairs
+    const emojiTail = "a".repeat(MAX_VOICE_TRANSCRIPT_CHARS - 1) + "\u{1F600}" + "b".repeat(500);
+    const clampedStt = await transcribeWithXai({
+      apiKey: "test-key",
+      bytes: new Uint8Array([1, 2]).buffer,
+      fetch: (async () =>
+        ({
+          ok: true,
+          status: 200,
+          async json() { return { text: emojiTail }; },
+        }) as unknown as Response) as typeof fetch,
+    });
+    assert.equal(clampedStt.ok, true);
+    if (clampedStt.ok) {
+      assert.equal(clampedStt.text.length, MAX_VOICE_TRANSCRIPT_CHARS - 1);
+      assert.equal(clampedStt.text, "a".repeat(MAX_VOICE_TRANSCRIPT_CHARS - 1));
+    }
   });
 });

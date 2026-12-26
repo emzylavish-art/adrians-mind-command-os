@@ -6463,3 +6463,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 586.9 ms, `pipecat_ws`: 11.7 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 821.0 ms).
 - **Honest scope note**: Cycle 756 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 62.9% < 90%; not pushed).
 
+### Cycle 757 (20261226T164504Z) — Harden `realtime.ts` Bounds / Strict `response.ok` & `speak-control.ts` Boolean Guard
+- **Changes**:
+  - `src/lib/mind/voice/realtime.ts`:
+    - Exported `MAX_REALTIME_API_KEY_CHARS = 4_096`, `MAX_REALTIME_SECRET_CHARS = 4_096`, and `MAX_REALTIME_MODEL_CHARS = 128`.
+    - Rejected oversized `apiKey`, `model` (falls back to default), `ephemeralValue`, and minted `payload.value` tokens before trimming/regex scanning.
+    - Bounded `transcribeWithXai` raw `payload.text` to `MAX_RAW_VOICE_TRANSCRIPT_CHARS` (65,536) before `stripControlChars()` and clamped output to `MAX_VOICE_TRANSCRIPT_CHARS` (4,000) via `clampWithoutSplitSurrogate()`.
+    - Tightened HTTP success checks in `mintRealtimeClientSecret` and `transcribeWithXai` to `responseOk !== true`.
+  - `src/lib/mind/voice/speak-control.ts`:
+    - Tightened `shouldIgnoreSpeakResult` to fail closed on non-boolean `aborted` values (`aborted !== false`).
+  - **Audit note**: Audited `src/lib/mind/voice/listen-guard.ts` — already enforces `Object.freeze()`, strict boolean `active === true`, safe-integer generation bounds/rollover, and `typeof mode !== "string"` guards; all 6 tests passed.
+  - **Tests**: Added Cycle 757 regression tests in `src/lib/mind/voice/realtime.test.ts` and `src/lib/mind/voice/speak-control.test.ts`.
+- **Tests & verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice/listen-guard.test.ts src/lib/mind/voice/speak-control.test.ts src/lib/mind/voice/realtime.test.ts`: **22 passed** (0 failures, 217.7 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 854.2 ms, `pipecat_ws`: 25.3 ms, `whisper_loop`: 5.0 ms, `xai_realtime`: 0.6 ms, `whisper_loop_fast`: 226.2 ms).
+- **Honest scope note**: Cycle 757 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 63% < 90%; not pushed).

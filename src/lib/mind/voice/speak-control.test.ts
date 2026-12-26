@@ -103,4 +103,12 @@ describe("speak cutoff control", () => {
     assert.equal(shouldIgnoreSpeakResult(Number.MAX_SAFE_INTEGER + 1, Number.MAX_SAFE_INTEGER + 1, false), true);
     assert.equal(shouldIgnoreSpeakResult(Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, false), false);
   });
+
+  it("fails closed on non-boolean aborted values (Cycle 757)", () => {
+    assert.equal(shouldIgnoreSpeakResult(1, 1, undefined as unknown as boolean), true);
+    assert.equal(shouldIgnoreSpeakResult(1, 1, null as unknown as boolean), true);
+    assert.equal(shouldIgnoreSpeakResult(1, 1, 0 as unknown as boolean), true);
+    assert.equal(shouldIgnoreSpeakResult(1, 1, "" as unknown as boolean), true);
+    assert.equal(shouldIgnoreSpeakResult(1, 1, "false" as unknown as boolean), true);
+  });
 });

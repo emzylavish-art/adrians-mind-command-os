@@ -1,6 +1,6 @@
 /** Server-side helpers for xAI realtime ephemeral client secrets. Docs: POST /v1/realtime/client_secrets with XAI_API_KEY. */
 
-import { stripControlChars } from "./limits.ts";
+import { clampWithoutSplitSurrogate, MAX_RAW_VOICE_TRANSCRIPT_CHARS, MAX_VOICE_TRANSCRIPT_CHARS, stripControlChars } from "./limits.ts";
 import { createRequestSignal } from "./request-signal.ts";
 import { MAX_AUDIO_DECODED_BYTES, sanitizeAudioFilename } from "./voice-input.ts";
 
@@ -11,6 +11,9 @@ const MAX_EXPIRES_SECONDS = 3600;
 const DEFAULT_SECRET_TIMEOUT_MS = 15_000;
 const DEFAULT_STT_TIMEOUT_MS = 30_000;
 const MAX_TIMEOUT_MS = 120_000;
+export const MAX_REALTIME_API_KEY_CHARS = 4_096;
+export const MAX_REALTIME_SECRET_CHARS = 4_096;
+export const MAX_REALTIME_MODEL_CHARS = 128;
 const INVALID_HEADER_KEY_RE = /[\u0000-\u0020\u007F-\uFFFF]/;
 const INVALID_WS_TOKEN_RE = /[\u0000-\u001F\u007F-\uFFFF\s,]/;
 
@@ -36,7 +39,7 @@ function freezeResult<T extends object>(result: T): T {
 }
 
 function normalizeApiKey(raw: string | undefined): string {
-  if (typeof raw !== "string") return "";
+  if (typeof raw !== "string" || raw.length > MAX_REALTIME_API_KEY_CHARS) return "";
   const trimmed = raw.trim();
   if (!trimmed || INVALID_HEADER_KEY_RE.test(trimmed)) return "";
   return trimmed;
@@ -71,12 +74,16 @@ function safeCancelBody(response: Response | null | undefined): void {
 }
 
 export function realtimeWsUrl(model = DEFAULT_REALTIME_MODEL): string {
-  const normalized = typeof model === "string" ? stripControlChars(model).trim() : "";
+  const normalized =
+    typeof model === "string" && model.length <= MAX_REALTIME_MODEL_CHARS
+      ? stripControlChars(model).trim()
+      : "";
   return `wss://api.x.ai/v1/realtime?model=${encodeURIComponent(normalized || DEFAULT_REALTIME_MODEL)}`;
 }
 
 export function browserWsProtocols(ephemeralValue: string): string[] {
-  const normalized = typeof ephemeralValue === "string" ? stripControlChars(ephemeralValue).trim() : "";
+  if (typeof ephemeralValue !== "string" || ephemeralValue.length > MAX_REALTIME_SECRET_CHARS) return [];
+  const normalized = stripControlChars(ephemeralValue).trim();
   if (!normalized || INVALID_WS_TOKEN_RE.test(normalized)) return [];
   return [`xai-client-secret.${normalized}`];
 }
@@ -131,7 +138,7 @@ export async function mintRealtimeClientSecret(input: {
     }
     const responseOk = response.ok;
     const responseStatus = response.status;
-    if (!responseOk) {
+    if (responseOk !== true) {
       safeCancelBody(response);
       return freezeResult({
         ok: false,
@@ -151,7 +158,10 @@ export async function mintRealtimeClientSecret(input: {
       return freezeResult({ ok: false, error: "The realtime client-secret response had no value. Live voice is not connected." });
     }
     const rawValue = safeReadProp<unknown>(payload, "value");
-    const value = typeof rawValue === "string" ? stripControlChars(rawValue).trim() : "";
+    const value =
+      typeof rawValue === "string" && rawValue.length <= MAX_REALTIME_SECRET_CHARS
+        ? stripControlChars(rawValue).trim()
+        : "";
     if (!value || INVALID_WS_TOKEN_RE.test(value)) {
       return freezeResult({ ok: false, error: "The realtime client-secret response had no value. Live voice is not connected." });
     }
@@ -231,7 +241,7 @@ export async function transcribeWithXai(input: {
     }
     const responseOk = response.ok;
     const responseStatus = response.status;
-    if (!responseOk) {
+    if (responseOk !== true) {
       safeCancelBody(response);
       return freezeResult({ ok: false, error: `Provider STT returned ${formatHttpStatus(responseStatus)}. Nothing was transcribed.` });
     }
@@ -248,7 +258,10 @@ export async function transcribeWithXai(input: {
       return freezeResult({ ok: false, error: "Provider STT returned no text. Nothing was put in the composer." });
     }
     const rawText = safeReadProp<unknown>(payload, "text");
-    const text = typeof rawText === "string" ? stripControlChars(rawText).trim() : "";
+    const boundedRawText =
+      typeof rawText === "string" ? clampWithoutSplitSurrogate(rawText, MAX_RAW_VOICE_TRANSCRIPT_CHARS) : "";
+    const cleanedText = boundedRawText ? stripControlChars(boundedRawText).trim() : "";
+    const text = cleanedText ? clampWithoutSplitSurrogate(cleanedText, MAX_VOICE_TRANSCRIPT_CHARS) : "";
     if (!text) return freezeResult({ ok: false, error: "Provider STT returned no text. Nothing was put in the composer." });
     return freezeResult({ ok: true, text });
   } catch {
