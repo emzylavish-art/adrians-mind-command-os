@@ -1205,9 +1205,13 @@ describe("LiveVoiceSession", () => {
       },
     );
     await s2.start();
-    (s2 as unknown as { playback: { playDeltaBase64: (b: string) => Promise<void>; interrupt: () => void; isPlaying: boolean; speaker: { dispose: () => void } } }).playback.playDeltaBase64 = () => {
-      playCalls += 1;
-      return Promise.resolve();
+    const origPb2 = (s2 as unknown as { playback: { interrupt: () => void; isPlaying: boolean; speaker: { dispose: () => void } } }).playback;
+    (s2 as unknown as { playback: unknown }).playback = {
+      ...origPb2,
+      playDeltaBase64: () => {
+        playCalls += 1;
+        return Promise.resolve();
+      },
     };
     ws2!.emitMessage({ type: "response.output_audio.delta", delta: "AAAA" });
     assert.equal(s2.state.phase, "off");
@@ -1235,8 +1239,12 @@ describe("LiveVoiceSession", () => {
       },
     );
     await s3.start();
-    (s3 as unknown as { playback: { playDeltaBase64: () => Promise<void> } }).playback.playDeltaBase64 = () => {
-      throw new Error("sync audio decode error");
+    const origPb3 = (s3 as unknown as { playback: { interrupt: () => void; isPlaying: boolean; speaker: { dispose: () => void } } }).playback;
+    (s3 as unknown as { playback: unknown }).playback = {
+      ...origPb3,
+      playDeltaBase64: () => {
+        throw new Error("sync audio decode error");
+      },
     };
     assert.doesNotThrow(() => {
       ws3!.emitMessage({ type: "response.output_audio.delta", delta: "AAAA" });
@@ -1292,9 +1300,13 @@ describe("LiveVoiceSession", () => {
       },
     );
     await s5.start();
-    (s5 as unknown as { playback: { playDeltaBase64: () => Promise<void> } }).playback.playDeltaBase64 = () => {
-      orchPlayCalls += 1;
-      return Promise.resolve();
+    const origPb5 = (s5 as unknown as { playback: { interrupt: () => void; isPlaying: boolean; speaker: { dispose: () => void } } }).playback;
+    (s5 as unknown as { playback: unknown }).playback = {
+      ...origPb5,
+      playDeltaBase64: () => {
+        orchPlayCalls += 1;
+        return Promise.resolve();
+      },
     };
     ws5!.emitMessage({
       type: "conversation.item.input_audio_transcription.completed",
@@ -1309,6 +1321,142 @@ describe("LiveVoiceSession", () => {
     ws5!.emitMessage({ type: "response.output_audio.delta", delta: "BBBB" });
     assert.equal(orchPlayCalls, 1, "forced orchestrator audio must play after speakForce()");
     s5.end();
+    setLiveVoiceOccupied(false);
+  });
+
+  it("hardens hostile/flipping deps, throwing handlers, hostile playback, bounded payloads, and frozen snapshots (cycle 711)", async () => {
+    setLiveVoiceOccupied(false);
+
+    // 1. Frozen state + attachImageContext snapshots and isolated throwing consumer handlers.
+    let ws1: FakeSocket | undefined;
+    let stateCalls = 0;
+    const hostileHandlers = {
+      get onState() {
+        stateCalls += 1;
+        if (stateCalls === 2) throw new Error("hostile onState getter");
+        return () => {
+          throw new Error("consumer onState exploded");
+        };
+      },
+      onUserTranscript: () => {
+        throw new Error("consumer onUserTranscript exploded");
+      },
+      onAssistantTranscript: () => {
+        throw new Error("consumer onAssistantTranscript exploded");
+      },
+      onError: () => {
+        throw new Error("consumer onError exploded");
+      },
+      onNotice: () => {
+        throw new Error("consumer onNotice exploded");
+      },
+    };
+
+    let modeReads = 0;
+    let voiceReads = 0;
+    let playCalls = 0;
+    const hostilePlayback = {
+      get isPlaying(): boolean {
+        throw new Error("hostile isPlaying");
+      },
+      get interrupt() {
+        return () => {
+          throw new Error("hostile interrupt");
+        };
+      },
+      playDeltaBase64: () => {
+        playCalls += 1;
+        return Promise.resolve();
+      },
+      speaker: {
+        dispose: () => {
+          throw new Error("hostile dispose");
+        },
+      },
+    };
+
+    const deps1 = {
+      mintSecret: async () => ({ ok: true as const, value: "ek_711_ok", expiresAt: Date.now() + 60_000 }),
+      probeMic: okProbe,
+      skipMic: true,
+      playback: hostilePlayback as unknown as import("./playback.ts").LivePlayback,
+      get isOverlayMicOpen() {
+        return () => {
+          throw new Error("hostile overlay check");
+        };
+      },
+      get getMode() {
+        modeReads += 1;
+        if (modeReads % 2 === 0) throw new Error("flipping getMode");
+        return () => "direct" as const;
+      },
+      get getVoiceId() {
+        voiceReads += 1;
+        if (voiceReads > 1) throw new Error("flipping getVoiceId");
+        return () => {
+          throw new Error("throwing getVoiceId");
+        };
+      },
+      socketFactory: () => {
+        ws1 = new FakeSocket();
+        queueMicrotask(() => ws1?.openNow());
+        return ws1;
+      },
+    };
+
+    const s1 = new LiveVoiceSession(hostileHandlers, deps1);
+    const snapBefore = s1.state;
+    assert.equal(Object.isFrozen(snapBefore), true, "session.state must return a frozen snapshot");
+    const imgNoCaption = s1.attachImageContext("AAAA", 123 as unknown as string);
+    assert.equal(Object.isFrozen(imgNoCaption), true, "attachImageContext must return a frozen snapshot");
+    assert.equal(imgNoCaption.captionSent, false);
+
+    await s1.start();
+    assert.equal(s1.state.phase, "listening");
+
+    // Oversized inbound JSON (> 1.5 MB) and oversized audio delta must be dropped safely.
+    assert.doesNotThrow(() => {
+      ws1!.emitMessage({ type: "response.output_audio.delta", delta: "A".repeat(1_400_000) });
+      ws1!.listeners.get("message")?.forEach((fn) => fn({ data: "X".repeat(1_600_000) } as MessageEvent));
+    });
+    assert.equal(playCalls, 0, "oversized audio delta / JSON must be dropped");
+
+    // Hostile event.data getter must not crash onMessage.
+    assert.doesNotThrow(() => {
+      const hostileEvent = {
+        get data() {
+          throw new Error("hostile event.data");
+        },
+      };
+      ws1!.listeners.get("message")?.forEach((fn) => fn(hostileEvent as unknown as MessageEvent));
+    });
+
+    // Valid audio delta + transcript + error with throwing handlers must not break state.
+    assert.doesNotThrow(() => {
+      ws1!.emitMessage({ type: "response.output_audio.delta", delta: "AAAA" });
+      ws1!.emitMessage({ type: "response.output_audio_transcript.done", transcript: "Hello" });
+      ws1!.emitMessage({ type: "error", error: { message: "E".repeat(2000) } });
+      s1.sendText("hi");
+      s1.end("done");
+    });
+    assert.equal(s1.state.phase, "off");
+
+    // 2. Oversized ephemeral token (> 4096 chars) is rejected cleanly.
+    const errors2: string[] = [];
+    const s2 = new LiveVoiceSession(
+      { onError: (m) => errors2.push(m) },
+      {
+        mintSecret: async () => ({ ok: true, value: "t".repeat(5000), expiresAt: Date.now() + 60_000 }),
+        probeMic: okProbe,
+        skipMic: true,
+        socketFactory: () => {
+          throw new Error("should not open socket for oversized token");
+        },
+      },
+    );
+    await s2.start();
+    assert.ok(errors2.some((e) => e.includes("malformed")));
+    s2.end();
     setLiveVoiceOccupied(false);
   });
 });
