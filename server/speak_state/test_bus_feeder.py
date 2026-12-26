@@ -633,3 +633,37 @@ def test_cycle723_feeder_nested_payload_isolation_and_queue_full_guard():
         feeder2.close()  # does not raise
 
     asyncio.run(run())
+
+
+def test_cycle740_feeder_accepts_readonly_mapping_events():
+    """Cycle 740: SpeakStateBusFeeder accepts read-only Mapping events and copies nested Mappings."""
+    import asyncio
+    from types import MappingProxyType
+    from bus_feeder import STOP
+
+    async def run():
+        seen: list[dict] = []
+
+        class Recorder:
+            async def handle_speak_event(self, ev):
+                seen.append(ev)
+                return False
+
+        feeder = SpeakStateBusFeeder(Recorder())
+        ro = MappingProxyType(
+            {"type": "vad.speech_end", "meta": MappingProxyType({"source": "mic"})}
+        )
+        assert feeder.publish(ro) is True
+        # Spoofed STOP inside a MappingProxyType is still rejected
+        assert feeder.publish(MappingProxyType({"type": STOP["type"]})) is False
+        assert feeder.dropped_malformed == 1
+
+        feeder.close()
+        await feeder.run()
+        assert len(seen) == 1
+        assert seen[0]["type"] == "vad.speech_end"
+        assert isinstance(seen[0], dict)
+        assert isinstance(seen[0]["meta"], dict)
+        assert seen[0]["meta"] == {"source": "mic"}
+
+    asyncio.run(run())

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+from collections.abc import Mapping
 from typing import Any, Callable, Optional
 
 from speak_state_bridge import PIPELINE_MODES, mode_event
@@ -27,7 +28,7 @@ _MAX_COPY_DEPTH = 16
 def _copy_payload(value: Any, depth: int = 0) -> Any:
     if depth >= _MAX_COPY_DEPTH:
         return value
-    if isinstance(value, dict):
+    if isinstance(value, Mapping):
         return {k: _copy_payload(v, depth + 1) for k, v in value.items()}
     if isinstance(value, list):
         return [_copy_payload(v, depth + 1) for v in value]
@@ -51,11 +52,11 @@ def _safe_close(obj: Any) -> None:
 
 
 class SpeakModeRouter:
-    def __init__(self, targets: dict[str, Any], mode: str,
+    def __init__(self, targets: Mapping[str, Any], mode: str,
                  emit: Callable[[dict[str, Any]], None] = lambda e: None,
                  send: Callable[[dict[str, Any]], None] = lambda m: None):
-        if not isinstance(targets, dict):
-            raise ValueError("targets must be a dict mapping pipeline.mode to target")
+        if not isinstance(targets, Mapping):
+            raise ValueError("targets must be a mapping from pipeline.mode to target")
         if not callable(emit):
             raise ValueError("emit must be callable")
         if not callable(send):
@@ -135,7 +136,7 @@ class SpeakModeRouter:
             return False
         if out is None:
             msgs: Any = ()
-        elif isinstance(out, dict):
+        elif isinstance(out, Mapping):
             msgs = (out,)
         elif isinstance(out, (str, bytes, bytearray, memoryview)):
             raise ValueError(
@@ -158,7 +159,7 @@ class SpeakModeRouter:
                 sent_count += 1
                 if self._reset_gen != gen:
                     return False
-                is_cancel = isinstance(msg, dict) and msg.get("type") == "response.cancel"
+                is_cancel = isinstance(msg, Mapping) and msg.get("type") == "response.cancel"
                 send_fn = self.send
                 if callable(send_fn):
                     r = send_fn(_copy_payload(msg))
@@ -172,9 +173,9 @@ class SpeakModeRouter:
             _safe_close(msgs)
         return False if self._reset_gen != gen else cancelled
 
-    async def handle(self, event: dict[str, Any]) -> bool:
+    async def handle(self, event: Mapping[str, Any]) -> bool:
         """Route one bus event to the active mode. Returns True if it interrupted."""
-        if not isinstance(event, dict):
+        if not isinstance(event, Mapping):
             return False
         if event.get("type") == "pipeline.mode":
             await self.set_mode(event.get("mode"))  # type: ignore[arg-type]

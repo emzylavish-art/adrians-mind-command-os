@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, List
 
@@ -258,20 +258,23 @@ def dry_construct() -> dict[str, Any]:
     }
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
+    if isinstance(argv, (str, bytes, bytearray, memoryview)):
+        print("usage: pipeline.py [--dry-construct] (argv must be a sequence of args, not str/bytes)", file=sys.stderr)
+        return 2
     parser = argparse.ArgumentParser(description="Voice Stream Pipecat skeleton")
     parser.add_argument(
         "--dry-construct",
         action="store_true",
         help="Build pipeline/worker and print JSON; no live audio",
     )
-    args = parser.parse_args(argv)
+    args = parser.parse_args(list(argv) if argv is not None else None)
     if args.dry_construct:
         import json
 
         result = dry_construct()
         print(json.dumps(result, indent=2, allow_nan=False))
-        return 0 if result.get("ok") else 1
+        return 0 if isinstance(result, Mapping) and result.get("ok") is True else 1
     print(
         "Live run not wired yet. Use: python -m pipeline --dry-construct",
         file=sys.stderr,

@@ -717,3 +717,37 @@ def test_cycle723_bridge_control_char_ids_and_mode_switch_emit_isolation():
         assert emitted[1]["type"] == "stt.final"
 
     asyncio.run(run())
+
+
+def test_cycle740_bridge_accepts_readonly_mapping_events_and_metadata():
+    """Cycle 740: SpeakStateBridge/BridgeState accept read-only Mapping events and frame metadata."""
+    import asyncio
+    from types import MappingProxyType
+    from pipecat.frames.frames import InterruptionFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def run():
+        emitted: list[dict] = []
+        bridge = SpeakStateBridge(emit=emitted.append, mode="pipecat")
+        pushed = []
+
+        async def fake_push(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        bridge.push_frame = fake_push
+        bridge.state.utterance_id = "utt-ro-1"
+
+        # Read-only Mapping bargein event interrupts active utterance
+        assert await bridge.handle_speak_event(
+            MappingProxyType({"type": "bargein", "tts_utterance_id": "utt-ro-1"})
+        ) is True
+        assert bridge.state.utterance_id is None
+
+        # Read-only Mapping metadata on InterruptionFrame triggers mode_switch
+        sw = InterruptionFrame()
+        sw.metadata = MappingProxyType({"source": "mode_switch", "mode": "xai_realtime"})
+        await bridge.process_frame(sw, FrameDirection.DOWNSTREAM)
+        assert bridge.mode == "xai_realtime"
+        assert emitted[-1] == {"type": "pipeline.mode", "mode": "xai_realtime"}
+
+    asyncio.run(run())

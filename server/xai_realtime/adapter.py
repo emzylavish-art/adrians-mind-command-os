@@ -12,6 +12,7 @@ import json
 import math
 import sys
 import time
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -56,21 +57,21 @@ def _has_control_chars(value: str) -> bool:
     return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
 
 
-def _has_explicit_response_id(msg: dict[str, Any]) -> bool:
+def _has_explicit_response_id(msg: Mapping[str, Any]) -> bool:
     if msg.get("response_id") is not None:
         return True
     resp = msg.get("response")
-    return isinstance(resp, dict) and resp.get("id") is not None
+    return isinstance(resp, Mapping) and resp.get("id") is not None
 
 
-def _extract_response_id(msg: dict[str, Any]) -> Optional[str]:
+def _extract_response_id(msg: Mapping[str, Any]) -> Optional[str]:
     raw_rid = msg.get("response_id")
     if isinstance(raw_rid, str) and not _has_control_chars(raw_rid):
         stripped = raw_rid.strip()
         if stripped and len(stripped) <= _MAX_UTTERANCE_ID_CHARS:
             return stripped
     resp = msg.get("response")
-    if isinstance(resp, dict):
+    if isinstance(resp, Mapping):
         nested = resp.get("id")
         if isinstance(nested, str) and not _has_control_chars(nested):
             stripped = nested.strip()
@@ -207,8 +208,8 @@ class XaiRealtimeAdapter:
             emit = self.emit
             emit({"type": "tts.end", "utterance_id": uid})
 
-    def on_server_message(self, msg: dict[str, Any], cancel_allowed: bool = True) -> list[dict[str, Any]]:
-        if not isinstance(msg, dict):
+    def on_server_message(self, msg: Mapping[str, Any], cancel_allowed: bool = True) -> list[dict[str, Any]]:
+        if not isinstance(msg, Mapping):
             return []
         if not self.announced:
             self.announce_mode()
@@ -315,7 +316,7 @@ class XaiRealtimeAdapter:
                 self._end_utterance()
         return out
 
-    def on_speak_event(self, event: dict[str, Any]) -> list[dict[str, Any]]:
+    def on_speak_event(self, event: Mapping[str, Any]) -> list[dict[str, Any]]:
         """Speak State bus -> live session (same rules as the pipecat/whisper_loop bridge).
 
         A bargein while a reply is playing ends the utterance and returns response.cancel
@@ -323,7 +324,7 @@ class XaiRealtimeAdapter:
         echo guard does not apply here. A bargein naming a tts_utterance_id other than the
         playing one is stale and ignored. vad.speech_end starts the STT/v2v clock.
         """
-        if not isinstance(event, dict):
+        if not isinstance(event, Mapping):
             return []
         t = event.get("type")
         if t == "vad.speech_start":
@@ -372,11 +373,19 @@ def dry_construct() -> dict[str, Any]:
     }
 
 
-if __name__ == "__main__":
+def main(argv: Sequence[str] | None = None) -> int:
+    if isinstance(argv, (str, bytes, bytearray, memoryview)):
+        print("usage: adapter.py [--dry-construct] (argv must be a sequence of args, not str/bytes)", file=sys.stderr)
+        return 2
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-construct", action="store_true")
-    if ap.parse_args().dry_construct:
+    if ap.parse_args(list(argv) if argv is not None else None).dry_construct:
         r = dry_construct()
         print(json.dumps(r, indent=2, allow_nan=False))
-        sys.exit(0 if r["ok"] else 1)
+        return 0 if isinstance(r, Mapping) and r.get("ok") is True else 1
     ap.print_help()
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Mapping
 from typing import Any, Callable, Optional
 
 from pipecat.frames.frames import (
@@ -64,9 +65,9 @@ def _safe_clock(clock: Callable[[], float]) -> Optional[float]:
     return _to_finite_float(now)
 
 
-def _frame_metadata(frame: Frame) -> dict[str, Any]:
+def _frame_metadata(frame: Frame) -> Mapping[str, Any]:
     meta = getattr(frame, "metadata", None)
-    return meta if isinstance(meta, dict) else {}
+    return meta if isinstance(meta, Mapping) else {}
 
 
 def _has_control_chars(value: str) -> bool:
@@ -155,9 +156,9 @@ class BridgeState:
             return {"type": "stt.final", "text": text, "latency_ms": latency_ms}
         return None
 
-    def on_speak_event(self, event: dict[str, Any]) -> Optional[Frame]:
+    def on_speak_event(self, event: Mapping[str, Any]) -> Optional[Frame]:
         """Speak State -> pipeline. bargein cancels TTS; speech_end starts the STT clock."""
-        if not isinstance(event, dict):
+        if not isinstance(event, Mapping):
             return None
         t = event.get("type")
         if t == "vad.speech_end":
@@ -235,7 +236,7 @@ class SpeakStateBridge(FrameProcessor):
         if reannounce:
             self._announced = False
 
-    async def handle_speak_event(self, event: dict[str, Any]) -> bool:
+    async def handle_speak_event(self, event: Mapping[str, Any]) -> bool:
         """Speak State bus -> running pipeline. A live bargein broadcasts an
         InterruptionFrame up and down the pipeline (reaches TTS upstream of this tap),
         where cancel-by-turn drops the interrupted reply. Returns True if it interrupted."""

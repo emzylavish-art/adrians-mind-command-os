@@ -463,3 +463,20 @@ def test_cycle713_stub_llm_bounds_oversized_text_payloads():
         assert len(replies[1].text) == expected_len
 
     asyncio.run(run())
+
+
+def test_cycle740_pipeline_main_argv_and_strict_ok_guards(monkeypatch):
+    """Cycle 740: pipeline.main() rejects str/bytes argv and requires strict ok is True."""
+    import pipeline
+
+    for bad_argv in ("--dry-construct", b"--dry-construct", bytearray(b"--dry-construct"), memoryview(b"--dry-construct")):
+        assert pipeline.main(bad_argv) == 2
+
+    monkeypatch.setattr(pipeline, "dry_construct", lambda: {"ok": 1})
+    assert pipeline.main(["--dry-construct"]) == 1
+
+    monkeypatch.setattr(pipeline, "dry_construct", lambda: "not-a-mapping")
+    assert pipeline.main(["--dry-construct"]) == 1
+
+    monkeypatch.setattr(pipeline, "dry_construct", lambda: {"ok": True})
+    assert pipeline.main(["--dry-construct"]) == 0

@@ -695,3 +695,44 @@ def test_cycle724_control_char_ids_malformed_done_and_untagged_emit_cleanup():
     assert b.speech_end_ms is None
     assert b._await_first_audio is False
     assert b._cancelled_response_id is None
+
+
+def test_cycle740_adapter_mapping_inputs_and_main_guards(monkeypatch):
+    """Cycle 740: XaiRealtimeAdapter accepts read-only Mapping payloads and main() guards argv/ok."""
+    from types import MappingProxyType
+    import adapter as adapter_mod
+
+    events: list[dict] = []
+    t = [1000.0]
+    a = XaiRealtimeAdapter(emit=events.append, clock_ms=lambda: t[0])
+
+    # Nested MappingProxyType for response.id extraction
+    a.on_server_message(MappingProxyType({"type": "input_audio_buffer.speech_stopped"}))
+    t[0] = 1120.0
+    a.on_server_message(
+        MappingProxyType(
+            {
+                "type": "response.output_audio.delta",
+                "delta": "AAAA",
+                "response": MappingProxyType({"id": "resp-ro-1"}),
+            }
+        )
+    )
+    assert a.utterance_id == "resp-ro-1"
+
+    # Read-only MappingProxyType bargein event cancels active utterance
+    cancel_msgs = a.on_speak_event(
+        MappingProxyType({"type": "bargein", "tts_utterance_id": "resp-ro-1"})
+    )
+    assert cancel_msgs == [{"type": "response.cancel"}]
+    assert a.utterance_id is None
+
+    # CLI main() rejects str/bytes argv and enforces strict ok is True
+    for bad_argv in ("--dry-construct", b"--dry-construct", bytearray(b"--dry-construct"), memoryview(b"--dry-construct")):
+        assert adapter_mod.main(bad_argv) == 2
+
+    monkeypatch.setattr(adapter_mod, "dry_construct", lambda: {"ok": "yes"})
+    assert adapter_mod.main(["--dry-construct"]) == 1
+
+    monkeypatch.setattr(adapter_mod, "dry_construct", lambda: {"ok": True})
+    assert adapter_mod.main(["--dry-construct"]) == 0

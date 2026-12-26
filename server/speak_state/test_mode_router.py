@@ -681,3 +681,26 @@ def test_cycle723_router_nested_payload_isolation_cancel_check_close_and_reset_m
         assert r2.mode == "pipecat"
 
     asyncio.run(run())
+
+
+def test_cycle740_router_accepts_readonly_mappings_for_targets_events_and_outbound():
+    """Cycle 740: SpeakModeRouter accepts Mapping targets, Mapping events, and single Mapping outbound messages."""
+    import asyncio
+    from types import MappingProxyType
+
+    async def run():
+        sent: list[dict] = []
+
+        class MappingAdapter:
+            def on_speak_event(self, ev):
+                return MappingProxyType({"type": "response.cancel", "meta": MappingProxyType({"k": 1})})
+
+        targets = MappingProxyType({"xai_realtime": MappingAdapter()})
+        router = SpeakModeRouter(targets=targets, mode="xai_realtime", send=sent.append)
+        cancelled = await router.handle(MappingProxyType({"type": "bargein"}))
+        assert cancelled is True
+        assert sent == [{"type": "response.cancel", "meta": {"k": 1}}]
+        assert isinstance(sent[0], dict)
+        assert isinstance(sent[0]["meta"], dict)
+
+    asyncio.run(run())

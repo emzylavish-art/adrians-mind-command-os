@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+from collections.abc import Mapping
 import inspect
 import math
 import sys
@@ -25,7 +26,7 @@ _MAX_COPY_DEPTH = 16
 def _copy_payload(value: Any, depth: int = 0) -> Any:
     if depth >= _MAX_COPY_DEPTH:
         return value
-    if isinstance(value, dict):
+    if isinstance(value, Mapping):
         return {k: _copy_payload(v, depth + 1) for k, v in value.items()}
     if isinstance(value, list):
         return [_copy_payload(v, depth + 1) for v in value]
@@ -102,13 +103,13 @@ class SpeakStateBusFeeder:
         self.latencies_ms: list[float] = []
         self._reset_gen = 0
 
-    def publish(self, event: dict[str, Any]) -> bool:
+    def publish(self, event: Mapping[str, Any]) -> bool:
         """Producer side (bus subscriber callback). Stamps the enqueue time.
 
-        Returns False and increments dropped_malformed if event is not a dict
+        Returns False and increments dropped_malformed if event is not a mapping
         or tries to spoof the internal STOP sentinel.
         """
-        if not isinstance(event, dict) or event.get("type") == STOP["type"]:
+        if not isinstance(event, Mapping) or event.get("type") == STOP["type"]:
             self.dropped_malformed += 1
             return False
         ev = _copy_payload(event)
@@ -137,7 +138,7 @@ class SpeakStateBusFeeder:
                 item = self.queue.get_nowait()
             except asyncio.QueueEmpty:
                 break
-            if isinstance(item, dict) and item.get("type") == STOP["type"]:
+            if isinstance(item, Mapping) and item.get("type") == STOP["type"]:
                 preserved_stops.append(item)
             else:
                 self.dropped_overflow += 1
@@ -176,7 +177,7 @@ class SpeakStateBusFeeder:
         saw_stop = False
         while self._requeued:
             ev = self._requeued.popleft()
-            if isinstance(ev, dict) and ev.get("type") == STOP["type"]:
+            if isinstance(ev, Mapping) and ev.get("type") == STOP["type"]:
                 saw_stop = True
             else:
                 dropped += 1
@@ -185,7 +186,7 @@ class SpeakStateBusFeeder:
                 ev = self.queue.get_nowait()
             except asyncio.QueueEmpty:
                 break
-            if isinstance(ev, dict) and ev.get("type") == STOP["type"]:
+            if isinstance(ev, Mapping) and ev.get("type") == STOP["type"]:
                 saw_stop = True
             else:
                 dropped += 1
@@ -245,7 +246,7 @@ class SpeakStateBusFeeder:
             ev = await self._next_event(until)
             if ev is None:
                 return
-            if not isinstance(ev, dict):
+            if not isinstance(ev, Mapping):
                 self.dropped_malformed += 1
                 continue
             if ev.get("type") == STOP["type"]:

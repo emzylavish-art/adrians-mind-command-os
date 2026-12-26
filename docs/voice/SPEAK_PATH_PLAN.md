@@ -6168,3 +6168,23 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_dry_construct_and_ws_probes.py scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_live_xai_realtime_probe.py scripts/voice/probes/test_standalone_probes.py`: **81 passed** (0 failures, 5.68s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 398.4 ms, `pipecat_ws`: 10.9 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 65.4 ms).
 - **Honest scope note**: Cycle 739 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 59.7% < 90%; not pushed).
+
+
+### Cycle 740 — Harden Core Runtime, Bridge, Feeder, Router & xAI Adapter Mapping, CLI Argv & Strict-Bool Guards (2026-12-26)
+- **Changes**:
+  - `server/pipecat/pipeline.py`:
+    - Guarded `main(argv)` against `str`/`bytes`/`bytearray`/`memoryview` inputs so callers cannot accidentally split a string into single-character CLI flags, and enforced strict `isinstance(result, Mapping) and result.get("ok") is True` exit-code checking.
+  - `server/xai_realtime/adapter.py`:
+    - Generalized `_has_explicit_response_id()`, `_extract_response_id()`, `on_server_message()`, and `on_speak_event()` from `dict` to `collections.abc.Mapping` so read-only `MappingProxyType` server messages and Speak State bus events are handled rather than silently dropped.
+    - Extracted `main(argv)` with `str`/`bytes`/`bytearray`/`memoryview` argv rejection and strict `isinstance(r, Mapping) and r.get("ok") is True` exit-code checking.
+  - `server/speak_state/speak_state_bridge.py`:
+    - Generalized `_frame_metadata()`, `BridgeState.on_speak_event()`, and `SpeakStateBridge.handle_speak_event()` from `dict` to `collections.abc.Mapping`.
+  - `server/speak_state/bus_feeder.py`:
+    - Generalized `_copy_payload()`, `publish()`, `_evict_oldest_non_stop()`, `reset()`, and `_handle_one()` from `dict` to `collections.abc.Mapping` so read-only `Mapping` events (and nested `Mapping` payloads) are deep-copied into mutable dicts while still blocking spoofed `STOP` sentinels.
+  - `server/speak_state/mode_router.py`:
+    - Generalized `_copy_payload()`, `SpeakModeRouter.__init__(targets)`, `_deliver()`, and `handle()` from `dict` to `collections.abc.Mapping`, fixing a bug where a target returning a single read-only `Mapping` outbound message fell through to `iter(out)` and iterated over its string keys.
+  - **Tests**: Added Cycle 740 unit tests across `server/pipecat/test_pipecat_streaming.py`, `server/xai_realtime/test_adapter.py`, `server/speak_state/test_speak_state_bridge.py`, `server/speak_state/test_bus_feeder.py`, and `server/speak_state/test_mode_router.py`.
+- **Tests & verification**:
+  - `server/pipecat/.venv/bin/pytest -q server/pipecat/test_pipecat_streaming.py server/xai_realtime/test_adapter.py server/speak_state/test_speak_state_bridge.py server/speak_state/test_bus_feeder.py server/speak_state/test_mode_router.py`: **101 passed** (0 failures, 1.22s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 600.6 ms, `pipecat_ws`: 11.8 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 54.2 ms).
+- **Honest scope note**: Cycle 740 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 59.9% < 90%; not pushed).
