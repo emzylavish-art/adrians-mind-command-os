@@ -129,4 +129,24 @@ it("enforces strict boolean occupancy and rejects non-string owners (Cycle 673)"
     unsubOsc();
     setLiveVoiceOccupied(false);
   });
+
+  it("bounds maximum concurrent occupancy listeners to prevent unbounded leaks (Cycle 706)", () => {
+    setLiveVoiceOccupied(false);
+    const unsubs: Array<() => void> = [];
+    let overflowCalls = 0;
+    try {
+      for (let i = 0; i < 1024; i += 1) {
+        unsubs.push(subscribeLiveVoiceOccupied(() => {}));
+      }
+      const overflowUnsub = subscribeLiveVoiceOccupied(() => {
+        overflowCalls += 1;
+      });
+      setLiveVoiceOccupied(true);
+      assert.equal(overflowCalls, 0);
+      overflowUnsub();
+    } finally {
+      for (const unsub of unsubs) unsub();
+      setLiveVoiceOccupied(false);
+    }
+  });
 });

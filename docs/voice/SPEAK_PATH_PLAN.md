@@ -5590,3 +5590,22 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test src/lib/mind/voice/ollama-host.test.ts src/lib/mind/voice/ollama-conductor.test.ts src/lib/mind/voice/ollama-probe.test.ts src/lib/mind/voice/test-audio.test.ts`: **30 passed** (4 suites, 0 failures, 0.16 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 523.6 ms, `pipecat_ws`: 13.0 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 107.6 ms).
 - **Honest scope note**: Cycle 705 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 53% < 90%; not pushed).
+
+### Cycle 706 (20261226T034119Z) — Harden `attachments`, `bar-state`, `connect-timeout` & `occupancy` Single-Read, Bounded-Poll/Teardown & Freeze Guards
+- **Changes**:
+  - `src/lib/mind/voice-live/attachments.ts`:
+    - Added `safeReadProp()`, `freezeResult()`, `safeErrorMessage()`, `MAX_STREAM_TRACKS = 64`, and `MAX_ENSURE_LIVE_POLLS = 10_000`.
+    - Fixed double-read of `gate.dropped` in `beginFrame()`, single-read flipping `params.*` / `liveState.*` / `opened.*` / `started.*` across `dispatchVisionAttachment`, `dispatchTextFileAttachment`, `createScreenFrameDispatcher`, `ensureLiveSession`, `dispatchAskSubmit`, `dispatchStartSpeak`, `dispatchDictateToggle`, `dispatchVideoAttachment`, `createScreenShareController`, and `runVisionFallback`.
+    - Bounded `ensureLiveSession()` polling to `MAX_ENSURE_LIVE_POLLS` and `stopStreamTracks()` track teardown to `MAX_STREAM_TRACKS` with single-read `getTracks` / `stop` receiver binding; returned `Object.freeze(...)` snapshots on all result paths.
+  - `src/lib/mind/voice-live/bar-state.ts`:
+    - Added `freezeResult()` so `muteButtonAria()` and `barRootStyle()` return `Object.freeze(...)` snapshots, and single-read `options.*` locals in `shouldEndLiveSessionOnEscape()`.
+  - `src/lib/mind/voice-live/connect-timeout.ts`:
+    - Added `safeReadProp()` so `isAbortError()` single-reads `err.name` (eliminating double-read on flipping getters) and `withTimeout()` single-reads `signal.addEventListener` / `signal.removeEventListener` with `.call(signal)` binding.
+  - `src/lib/mind/voice-live/occupancy.ts`:
+    - Added `MAX_OCCUPANCY_LISTENERS = 1024` cap in `subscribeLiveVoiceOccupied()` to prevent unbounded listener accumulation while preserving snapshot `emit()` semantics.
+- **Tests & verification**:
+  - Added 4 Cycle 706 unit tests across `src/lib/mind/voice-live/attachments.test.ts`, `src/lib/mind/voice-live/bar-state.test.ts`, `src/lib/mind/voice-live/connect-timeout.test.ts`, and `src/lib/mind/voice-live/occupancy.test.ts`.
+  - `node --test src/lib/mind/voice-live/attachments.test.ts src/lib/mind/voice-live/bar-state.test.ts src/lib/mind/voice-live/connect-timeout.test.ts src/lib/mind/voice-live/occupancy.test.ts`: **42 passed** (4 suites, 0 failures, 0.19 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 506.3 ms, `pipecat_ws`: 10.8 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 55.8 ms).
+- **Honest scope note**: Cycle 706 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 53.2% < 90%; not pushed).
+

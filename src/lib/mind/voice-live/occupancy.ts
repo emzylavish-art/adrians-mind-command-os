@@ -5,6 +5,7 @@
 type OccupancyEntry = { listener: () => void };
 
 const MAX_EMIT_DEPTH = 16;
+export const MAX_OCCUPANCY_LISTENERS = 1024;
 
 let liveActive = false;
 let activeOwner: string | null = null;
@@ -74,6 +75,9 @@ export function releaseLiveVoiceOccupancy(owner: string): boolean {
 
 export function subscribeLiveVoiceOccupied(listener: () => void): () => void {
   if (typeof listener !== "function") {
+    return () => {};
+  }
+  if (listeners.size >= MAX_OCCUPANCY_LISTENERS) {
     return () => {};
   }
   const entry: OccupancyEntry = { listener };

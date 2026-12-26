@@ -6,6 +6,15 @@ export const WS_OPEN_TIMEOUT_MS = 10_000;
 export const MIC_START_TIMEOUT_MS = 8_000;
 export const MAX_TIMEOUT_MS = 2_147_483_647;
 
+function safeReadProp(obj: unknown, key: string): unknown {
+  if (!obj || typeof obj !== "object") return undefined;
+  try {
+    return (obj as Record<string, unknown>)[key];
+  } catch {
+    return undefined;
+  }
+}
+
 function safeErrorMessage(message: unknown): string {
   if (typeof message === "string") return message;
   if (message == null) return "Connect timed out.";
@@ -26,12 +35,7 @@ export class ConnectTimeoutError extends Error {
 }
 
 function safeIsSignalAborted(signal: AbortSignal | null | undefined): boolean {
-  if (!signal || typeof signal !== "object") return false;
-  try {
-    return signal.aborted === true;
-  } catch {
-    return false;
-  }
+  return safeReadProp(signal, "aborted") === true;
 }
 
 export function withTimeout<T>(
@@ -57,8 +61,9 @@ export function withTimeout<T>(
       }
       if (signal && typeof signal === "object") {
         try {
-          if (typeof signal.removeEventListener === "function") {
-            signal.removeEventListener("abort", onAbort);
+          const removeListener = safeReadProp(signal, "removeEventListener");
+          if (typeof removeListener === "function") {
+            removeListener.call(signal, "abort", onAbort);
           }
         } catch {
           /* ignore malformed AbortSignal removeEventListener errors */
@@ -88,8 +93,9 @@ export function withTimeout<T>(
     }
     if (signal && typeof signal === "object") {
       try {
-        if (typeof signal.addEventListener === "function") {
-          signal.addEventListener("abort", onAbort, { once: true });
+        const addListener = safeReadProp(signal, "addEventListener");
+        if (typeof addListener === "function") {
+          addListener.call(signal, "abort", onAbort, { once: true });
         }
       } catch {
         /* ignore malformed AbortSignal addEventListener errors */
@@ -106,9 +112,5 @@ export function withTimeout<T>(
 
 export function isAbortError(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
-  try {
-    return (err instanceof Error && err.name === "AbortError") || ("name" in err && (err as { name: unknown }).name === "AbortError");
-  } catch {
-    return false;
-  }
+  return safeReadProp(err, "name") === "AbortError";
 }

@@ -111,4 +111,24 @@ describe("live-voice bar state mapping", () => {
     }) as Parameters<typeof shouldEndLiveSessionOnEscape>[0];
     assert.equal(shouldEndLiveSessionOnEscape(hostileOptions), false);
   });
+
+  it("freezes muteButtonAria/barRootStyle snapshots and single-reads shouldEndLiveSessionOnEscape options (Cycle 706)", () => {
+    const aria = muteButtonAria(true, true);
+    assert.equal(Object.isFrozen(aria), true);
+    const style = barRootStyle(0.5);
+    assert.equal(Object.isFrozen(style), true);
+
+    let keyReads = 0;
+    const flipping = {
+      get key() {
+        keyReads += 1;
+        return keyReads === 1 ? "Escape" : "Enter";
+      },
+      sessionActive: true,
+      targetInsideDialog: false,
+      hasOpenModalDialog: false,
+    };
+    assert.equal(shouldEndLiveSessionOnEscape(flipping), true);
+    assert.equal(keyReads, 1);
+  });
 });

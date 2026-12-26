@@ -1520,4 +1520,159 @@ describe("live-voice attachments", () => {
     assert.equal(handleStopped, 1);
     assert.equal(addedEnded, 0);
   });
+
+  it("single-reads flipping getters, bounds polls/track teardown, and freezes result snapshots (Cycle 706)", async () => {
+    // 1. validateAttachment returns frozen snapshots
+    const validImg = validateAttachment({ name: "pic.png", type: "image/png", size: 128 }, "photo");
+    assert.equal(validImg.ok, true);
+    assert.equal(Object.isFrozen(validImg), true);
+    const badFile = validateAttachment({ name: "empty.png", type: "image/png", size: 0 }, "photo");
+    assert.equal(badFile.ok, false);
+    assert.equal(Object.isFrozen(badFile), true);
+
+    // 2. beginFrame single-reads flipping gate.dropped getter
+    let droppedReads = 0;
+    let storedDropped = 0;
+    const flippingGate = {
+      inflight: true,
+      get dropped() {
+        droppedReads += 1;
+        return droppedReads === 1 ? 2 : Number.NaN;
+      },
+      set dropped(v: number) {
+        storedDropped = v;
+      },
+    } as unknown as FrameGate;
+    assert.equal(beginFrame(flippingGate), false);
+    assert.equal(droppedReads, 1);
+    assert.equal(storedDropped, 3);
+
+    // 3. dispatchTextFileAttachment single-reads flipping liveActive getter & freezes result
+    let liveActiveReads = 0;
+    const notices: string[] = [];
+    const textRes = dispatchTextFileAttachment({
+      fileName: "notes.txt",
+      text: "hello",
+      get liveActive() {
+        liveActiveReads += 1;
+        return liveActiveReads === 1;
+      },
+      sendText: () => false,
+      onChatAttachText: () => {},
+      onNotice: (m) => notices.push(m),
+    });
+    assert.equal(liveActiveReads, 1);
+    assert.equal(textRes.deliveredTo, "chat");
+    assert.equal(Object.isFrozen(textRes), true);
+    assert.match(notices[0] ?? "", /still connecting/);
+
+    // 4. dispatchAskSubmit single-reads flipping phase getter & freezes result
+    let phaseReads = 0;
+    const askRes = dispatchAskSubmit({
+      rawText: "hi",
+      active: false,
+      get phase() {
+        phaseReads += 1;
+        return (phaseReads === 1 ? "reconnecting" : "off") as "reconnecting";
+      },
+      sendText: () => false,
+      onChatSend: () => {},
+    });
+    assert.equal(phaseReads, 1);
+    assert.equal(askRes.outcome, "chat");
+    if (askRes.outcome === "chat") assert.equal(askRes.reason, "reconnecting");
+    assert.equal(Object.isFrozen(askRes), true);
+
+    // 5. dispatchStartSpeak & dispatchDictateToggle freeze results
+    const startRes = dispatchStartSpeak({ active: false, phase: "connecting", pressMic: () => {} });
+    assert.equal(startRes.action, "already_connecting");
+    assert.equal(Object.isFrozen(startRes), true);
+    const dictRes = dispatchDictateToggle({ active: true, phase: "listening" });
+    assert.equal(dictRes.allowed, false);
+    assert.equal(Object.isFrozen(dictRes), true);
+
+    // 6. dispatchVideoAttachment single-reads flipping frames getter & freezes result
+    let framesReads = 0;
+    const vidRes = await dispatchVideoAttachment({
+      fileName: "clip.mp4",
+      get frames() {
+        framesReads += 1;
+        return framesReads === 1 ? ["f1"] : [];
+      },
+      isCancelled: () => false,
+      getLiveActive: () => true,
+      pushFrame: async () => {},
+    });
+    assert.equal(framesReads, 1);
+    assert.equal(vidRes.sent, 1);
+    assert.equal(Object.isFrozen(vidRes), true);
+
+    // 7. ensureLiveSession bounds polling even if now() is frozen
+    let sleepCalls = 0;
+    const ensureRes = await ensureLiveSession({
+      getLiveState: () => ({ active: false, phase: "connecting" }),
+      pressMic: () => {},
+      timeoutMs: 1000,
+      pollMs: 1,
+      now: () => 100,
+      sleep: async () => {
+        sleepCalls += 1;
+      },
+    });
+    assert.equal(ensureRes.status, "connecting");
+    assert.equal(Object.isFrozen(ensureRes), true);
+    assert.equal(sleepCalls, 10_000);
+
+    // 8. createScreenShareController single-reads stream.getTracks & bounds track stops to 64
+    let stoppedCount = 0;
+    let getTracksReads = 0;
+    const manyTracks = Array.from({ length: 100 }, () => ({
+      stop() {
+        stoppedCount += 1;
+      },
+    }));
+    const hostileStream = {
+      get getTracks() {
+        getTracksReads += 1;
+        if (getTracksReads === 1) return () => manyTracks;
+        throw new Error("second read exploded");
+      },
+      getVideoTracks: () => [],
+    };
+    const ctrl = createScreenShareController({
+      openScreenStream: async () => ({ ok: true as const, stream: hostileStream }),
+      getLiveActive: () => true,
+      ensureLive: async () => ({ ok: true, status: "already_ready", phase: "listening", started: false }),
+      startFrameStream: async () => ({ stop: () => {} }),
+      onScreenOnChange: () => {},
+    });
+    const togglePromise = ctrl.toggle();
+    ctrl.stop();
+    const toggleRes = await togglePromise;
+    assert.equal(toggleRes.status, "cancelled");
+    assert.equal(Object.isFrozen(toggleRes), true);
+    assert.equal(getTracksReads, 1);
+    assert.equal(stoppedCount, 64);
+
+    // 9. runVisionFallback & createScreenFrameDispatcher freeze results
+    const dispatcher = createScreenFrameDispatcher({
+      getLiveState: () => ({ active: true, phase: "listening" }),
+      sendText: () => true,
+    });
+    const frameRes = dispatcher.dispatch("abc");
+    assert.equal(frameRes.sent, true);
+    assert.equal(Object.isFrozen(frameRes), true);
+
+    const visionRes = await runVisionFallback({
+      jpegBase64: "abc",
+      caption: "look",
+      isCancelled: () => true,
+      getLiveActive: () => true,
+      ensureLive: async () => ({ ok: true, status: "already_ready", phase: "listening", started: false }),
+      analyzeImage: async () => "ok",
+      sendText: () => true,
+    });
+    assert.equal(visionRes.status, "cancelled");
+    assert.equal(Object.isFrozen(visionRes), true);
+  });
 });

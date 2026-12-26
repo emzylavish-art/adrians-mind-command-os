@@ -153,4 +153,50 @@ describe("connect-timeout", () => {
       (err: unknown) => err instanceof Error && err.message === "then getter threw",
     );
   });
+
+  it("single-reads flipping Error.name and AbortSignal listener getters with receiver binding (Cycle 706)", async () => {
+    let nameReads = 0;
+    const flippingErr = new Error("boom");
+    Object.defineProperty(flippingErr, "name", {
+      get() {
+        nameReads += 1;
+        return nameReads === 1 ? "Error" : "AbortError";
+      },
+    });
+    assert.equal(isAbortError(flippingErr), false);
+    assert.equal(nameReads, 1);
+
+    let addReads = 0;
+    let removeReads = 0;
+    let addThis: unknown = null;
+    let removeThis: unknown = null;
+    const flippingSignal = {
+      aborted: false,
+      get addEventListener() {
+        addReads += 1;
+        if (addReads === 1) {
+          return function (this: unknown) {
+            addThis = this;
+          };
+        }
+        throw new Error("second addEventListener read");
+      },
+      get removeEventListener() {
+        removeReads += 1;
+        if (removeReads === 1) {
+          return function (this: unknown) {
+            removeThis = this;
+          };
+        }
+        throw new Error("second removeEventListener read");
+      },
+    } as unknown as AbortSignal;
+
+    const out = await withTimeout(Promise.resolve("ok"), 500, "ws", "ws hung", flippingSignal);
+    assert.equal(out, "ok");
+    assert.equal(addReads, 1);
+    assert.equal(removeReads, 1);
+    assert.equal(addThis, flippingSignal);
+    assert.equal(removeThis, flippingSignal);
+  });
 });
