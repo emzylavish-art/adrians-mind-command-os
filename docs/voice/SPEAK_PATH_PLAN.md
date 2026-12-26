@@ -5824,3 +5824,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test scripts/voice/voice-scripts.test.mjs`: **24 passed** (0 failures, 220.46 ms).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 626.0 ms, `pipecat_ws`: 15.7 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 107.3 ms).
 - **Honest scope note**: Cycle 719 verification ran locally on Node test runner and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 56% < 90%; not pushed).
+
+
+### Cycle 720 — Harden `scripts/voice/roundtrip.mjs` & `scripts/voice/verify-integration.mjs` Control-Char, Payload & Frame Guards (2026-12-26)
+- **Changes**:
+  - `scripts/voice/roundtrip.mjs`:
+    - Exported `MAX_TEXT_CHARS = 4096` and `MAX_TRANSCRIPT_CHARS = 16_384`; added `assertValidApiKey()` rejecting ASCII control characters (`\x00-\x1f\x7f`) in `synthesizePromptPcm()` and `run()`.
+    - Enforced `MAX_TEXT_CHARS` on TTS prompt text, pre-decode `MAX_WAV_BASE64_CHARS` on JSON TTS audio, `MAX_WAV_BYTES` on TTS responses, and `statSync().isFile()` + `MAX_PCM_BYTES` on decoded `prompt.pcm`.
+    - Guarded WebSocket JSON frames against non-object payloads (`!event || typeof event !== 'object'`), bounded base64 audio deltas with `MAX_DELTA_BASE64_CHARS` before decoding, and bounded/type-checked transcript deltas and final transcripts with `MAX_TRANSCRIPT_CHARS`.
+  - `scripts/voice/verify-integration.mjs`:
+    - Exported `MAX_TEXT_CHARS = 4096` and `MAX_TRANSCRIPT_CHARS = 16_384`; added `assertValidKey()` rejecting ASCII control characters in `mint()`, `tts()`, `stt()`, and `main()`, and rejected control-char secrets in `captureOnlyRoundtrip()`.
+    - Enforced `MAX_TEXT_CHARS` and `MAX_WAV_BYTES` in `tts()`, NUL-byte + `statSync().isFile()` + non-empty + `MAX_WAV_BYTES` checks in `stt()`, and `statSync().isFile()` + `MAX_PCM_BYTES` on `prompt.pcm` in `main()`.
+    - Guarded WebSocket JSON frames against non-object payloads (`!msg || typeof msg !== 'object'`), bounded `forceAudioBytes` and base64 audio deltas to `MAX_PCM_BYTES` / `MAX_DELTA_BASE64_CHARS`, type-checked/capped `msg.transcript`, and added `.catch()` error handling on the async audio-streaming loop.
+  - Unit tests: Added 5 Cycle 720 tests in `scripts/voice/voice-scripts.test.mjs`.
+- **Tests & verification**:
+  - `node --test scripts/voice/voice-scripts.test.mjs`: **29 passed** (0 failures, 118.81 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 408.8 ms, `pipecat_ws`: 10.5 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 53.8 ms).
+- **Honest scope note**: Cycle 720 verification ran locally on Node's test runner and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 56.1% < 90%; not pushed).
+

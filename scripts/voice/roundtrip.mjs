@@ -9,13 +9,14 @@
  * - https://docs.x.ai/developers/rest-api-reference/inference/voice
  * - https://docs.x.ai/developers/management-api-guide
  */
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import {
   MAX_PCM_BYTES,
+  MAX_WAV_BYTES,
   chunkBase64,
   isMainModule,
   loadVoiceKey,
@@ -40,12 +41,28 @@ const PROMPT_WAV = join(OUT_DIR, 'prompt.wav');
 const PROMPT_PCM = join(OUT_DIR, 'prompt.pcm');
 const METRICS_JSON = join(OUT_DIR, 'roundtrip-metrics.json');
 
-export async function synthesizePromptPcm(apiKey, text) {
+export const MAX_TEXT_CHARS = 4096;
+export const MAX_TRANSCRIPT_CHARS = 16_384;
+const MAX_WAV_BASE64_CHARS = Math.ceil((MAX_WAV_BYTES * 4) / 3) + 16;
+const MAX_DELTA_BASE64_CHARS = Math.ceil((MAX_PCM_BYTES * 4) / 3) + 16;
+const ASCII_CTRL_RE = /[\x00-\x1f\x7f]/;
+
+function assertValidApiKey(apiKey, fnName) {
   if (typeof apiKey !== 'string' || !apiKey.trim()) {
-    throw new TypeError('synthesizePromptPcm requires a non-empty apiKey');
+    throw new TypeError(`${fnName} requires a non-empty apiKey`);
   }
+  if (ASCII_CTRL_RE.test(apiKey)) {
+    throw new TypeError(`${fnName} apiKey must not contain ASCII control characters`);
+  }
+}
+
+export async function synthesizePromptPcm(apiKey, text) {
+  assertValidApiKey(apiKey, 'synthesizePromptPcm');
   if (typeof text !== 'string' || !text.trim()) {
     throw new TypeError('synthesizePromptPcm requires non-empty text');
+  }
+  if (text.length > MAX_TEXT_CHARS) {
+    throw new RangeError(`synthesizePromptPcm text length ${text.length} exceeds cap ${MAX_TEXT_CHARS}`);
   }
   const ttsRes = await fetch('https://api.x.ai/v1/tts', {
     method: 'POST',
@@ -75,12 +92,18 @@ export async function synthesizePromptPcm(apiKey, text) {
       throw new Error('TTS returned invalid JSON');
     }
     if (typeof j?.audio !== 'string' || !j.audio) throw new Error('TTS JSON missing audio field');
+    if (j.audio.length > MAX_WAV_BASE64_CHARS) {
+      throw new RangeError(`TTS JSON audio base64 length ${j.audio.length} exceeds cap ${MAX_WAV_BASE64_CHARS}`);
+    }
     wavBytes = Buffer.from(j.audio, 'base64');
   } else {
     wavBytes = Buffer.from(await ttsRes.arrayBuffer());
   }
   if (wavBytes.length === 0) {
     throw new Error('TTS returned empty audio payload');
+  }
+  if (wavBytes.length > MAX_WAV_BYTES) {
+    throw new RangeError(`TTS audio payload size ${wavBytes.length} exceeds cap ${MAX_WAV_BYTES}`);
   }
   mkdirSync(OUT_DIR, { recursive: true });
   const rawTts = join(OUT_DIR, 'prompt-tts.bin');
@@ -96,6 +119,13 @@ export async function synthesizePromptPcm(apiKey, text) {
   if (ff.status !== 0) {
     throw new Error(`ffmpeg decode failed: ${redactSecret((ff.stderr || '').slice(-400))}`);
   }
+  const st = statSync(PROMPT_PCM);
+  if (!st.isFile() || st.size === 0) {
+    throw new Error('ffmpeg decoded empty PCM output');
+  }
+  if (st.size > MAX_PCM_BYTES) {
+    throw new RangeError(`decoded prompt PCM size ${st.size} exceeds cap ${MAX_PCM_BYTES}`);
+  }
   const pcm = readFileSync(PROMPT_PCM);
   if (pcm.length === 0) {
     throw new Error('ffmpeg decoded empty PCM output');
@@ -109,6 +139,7 @@ export async function synthesizePromptPcm(apiKey, text) {
 
 export async function run() {
   const apiKey = loadVoiceKey();
+  assertValidApiKey(apiKey, 'run');
   mkdirSync(OUT_DIR, { recursive: true });
 
   const promptText = process.env.VOICE_PROMPT_TEXT || 'Say hello in one word.';
@@ -190,12 +221,13 @@ export async function run() {
 
     ws.on('message', (data, isBinary) => {
       if (isBinary) {
-        appendAudio(Buffer.from(data));
+        if (audioBytes < MAX_PCM_BYTES) appendAudio(Buffer.from(data));
         return;
       }
       let event;
       try { event = JSON.parse(String(data)); } catch { return; }
-      pushEventType(event?.type);
+      if (!event || typeof event !== 'object') return;
+      pushEventType(event.type);
 
       if (event.type === 'error') {
         errEvent = {
@@ -225,15 +257,24 @@ export async function run() {
       }
 
       if (event.type === 'response.output_audio.delta' || event.type === 'response.audio.delta') {
-        if (typeof event.delta === 'string' && event.delta) {
+        if (
+          audioBytes < MAX_PCM_BYTES &&
+          typeof event.delta === 'string' &&
+          event.delta.length > 0 &&
+          event.delta.length <= MAX_DELTA_BASE64_CHARS
+        ) {
           appendAudio(Buffer.from(event.delta, 'base64'));
         }
       }
       if (event.type === 'response.output_audio_transcript.delta' || event.type === 'response.audio_transcript.delta') {
-        outputTranscript += event.delta || '';
+        if (typeof event.delta === 'string' && outputTranscript.length < MAX_TRANSCRIPT_CHARS) {
+          outputTranscript = (outputTranscript + event.delta).slice(0, MAX_TRANSCRIPT_CHARS);
+        }
       }
       if (event.type === 'response.output_audio_transcript.done' || event.type === 'response.audio_transcript.done') {
-        if (event.transcript) outputTranscript = event.transcript;
+        if (typeof event.transcript === 'string' && event.transcript) {
+          outputTranscript = event.transcript.slice(0, MAX_TRANSCRIPT_CHARS);
+        }
       }
       if (event.type === 'response.done') {
         tResponseDone = performance.now();

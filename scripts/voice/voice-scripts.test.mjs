@@ -387,3 +387,51 @@ describe("scripts/voice/_harness_utils bounds, serialization safety & control-ch
     assert.throws(() => normalizeHttpBaseUrl("http://127.0.0.1:8091/a\0b"), TypeError);
   });
 });
+
+describe("scripts/voice roundtrip & verify-integration control-char, file & message guards (Cycle 720)", () => {
+  it("synthesizePromptPcm rejects control chars in apiKey and oversized text", async () => {
+    await assert.rejects(() => synthesizePromptPcm("key\r\nInjected: 1", "hello"), TypeError);
+    await assert.rejects(() => synthesizePromptPcm("key\x00bad", "hello"), TypeError);
+    await assert.rejects(() => synthesizePromptPcm("valid-key", "a".repeat(5000)), RangeError);
+  });
+
+  it("verify-integration mint, tts, and stt reject control chars in API keys and oversized text", async () => {
+    await assert.rejects(() => mint("key\nbad"), TypeError);
+    await assert.rejects(() => tts("key\rbad", "hello"), TypeError);
+    await assert.rejects(() => tts("valid-key", "a".repeat(5000)), RangeError);
+    await assert.rejects(() => stt("key\tbad", "/tmp/prompt.wav"), TypeError);
+  });
+
+  it("verify-integration stt rejects NUL paths, directories, and empty WAV files before network", async () => {
+    await assert.rejects(() => stt("valid-key", "/tmp/bad\0.wav"), TypeError);
+    const dir = mkdtempSync(join(tmpdir(), "voice-stt-guard-"));
+    try {
+      await assert.rejects(() => stt("valid-key", dir), /not a regular file/i);
+      const emptyWav = join(dir, "empty.wav");
+      writeFileSync(emptyWav, Buffer.alloc(0));
+      await assert.rejects(() => stt("valid-key", emptyWav), RangeError);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("captureOnlyRoundtrip skips secrets containing ASCII control characters", async () => {
+    const res = await captureOnlyRoundtrip("sec\r\nret", Buffer.alloc(4800));
+    assert.equal(res.skipped, true);
+    assert.equal(res.reason, "client_secret_missing");
+  });
+
+  it("roundtrip and verify-integration guard non-object JSON frames, bounded deltas, and stream errors", () => {
+    const rtSrc = readFileSync(join(VOICE_DIR, "roundtrip.mjs"), "utf8");
+    assert.match(rtSrc, /if \(!event \|\| typeof event !== 'object'\) return;/);
+    assert.match(rtSrc, /MAX_WAV_BYTES/);
+    assert.match(rtSrc, /MAX_TRANSCRIPT_CHARS/);
+    assert.match(rtSrc, /MAX_DELTA_BASE64_CHARS/);
+
+    const viSrc = readFileSync(join(VOICE_DIR, "verify-integration.mjs"), "utf8");
+    assert.match(viSrc, /if \(!msg \|\| typeof msg !== 'object'\) return;/);
+    assert.match(viSrc, /MAX_WAV_BYTES/);
+    assert.match(viSrc, /MAX_TRANSCRIPT_CHARS/);
+    assert.match(viSrc, /\.catch\(\(err\) =>/);
+  });
+});

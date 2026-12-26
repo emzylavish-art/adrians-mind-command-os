@@ -4,11 +4,12 @@
  * Loads XAI_VOICE_API_KEY from env or /home/box/.secrets/xai_voice.env.
  * Never prints key values. Writes /workspace/voice-test/integration-verify.json
  */
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import {
   MAX_PCM_BYTES,
+  MAX_WAV_BYTES,
   chunkBase64,
   isMainModule,
   loadVoiceKey,
@@ -25,10 +26,22 @@ function getWebSocket() {
 const OUT = process.env.VOICE_TEST_DIR || '/workspace/voice-test';
 const SAMPLE_RATE = 24000;
 
-export async function mint(key) {
+export const MAX_TEXT_CHARS = 4096;
+export const MAX_TRANSCRIPT_CHARS = 16_384;
+const MAX_DELTA_BASE64_CHARS = Math.ceil((MAX_PCM_BYTES * 4) / 3) + 16;
+const ASCII_CTRL_RE = /[\x00-\x1f\x7f]/;
+
+function assertValidKey(key, fnName) {
   if (typeof key !== 'string' || !key.trim()) {
-    throw new TypeError('mint requires a non-empty API key');
+    throw new TypeError(`${fnName} requires a non-empty API key`);
   }
+  if (ASCII_CTRL_RE.test(key)) {
+    throw new TypeError(`${fnName} API key must not contain ASCII control characters`);
+  }
+}
+
+export async function mint(key) {
+  assertValidKey(key, 'mint');
   const res = await fetch('https://api.x.ai/v1/realtime/client_secrets', {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
@@ -41,11 +54,12 @@ export async function mint(key) {
 }
 
 export async function tts(key, text) {
-  if (typeof key !== 'string' || !key.trim()) {
-    throw new TypeError('tts requires a non-empty API key');
-  }
+  assertValidKey(key, 'tts');
   if (typeof text !== 'string' || !text.trim()) {
     throw new TypeError('tts requires non-empty text');
+  }
+  if (text.length > MAX_TEXT_CHARS) {
+    throw new RangeError(`tts text length ${text.length} exceeds cap ${MAX_TEXT_CHARS}`);
   }
   const res = await fetch('https://api.x.ai/v1/tts', {
     method: 'POST',
@@ -54,15 +68,29 @@ export async function tts(key, text) {
     body: JSON.stringify({ text, voice_id: 'eve', language: 'en', output_format: { codec: 'wav', sample_rate: SAMPLE_RATE } }),
   });
   const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length > MAX_WAV_BYTES) {
+    throw new RangeError(`tts response size ${buf.length} exceeds cap ${MAX_WAV_BYTES}`);
+  }
   return { status: res.status, bytes: buf.length, content_type: res.headers.get('content-type') };
 }
 
 export async function stt(key, wavPath) {
-  if (typeof key !== 'string' || !key.trim()) {
-    throw new TypeError('stt requires a non-empty API key');
-  }
+  assertValidKey(key, 'stt');
   if (typeof wavPath !== 'string' || !wavPath.trim()) {
     throw new TypeError('stt requires a non-empty wavPath');
+  }
+  if (wavPath.includes('\0')) {
+    throw new TypeError('stt wavPath must not contain NUL bytes');
+  }
+  const st = statSync(wavPath);
+  if (!st.isFile()) {
+    throw new TypeError('stt wavPath is not a regular file');
+  }
+  if (st.size === 0) {
+    throw new RangeError('stt wavPath file is empty');
+  }
+  if (st.size > MAX_WAV_BYTES) {
+    throw new RangeError(`stt wavPath size ${st.size} exceeds cap ${MAX_WAV_BYTES}`);
   }
   const wav = readFileSync(wavPath);
   const form = new FormData();
@@ -75,12 +103,12 @@ export async function stt(key, wavPath) {
     body: form,
   });
   const json = await res.json().catch(() => ({}));
-  const text = typeof json?.text === 'string' && json.text.trim() ? json.text : null;
+  const text = typeof json?.text === 'string' && json.text.trim() ? json.text.slice(0, MAX_TRANSCRIPT_CHARS) : null;
   return { status: res.status, text, duration: json?.duration ?? null };
 }
 
 export async function captureOnlyRoundtrip(secret, pcm) {
-  if (typeof secret !== 'string' || !secret.trim()) {
+  if (typeof secret !== 'string' || !secret.trim() || ASCII_CTRL_RE.test(secret)) {
     return { skipped: true, reason: 'client_secret_missing', transcript: null, forceAudioBytes: 0, events: [] };
   }
   if (!(pcm instanceof Uint8Array) || pcm.length === 0 || pcm.length > MAX_PCM_BYTES) {
@@ -112,12 +140,13 @@ export async function captureOnlyRoundtrip(secret, pcm) {
     let responseDoneCount = 0;
     ws.on('message', (data, isBinary) => {
       if (isBinary) {
-        if (forceSent) forceAudioBytes += Buffer.from(data).length;
+        if (forceSent) forceAudioBytes = Math.min(MAX_PCM_BYTES, forceAudioBytes + Buffer.from(data).length);
         return;
       }
       let msg;
       try { msg = JSON.parse(String(data)); } catch { return; }
-      pushEvent(msg?.type);
+      if (!msg || typeof msg !== 'object') return;
+      pushEvent(msg.type);
       if (msg.type === 'response.done') responseDoneCount += 1;
       if (msg.type === 'session.created') {
         send({
@@ -142,7 +171,10 @@ export async function captureOnlyRoundtrip(secret, pcm) {
             await new Promise((r) => setTimeout(r, 95));
           }
           if (!cancelled) pushEvent('client.streamed');
-        })();
+        })().catch((err) => {
+          pushEvent('stream_error:' + redactSecret(err?.message || err));
+          done();
+        });
       }
       if (msg.type === 'response.created' && !forceSent) {
         if (send({ type: 'response.cancel' })) {
@@ -150,7 +182,8 @@ export async function captureOnlyRoundtrip(secret, pcm) {
         }
       }
       if (msg.type === 'conversation.item.input_audio_transcription.completed') {
-        transcript = (msg.transcript || '').trim();
+        const rawTx = typeof msg.transcript === 'string' ? msg.transcript.trim().slice(0, MAX_TRANSCRIPT_CHARS) : '';
+        transcript = rawTx;
         pushEvent('TX:' + transcript);
       }
       if (msg.type === 'response.done' && transcript && !forceSent) {
@@ -168,8 +201,15 @@ export async function captureOnlyRoundtrip(secret, pcm) {
           pushEvent('force_sent');
         }
       }
-      if (msg.type === 'response.output_audio.delta' && typeof msg.delta === 'string' && msg.delta && forceSent) {
-        forceAudioBytes += Buffer.from(msg.delta, 'base64').length;
+      if (
+        msg.type === 'response.output_audio.delta' &&
+        typeof msg.delta === 'string' &&
+        msg.delta.length > 0 &&
+        msg.delta.length <= MAX_DELTA_BASE64_CHARS &&
+        forceSent &&
+        forceAudioBytes < MAX_PCM_BYTES
+      ) {
+        forceAudioBytes = Math.min(MAX_PCM_BYTES, forceAudioBytes + Buffer.from(msg.delta, 'base64').length);
       }
       if (msg.type === 'response.done' && forceSent && responseDoneCount >= 2) {
         try { ws.close(); } catch { /* ignore */ }
@@ -188,6 +228,7 @@ export async function captureOnlyRoundtrip(secret, pcm) {
 
 export async function main() {
   const key = loadVoiceKey();
+  assertValidKey(key, 'main');
   mkdirSync(OUT, { recursive: true });
   const report = { at: new Date().toISOString(), zone: 'Africa/Lagos (UTC+1)', checks: {} };
   report.checks.client_secret = await mint(key);
@@ -199,6 +240,10 @@ export async function main() {
   if (!existsSync(wav)) throw new Error('missing prompt.wav — run scripts/voice/roundtrip.mjs first');
   if (!existsSync(pcmPath)) throw new Error('missing prompt.pcm — run scripts/voice/roundtrip.mjs first');
   report.checks.stt_rest = await stt(key, wav);
+  const pcmStat = statSync(pcmPath);
+  if (!pcmStat.isFile() || pcmStat.size === 0 || pcmStat.size > MAX_PCM_BYTES) {
+    throw new RangeError(`prompt.pcm invalid or out of bounds (size=${pcmStat.size})`);
+  }
   const pcm = readFileSync(pcmPath);
   report.checks.capture_only_then_force = await captureOnlyRoundtrip(secret, pcm);
   report.ok = Boolean(
