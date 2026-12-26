@@ -84,23 +84,38 @@ export function allowCancel(budget: CancelBudget, now = Date.now()): boolean {
     const windowStartMs = budget.windowStartMs;
     const rawCount = budget.count;
     let currentCount: number;
-    if (
-      typeof windowStartMs !== "number" ||
-      !Number.isFinite(windowStartMs) ||
-      !Number.isSafeInteger(rawCount) ||
-      rawCount < 0 ||
-      safeNow < windowStartMs ||
-      safeNow - windowStartMs > CANCEL_BUDGET_WINDOW_MS
-    ) {
-      budget.windowStartMs = safeNow;
-      budget.count = 0;
-      currentCount = 0;
-    } else {
-      currentCount = rawCount;
+    let prevWindowStartMs: number | undefined;
+    let rolledWindow = false;
+    try {
+      if (
+        typeof windowStartMs !== "number" ||
+        !Number.isFinite(windowStartMs) ||
+        !Number.isSafeInteger(rawCount) ||
+        rawCount < 0 ||
+        safeNow < windowStartMs ||
+        safeNow - windowStartMs > CANCEL_BUDGET_WINDOW_MS
+      ) {
+        prevWindowStartMs = windowStartMs;
+        budget.windowStartMs = safeNow;
+        rolledWindow = true;
+        budget.count = 0;
+        currentCount = 0;
+      } else {
+        currentCount = rawCount;
+      }
+      if (currentCount >= CANCEL_BUDGET_MAX) return false;
+      budget.count = currentCount + 1;
+      return true;
+    } catch {
+      if (rolledWindow) {
+        try {
+          budget.windowStartMs = prevWindowStartMs as number;
+        } catch {
+          /* ignore rollback failure on non-writable budget */
+        }
+      }
+      return false;
     }
-    if (currentCount >= CANCEL_BUDGET_MAX) return false;
-    budget.count = currentCount + 1;
-    return true;
   } catch {
     return false;
   }
@@ -108,6 +123,7 @@ export function allowCancel(budget: CancelBudget, now = Date.now()): boolean {
 
 export type TranscriptDedupe = { last: string; atMs: number };
 export const TRANSCRIPT_DEDUPE_TTL_MS = 2_000;
+export const MAX_TRANSCRIPT_DEDUPE_CHARS = 4_096;
 
 export function createTranscriptDedupe(): TranscriptDedupe {
   return { last: "", atMs: 0 };
@@ -119,7 +135,7 @@ export function shouldAcceptTranscript(
   now = Date.now(),
   ttlMs = TRANSCRIPT_DEDUPE_TTL_MS,
 ): boolean {
-  if (!isPlainRecord(dedupe) || typeof text !== "string") return false;
+  if (!isPlainRecord(dedupe) || typeof text !== "string" || text.length > MAX_TRANSCRIPT_DEDUPE_CHARS) return false;
   const trimmed = text.trim();
   if (!trimmed) return false;
   const safeTtl =
@@ -142,9 +158,23 @@ export function shouldAcceptTranscript(
     ) {
       return false;
     }
-    dedupe.last = trimmed;
-    dedupe.atMs = safeNow;
-    return true;
+    const rawPrevLast = dedupe.last;
+    let wroteLast = false;
+    try {
+      dedupe.last = trimmed;
+      wroteLast = true;
+      dedupe.atMs = safeNow;
+      return true;
+    } catch {
+      if (wroteLast) {
+        try {
+          dedupe.last = rawPrevLast;
+        } catch {
+          /* ignore rollback failure on non-writable dedupe */
+        }
+      }
+      return false;
+    }
   } catch {
     return false;
   }

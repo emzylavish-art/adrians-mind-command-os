@@ -8,6 +8,7 @@ import { sharedAudioOutput } from "../voice/audio-output.ts";
 import { REALTIME_SAMPLE_RATE } from "../voice/realtime-session.ts";
 
 export const SPEAKER_VOLUME_KEY = "amcos.voice.output.volume.v1";
+export const MAX_STORED_VOLUME_CHARS = 32;
 export const MAX_SPEAKER_SAMPLE_RATE = 384_000;
 export const MAX_SPEAKER_BASE64_CHARS = 1_398_104; // ~1 MiB decoded PCM16
 export const MAX_QUEUED_SPEAKER_SOURCES = 256;
@@ -80,7 +81,7 @@ export function readStoredVolume(storage?: Pick<Storage, "getItem"> | null): num
     const getItem = safeReadProp<Storage["getItem"]>(storage, "getItem");
     if (!storage || typeof getItem !== "function") return 1;
     const raw = getItem.call(storage, SPEAKER_VOLUME_KEY);
-    if (typeof raw !== "string" || raw.trim() === "") return 1;
+    if (typeof raw !== "string" || raw.length > MAX_STORED_VOLUME_CHARS || raw.trim() === "") return 1;
     const n = Number(raw);
     if (!Number.isFinite(n)) return 1;
     return clampVolume(n);
@@ -212,7 +213,7 @@ export class LiveSpeakerGain {
   }
 
   setMuted(next: boolean) {
-    const muted = Boolean(next);
+    const muted = next === true;
     this.muted = muted;
     if (this.gain) {
       try {

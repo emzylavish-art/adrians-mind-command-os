@@ -11,6 +11,7 @@ import {
   MAX_RECONNECT_ATTEMPTS,
   nextReconnectDelayMs,
   secretNeedsRemint,
+  MAX_TRANSCRIPT_DEDUPE_CHARS,
   shouldAcceptTranscript,
 } from "./spam-guard.ts";
 
@@ -183,5 +184,39 @@ it("guards nullish/array state, corrupted counts/generations, non-string text, a
     const d0 = createTranscriptDedupe();
     assert.equal(shouldAcceptTranscript(d0, "hello", -0), true);
     assert.equal(Object.is(d0.atMs, 0), true);
+  });
+  it("rejects oversized transcript dedupe inputs and rolls back partial budget/dedupe writes (Cycle 761)", () => {
+    const dedupe = createTranscriptDedupe();
+    assert.equal(shouldAcceptTranscript(dedupe, "a".repeat(MAX_TRANSCRIPT_DEDUPE_CHARS + 1), 1000), false);
+    assert.equal(dedupe.last, "");
+    assert.equal(dedupe.atMs, 0);
+
+    // Partial dedupe write failure (atMs throws) rolls back last
+    const partialDedupe = { last: "prev" };
+    Object.defineProperty(partialDedupe, "atMs", {
+      get() {
+        return 100;
+      },
+      set() {
+        throw new Error("readonly atMs");
+      },
+      enumerable: true,
+    });
+    assert.equal(shouldAcceptTranscript(partialDedupe as unknown as ReturnType<typeof createTranscriptDedupe>, "next", 5000), false);
+    assert.equal(partialDedupe.last, "prev");
+
+    // Partial budget write failure (count throws on window rollover) rolls back windowStartMs
+    const partialBudget = { windowStartMs: 1000 };
+    Object.defineProperty(partialBudget, "count", {
+      get() {
+        return 0;
+      },
+      set() {
+        throw new Error("readonly count");
+      },
+      enumerable: true,
+    });
+    assert.equal(allowCancel(partialBudget as unknown as ReturnType<typeof createCancelBudget>, 10_000), false);
+    assert.equal(partialBudget.windowStartMs, 1000);
   });
 });

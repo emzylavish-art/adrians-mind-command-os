@@ -194,7 +194,7 @@ export async function probeMicrophone(options?: {
   getUserMedia?: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
   signal?: AbortSignal;
 }): Promise<MicPreflightResult> {
-  const safeOptions = options && typeof options === "object" ? options : undefined;
+  const safeOptions = options && typeof options === "object" && !Array.isArray(options) ? options : undefined;
   const signal = safeReadProp(safeOptions, "signal") as AbortSignal | undefined;
   if (safeIsSignalAborted(signal)) {
     return freezeResult({ ok: false, code: "other", error: "Microphone check was canceled." });

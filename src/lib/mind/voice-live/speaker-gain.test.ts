@@ -801,4 +801,21 @@ it("normalizes -0 volumes and isolates hostile GainNode setters and sync/non-Pro
       (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
     }
   });
+  it("bounds readStoredVolume string length and requires strict boolean true for setMuted (Cycle 761)", () => {
+    const oversizedStorage = {
+      getItem: () => " ".repeat(MAX_STORED_VOLUME_CHARS) + "0.2",
+    };
+    assert.equal(readStoredVolume(oversizedStorage), 1);
+
+    const sp = new LiveSpeakerGain(0.8);
+    sp.setMuted("false" as unknown as boolean);
+    assert.equal(sp.isMuted, false);
+    sp.setMuted(1 as unknown as boolean);
+    assert.equal(sp.isMuted, false);
+    sp.setMuted(true);
+    assert.equal(sp.isMuted, true);
+    sp.setMuted(false);
+    assert.equal(sp.isMuted, false);
+    sp.dispose();
+  });
 });

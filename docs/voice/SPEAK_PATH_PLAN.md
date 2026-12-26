@@ -6530,3 +6530,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --experimental-strip-types --test src/lib/mind/voice-live/attachments.test.ts src/lib/mind/voice-live/bar-state.test.ts src/lib/mind/voice-live/connect-timeout.test.ts src/lib/mind/voice-live/occupancy.test.ts`: **45 passed** (0 failures, 194.2 ms).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 440.8 ms, `pipecat_ws`: 12.9 ms, `whisper_loop`: 2.5 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 71.1 ms).
 - **Honest scope note**: Cycle 760 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 63.5% < 90%; not pushed).
+
+### Cycle 761 (20261226T173616Z) — Harden Spam-Guard/Mic-Probe/Speaker-Gain Bounds, Partial-Write Rollbacks & Strict Mute Guard
+- **Changes**:
+  - `src/lib/mind/voice-live/spam-guard.ts`:
+    - Exported `MAX_TRANSCRIPT_DEDUPE_CHARS = 4_096` and rejected oversized transcript strings in `shouldAcceptTranscript()` before `.trim()` and `dedupe.last` retention.
+    - Added partial-write rollback in `allowCancel()` (restores `windowStartMs` if `budget.count` write throws during window rollover) and `shouldAcceptTranscript()` (restores `dedupe.last` if `dedupe.atMs` write throws).
+  - `src/lib/mind/voice-live/mic-probe.ts`:
+    - Rejected `Array.isArray(options)` in `probeMicrophone()` so array objects cannot masquerade as options bags.
+  - `src/lib/mind/voice-live/speaker-gain.ts`:
+    - Exported `MAX_STORED_VOLUME_CHARS = 32` and bounded `readStoredVolume()` string length before `.trim()` / `Number(raw)`.
+    - Tightened `LiveSpeakerGain.setMuted()` from `Boolean(next)` to strict `next === true` so truthy non-booleans cannot accidentally mute output.
+  - Audited `src/lib/mind/voice-live/barge-in.ts`, `src/lib/mind/voice-live/types.ts`, and `src/lib/mind/voice-live/playback.ts` (preserved Cycle 674 `Boolean` coercion contract on `playback.isPlaying`; `barge-in.ts` and `types.ts` already hardened).
+  - **Tests**: Added Cycle 761 regression tests in `src/lib/mind/voice-live/spam-guard.test.ts`, `src/lib/mind/voice-live/mic-probe.test.ts`, and `src/lib/mind/voice-live/speaker-gain.test.ts`.
+- **Tests & verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/spam-guard.test.ts src/lib/mind/voice-live/mic-probe.test.ts src/lib/mind/voice-live/barge-in.test.ts src/lib/mind/voice-live/types.test.ts src/lib/mind/voice-live/speaker-gain.test.ts src/lib/mind/voice-live/playback.test.ts`: **56 passed** (0 failures, 183.4 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 411.5 ms, `pipecat_ws`: 10.2 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 47.3 ms).
+- **Honest scope note**: Cycle 761 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 63.7% < 90%; not pushed).

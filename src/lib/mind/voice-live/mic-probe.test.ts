@@ -325,4 +325,24 @@ it("isolates hostile device getters, Error subclasses, AbortSignal getters, and 
     }
     assert.equal(Object.isFrozen(hugeErr), true);
   });
+  it("ignores Array options passed to probeMicrophone (Cycle 761)", async () => {
+    const arrOpts = [] as unknown as Parameters<typeof probeMicrophone>[0];
+    (arrOpts as unknown as Record<string, unknown>).getUserMedia = async () => {
+      throw new Error("should not invoke array property");
+    };
+    const origNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    Object.defineProperty(globalThis, "navigator", {
+      value: {},
+      configurable: true,
+      writable: true,
+    });
+    try {
+      const res = await probeMicrophone(arrOpts);
+      assert.equal(res.ok, false);
+      if (!res.ok) assert.equal(res.code, "unavailable");
+    } finally {
+      if (origNav) Object.defineProperty(globalThis, "navigator", origNav);
+      else delete (globalThis as Record<string, unknown>).navigator;
+    }
+  });
 });
