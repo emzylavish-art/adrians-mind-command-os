@@ -6703,3 +6703,12 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **fast** (VS_WHISPER_PREFIX=1, CHUNK=auto, LLM_STRIP_END=1): p50 480.5 ms, max 517.9; STT p50 261.8; LLM first clause p50 137.4; Piper p50 70.2; cold p50 596.8 ms, max 618.0; first turn 722.4 ms; 1 prefix commit per run.
 - Change from fast: warm p50 −13.2 ms, warm max −52.1 ms, cold p50 −50.6 ms, first turn −99.0 ms. STT p50 −23.8 ms. Barge-in to TTS stop was 0.6–0.7 ms in both, with 0 chunks after barge-in.
 - Conclusion: with this 1-utterance clip, the prefix commit cuts the tail more than the median. STT is still about 55% of the time. Next lever: a smaller or faster STT decode (e.g. beam=1, base vs tiny compute type) or earlier VAD stop.
+
+### Cycle 773 (20261226T204552Z) — Paced A/B of opt-in STT levers on whisper_loop fast
+- beam_size=1 and condition_on_previous_text=False were already the defaults (`whisper_stt.py`), so I tested the opt-in levers instead. All runs used `VS_V2V_PACED=1 VS_WHISPER_LOOP_PROFILE=fast`, 5 warm plus 5 cold runs each, one after the other on the shared box.
+- Baseline, fast (cycle 772): warm p50 480.5 / max 517.9 ms, STT p50 261.8, cold p50 596.8, first turn 722.4.
+- +TRIM_TAIL=1: warm p50 456.4 / max 565.7, STT p50 266.7, cold p50 526.4, first turn 642.1.
+- +SPEC_MS=200 + SPEC_PROMOTE=1: warm p50 482.1 / max 496.2, STT p50 252.0, cold p50 541.7, first turn 586.8.
+- Both: warm p50 441.2 / max 562.6, STT p50 243.5 / max 248.8, cold p50 554.8, first turn 571.1.
+- Barge-in to TTS stop was 0.6 ms in all runs, with 0 chunks after barge-in. The transcript matched across runs.
+- Conclusion: the warm p50 changes (−39 to +2 ms) are about the size of run-to-run noise on this shared box. The steadier signals are first turn (−80 to −151 ms) and the tighter STT max with both levers on. The probe sends the VAD stop right after the clip, so the speculative tail gets little silence to work in; a live VAD hangover would help it more. Neither lever was promoted to the default yet.
