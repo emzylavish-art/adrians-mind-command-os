@@ -45,6 +45,7 @@ TAIL_SILENCE_MS = 1200
 BARGE_AFTER_AUDIO_MS = 300  # let the reply play this long before barging in
 TIMEOUT_S = 20.0
 MAX_PCM_BYTES = RATE * 2 * 600  # 10 minutes of 24 kHz PCM16 mono
+MAX_PATH_CHARS = 4096
 DEFAULT_CLIP = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..",
                                             "fixtures", "audio", "probe_clip_24k.pcm"))
 
@@ -332,11 +333,17 @@ def main() -> int:
     if any(ord(c) < 0x20 or ord(c) == 0x7F for c in raw_clip):
         return fail(PROBE, "VS_PROBE_PCM must not contain control characters")
     clip = raw_clip.strip() or DEFAULT_CLIP
-    base = {"clip": os.path.relpath(clip, os.getcwd()) if os.path.isfile(clip) else None,
+    if len(clip) > MAX_PATH_CHARS:
+        return fail(PROBE, f"VS_PROBE_PCM exceeds MAX_PATH_CHARS ({MAX_PATH_CHARS})")
+    try:
+        clip_exists = os.path.isfile(clip)
+    except OSError as e:
+        return fail(PROBE, f"OSError: {e}")
+    base = {"clip": os.path.relpath(clip, os.getcwd()) if clip_exists else None,
             "endpoint": endpoint, "targets_ms": {"v2v": 1000, "bargein_cancel_to_mute": 150}}
     if not key_present():
         return skip(PROBE, f"{KEY_ENV} absent on box — live xai_realtime session not opened", base)
-    if not clip or not os.path.isfile(clip):
+    if not clip or not clip_exists:
         return skip(PROBE, "VS_PROBE_PCM (raw PCM16 mono 24 kHz speech clip) not provided — live session not opened", base)
     try:
         clip_size = os.path.getsize(clip)

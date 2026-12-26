@@ -130,6 +130,9 @@ def build_gap_fixtures(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    if isinstance(argv, (str, bytes, bytearray, memoryview)):
+        print("usage: make_gap_fixtures.py [out_dir] (argv must be a sequence of args, not str/bytes)", file=sys.stderr)
+        return 2
     args = list(sys.argv[1:] if argv is None else argv)
     if len(args) > 1:
         print(f"usage: make_gap_fixtures.py [out_dir] (got {len(args)} args)", file=sys.stderr)

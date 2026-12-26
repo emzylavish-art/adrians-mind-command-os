@@ -18,10 +18,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..", "..", "..", "server", "xai_realtime")))
 
-from _common import _is_finite_number, fail, key_present, redact_secret, skip  # noqa: E402
+from _common import MAX_SAMPLES, _is_finite_number, fail, key_present, redact_secret, skip  # noqa: E402
 
 PROBE = "v2v_budget"
 TARGET_MS = 1000
+MAX_NETWORK_JSON_BYTES = 1024 * 1024  # 1 MiB
 
 
 def verdict(samples: Iterable[int | float], target: int | float = TARGET_MS) -> dict:
@@ -32,6 +33,8 @@ def verdict(samples: Iterable[int | float], target: int | float = TARGET_MS) -> 
     cleaned: list[int | float] = []
     try:
         for v in samples:
+            if len(cleaned) >= MAX_SAMPLES:
+                raise ValueError(f"samples exceeds maximum length {MAX_SAMPLES}")
             if not _is_finite_number(v) or v < 0:
                 raise ValueError(f"invalid latency sample: {v!r}")
             cleaned.append(v)
@@ -67,8 +70,13 @@ def scripted_self_check() -> dict:
 def last_network() -> dict | None:
     path = os.path.join(HERE, "..", "..", "..", "probe-results", "network_latency.json")
     try:
+        if os.path.getsize(path) > MAX_NETWORK_JSON_BYTES:
+            return None
         with open(path, encoding="utf-8") as f:
-            d = json.load(f)
+            raw = f.read(MAX_NETWORK_JSON_BYTES + 1)
+        if len(raw) > MAX_NETWORK_JSON_BYTES:
+            return None
+        d = json.loads(raw)
         if not isinstance(d, Mapping):
             return None
         summary = {"status": d.get("status"), "timings_ms": d.get("timings_ms"), "ts_unix_ms": d.get("ts_unix_ms")}

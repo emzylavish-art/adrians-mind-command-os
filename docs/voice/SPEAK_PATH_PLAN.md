@@ -6147,3 +6147,24 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py`: **17 passed** (0 failures, 0.71s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 407.9 ms, `pipecat_ws`: 10.5 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 49.1 ms).
 - **Honest scope note**: Cycle 738 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 59.6% < 90%; not pushed).
+
+
+### Cycle 739 — Harden Utility, Fixture & Budget Probes Path, Sample-Bound, Mapping & CLI Argv Guards (2026-12-26)
+- **Changes**:
+  - `scripts/voice/dry_construct_all.py`:
+    - Added `MAX_PATH_CHARS = 4096`, `_has_control_chars()`, and `_validate_path()` to harden `_load()`, rejecting non-`str`/`os.PathLike` inputs, `bytes` `PathLike` values, empty/whitespace paths, oversized paths, and ASCII control characters / NUL in both `str` and `Path` inputs.
+    - Generalized `run()` to accept `Mapping` results from `dry_construct()` / `stt_settings`, and enforced strict boolean `out.get("ok") is True` in `main()`.
+  - `scripts/voice/probes/barge_in_probe.py`:
+    - Bounded `_is_pos_int()` to `<= sys.maxsize`.
+    - Hardened `main()` to fail cleanly on negative `local_cancel_flag_ms` or non-`Mapping` results from `bus_feeder_pipeline_timing()` / `mode_switch_router_timing()`.
+  - `scripts/voice/probes/live_xai_realtime_probe.py`:
+    - Added `MAX_PATH_CHARS = 4096` and bounded `VS_PROBE_PCM` length + wrapped `os.path.isfile()` in `OSError` handling in `main()` so oversized or invalid paths fail cleanly instead of raising uncaught `ENAMETOOLONG`.
+  - `scripts/voice/probes/v2v_budget_probe.py`:
+    - Enforced `MAX_SAMPLES` in `verdict()` so unbounded iterables cannot OOM the probe, and added `MAX_NETWORK_JSON_BYTES = 1 MiB` size/read caps in `last_network()`.
+  - `scripts/voice/make_synth_pause_clip.py` & `scripts/voice/probes/make_gap_fixtures.py`:
+    - Guarded `main(argv)` against `str`/`bytes`/`bytearray`/`memoryview` inputs so callers cannot accidentally split a path string into single-character CLI arguments.
+  - Unit tests: Added `test_cycle739_utility_and_budget_probes_hardening` in `scripts/voice/probes/test_core_probes.py`.
+- **Tests & verification**:
+  - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_dry_construct_and_ws_probes.py scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_live_xai_realtime_probe.py scripts/voice/probes/test_standalone_probes.py`: **81 passed** (0 failures, 5.68s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 398.4 ms, `pipecat_ws`: 10.9 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 65.4 ms).
+- **Honest scope note**: Cycle 739 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 59.7% < 90%; not pushed).

@@ -25,7 +25,7 @@ MAX_RUNS = 1_000
 
 
 def _is_pos_int(value: object) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+    return isinstance(value, int) and not isinstance(value, bool) and 0 < value <= sys.maxsize
 
 
 def _require_pos_int(value: int, name: str, max_value: int | None = None) -> int:
@@ -365,6 +365,8 @@ def main() -> int:
         "bus_xai_realtime": bus_xai,
         "mode_switch_router": router_switch,
     }
+    if local_ms < 0:
+        return fail(PROBE, f"negative local_cancel_flag_ms measurement: {local_ms!r}", extra=common_extra)
     if not isinstance(scripted, Mapping) or scripted.get("guard_correct") is not True:
         return fail(PROBE, "scripted XaiRealtimeAdapter echo-guard self-check failed", extra=common_extra)
     xai_runs = bus_xai.get("runs") if isinstance(bus_xai, Mapping) else None
@@ -377,7 +379,13 @@ def main() -> int:
     ):
         return fail(PROBE, "bus_xai_realtime_timing cancel_returned mismatch", extra=common_extra)
     for label, item in (("bus_feeder_pipecat", bus), ("bus_feeder_whisper_loop", bus_wl)):
-        if isinstance(item, Mapping) and "runs" in item and item.get("kind") != "UNAVAILABLE":
+        if not isinstance(item, Mapping):
+            return fail(
+                PROBE,
+                f"{label} returned non-mapping: {type(item).__name__}",
+                extra=common_extra,
+            )
+        if "runs" in item and item.get("kind") != "UNAVAILABLE":
             i_runs = item.get("runs")
             i_stopped = item.get("stopped")
             if not _is_pos_int(i_runs) or isinstance(i_stopped, bool) or i_stopped != i_runs:
@@ -386,7 +394,13 @@ def main() -> int:
                     f"{label} stopped mismatch ({i_stopped}/{i_runs})",
                     extra=common_extra,
                 )
-    if isinstance(router_switch, Mapping) and "runs" in router_switch and router_switch.get("kind") != "UNAVAILABLE":
+    if not isinstance(router_switch, Mapping):
+        return fail(
+            PROBE,
+            f"mode_switch_router returned non-mapping: {type(router_switch).__name__}",
+            extra=common_extra,
+        )
+    if "runs" in router_switch and router_switch.get("kind") != "UNAVAILABLE":
         r_runs = router_switch.get("runs")
         sw_obj = router_switch.get("switch_to_outgoing_tts_stop")
         bg_obj = router_switch.get("bargein_to_incoming_tts_stop")

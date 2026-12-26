@@ -17,12 +17,14 @@ import os
 import sys
 import time
 import types
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Sequence
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVER = ROOT / "server"
 MAX_MODE_CHARS = 64
+MAX_PATH_CHARS = 4096
 MAX_ERROR_CHARS = 2048
 
 MODES = types.MappingProxyType({
@@ -50,20 +52,32 @@ ISOLATED_MODES = frozenset({"whisper_loop", "whisper_loop_fast"})
 EXPECT_MODE = types.MappingProxyType({"whisper_loop_fast": "whisper_loop", "pipecat_ws": "pipecat"})
 
 
-def _load(mode: str, path: Path | str):
+def _has_control_chars(s: str) -> bool:
+    return any(ord(c) < 0x20 or ord(c) == 0x7F for c in s)
+
+
+def _validate_path(mode: str, path: os.PathLike[str] | str) -> Path:
+    if not isinstance(path, (str, os.PathLike)):
+        raise ValueError(f"mode {mode!r} path must be a Path or str, got {type(path).__name__}")
+    raw = os.fspath(path)
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError(f"mode {mode!r} path must be a clean non-empty path")
+    if len(raw) > MAX_PATH_CHARS:
+        raise ValueError(f"mode {mode!r} path exceeds maximum length ({len(raw)} > {MAX_PATH_CHARS})")
+    if _has_control_chars(raw):
+        raise ValueError(f"mode {mode!r} path must not contain NUL or ASCII control characters")
+    return Path(raw)
+
+
+def _load(mode: str, path: os.PathLike[str] | str):
     if (
         not isinstance(mode, str)
         or not mode.strip()
         or len(mode) > MAX_MODE_CHARS
-        or any(ord(c) < 0x20 or ord(c) == 0x7F for c in mode)
+        or _has_control_chars(mode)
     ):
         raise ValueError(f"mode must be a clean non-empty str <= {MAX_MODE_CHARS} chars, got {mode!r}")
-    if isinstance(path, str):
-        if not path.strip() or "\x00" in path:
-            raise ValueError(f"mode {mode!r} path must be a clean non-empty path")
-        path = Path(path)
-    elif not isinstance(path, Path):
-        raise ValueError(f"mode {mode!r} path must be a Path or str, got {type(path).__name__}")
+    path = _validate_path(mode, path)
     if not path.is_file():
         raise FileNotFoundError(f"mode {mode!r} module not found: {path}")
     for p in (str(path.parent), str(SERVER / "speak_state")):
@@ -114,7 +128,7 @@ def run(modes: list[str]) -> dict:
             with contextlib.redirect_stdout(io.StringIO()):
                 r = _load(m, MODES[m]).dry_construct()
             elapsed_ms = max(0.0, round((time.perf_counter() - t0) * 1000, 1))
-            if not isinstance(r, dict):
+            if not isinstance(r, Mapping):
                 results[m] = {
                     "ok": False,
                     "error": f"dry_construct() returned {type(r).__name__}, expected dict",
@@ -131,7 +145,7 @@ def run(modes: list[str]) -> dict:
                     ok
                     and isinstance(proc_types, (list, tuple))
                     and "FasterWhisperSTT" in proc_types
-                    and isinstance(st, dict)
+                    and isinstance(st, Mapping)
                     and st.get("prefix") is True
                     and st.get("chunk_auto") is True
                 )
@@ -175,7 +189,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     a = ap.parse_args(argv)
     out = run(a.mode or list(MODES))
     print(json.dumps(out, indent=2, allow_nan=False))
-    return 0 if out["ok"] else 1
+    return 0 if isinstance(out, Mapping) and out.get("ok") is True else 1
 
 
 if __name__ == "__main__":

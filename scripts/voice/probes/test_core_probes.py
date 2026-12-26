@@ -1036,3 +1036,99 @@ def test_cycle729_barge_in_and_v2v_mapping_and_bounds_guards(monkeypatch, capsys
     assert rc == 0  # SKIPPED (key absent)
     out = json.loads(capsys.readouterr().out)
     assert out["status"] == "SKIPPED"
+
+
+def test_cycle739_utility_and_budget_probes_hardening(tmp_path, monkeypatch, capsys):
+    import importlib.util
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+
+    def _load_mod(name: str, rel: str):
+        spec = importlib.util.spec_from_file_location(name, root / rel)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    dry_mod = _load_mod("dry_construct_all_c739", "scripts/voice/dry_construct_all.py")
+    synth_mod = _load_mod("make_synth_pause_clip_c739", "scripts/voice/make_synth_pause_clip.py")
+    gaps_mod = _load_mod("make_gap_fixtures_c739", "scripts/voice/probes/make_gap_fixtures.py")
+    live_mod = _load_mod("live_xai_realtime_probe_c739", "scripts/voice/probes/live_xai_realtime_probe.py")
+
+    # 1. dry_construct_all._load rejects control chars in Path/str, bytes PathLike, and oversized paths
+    class _BytesPath:
+        def __fspath__(self):
+            return b"/tmp/foo.py"
+
+    for bad_path in (
+        "bad\npath.py",
+        Path("bad\rpath.py"),
+        Path("   "),
+        _BytesPath(),
+        "a" * (dry_mod.MAX_PATH_CHARS + 1),
+    ):
+        with pytest.raises(ValueError):
+            dry_mod._load("pipecat", bad_path)  # type: ignore[arg-type]
+
+    # dry_construct_all.main enforces strict boolean out["ok"] is True
+    monkeypatch.setattr(dry_mod, "run", lambda modes: {"ok": 1, "modes": {}})
+    assert dry_mod.main(["--mode", "pipecat"]) == 1
+    capsys.readouterr()
+
+    # 2. barge_in_probe bounds _is_pos_int to sys.maxsize and rejects negative local_ms or non-mapping sub-results
+    assert barge_in_probe._is_pos_int(sys.maxsize) is True
+    assert barge_in_probe._is_pos_int(sys.maxsize + 1) is False
+
+    monkeypatch.setattr(barge_in_probe, "local_cancel_loop_ms", lambda: -0.5)
+    monkeypatch.setattr(barge_in_probe, "scripted_adapter_timeline", lambda: {"guard_correct": True})
+    monkeypatch.setattr(barge_in_probe, "bus_feeder_pipeline_timing", lambda mode="pipecat": {"runs": 1, "stopped": 1})
+    monkeypatch.setattr(barge_in_probe, "bus_xai_realtime_timing", lambda: {"runs": 1, "cancel_returned": 1})
+    monkeypatch.setattr(
+        barge_in_probe,
+        "mode_switch_router_timing",
+        lambda: {
+            "runs": 1,
+            "switch_to_outgoing_tts_stop": {"stopped": 1},
+            "bargein_to_incoming_tts_stop": {"stopped": 1},
+            "incoming_kept_speaking_through_switch": 1,
+        },
+    )
+    assert barge_in_probe.main() == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "FAIL" and "negative local_cancel_flag_ms" in payload["error"]
+
+    monkeypatch.setattr(barge_in_probe, "local_cancel_loop_ms", lambda: 0.1)
+    monkeypatch.setattr(barge_in_probe, "bus_feeder_pipeline_timing", lambda mode="pipecat": "bad-bus")
+    assert barge_in_probe.main() == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "FAIL" and "non-mapping" in payload["error"]
+
+    monkeypatch.setattr(barge_in_probe, "bus_feeder_pipeline_timing", lambda mode="pipecat": {"runs": 1, "stopped": 1})
+    monkeypatch.setattr(barge_in_probe, "mode_switch_router_timing", lambda: ["not-a-mapping"])
+    assert barge_in_probe.main() == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "FAIL" and "mode_switch_router returned non-mapping" in payload["error"]
+
+    # 3. live_xai_realtime_probe.main rejects oversized VS_PROBE_PCM path before os.path.isfile
+    monkeypatch.setenv("VS_PROBE_PCM", "x" * (live_mod.MAX_PATH_CHARS + 1))
+    assert live_mod.main() == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "FAIL" and "MAX_PATH_CHARS" in payload["error"]
+    monkeypatch.delenv("VS_PROBE_PCM", raising=False)
+
+    # 4. v2v_budget_probe.verdict enforces MAX_SAMPLES and last_network rejects oversized JSON
+    monkeypatch.setattr(v2v_budget_probe, "MAX_SAMPLES", 3)
+    with pytest.raises(ValueError, match="maximum length"):
+        v2v_budget_probe.verdict([10, 20, 30, 40])
+
+    fake_net = tmp_path / "network_latency.json"
+    fake_net.write_text("{" + " " * (v2v_budget_probe.MAX_NETWORK_JSON_BYTES + 10) + "}", encoding="utf-8")
+    monkeypatch.setattr(v2v_budget_probe.os.path, "join", lambda *parts: str(fake_net))
+    assert v2v_budget_probe.last_network() is None
+
+    # 5. make_synth_pause_clip.main and make_gap_fixtures.main reject str/bytes argv
+    for mod in (synth_mod, gaps_mod):
+        for bad_argv in ("out.pcm", b"out.pcm", memoryview(b"out.pcm")):
+            assert mod.main(bad_argv) == 2  # type: ignore[arg-type]
+            assert "argv must be a sequence" in capsys.readouterr().err
