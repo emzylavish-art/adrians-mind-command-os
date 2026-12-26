@@ -12,8 +12,10 @@ reply by turn id) and keep the released text to merge with the next final.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from datetime import datetime, timezone
 import math
+import sys
 
 from pipecat.frames.frames import (CancelFrame, EndFrame, Frame, InterruptionFrame, TranscriptionFrame,
                                    VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame)
@@ -43,17 +45,21 @@ _MAX_EVENT_TEXT_CHARS = 256
 TURN_SRC_KEY = "vs_turn_src_id"
 
 
+def _has_control_chars(s: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in s)
+
+
 def _valid_src_id(value: object) -> int | float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    if not math.isfinite(value) or value <= 0:
+    if not math.isfinite(value) or value <= 0 or value > sys.maxsize:
         return None
     return value
 
 
 def _extract_src_id(frame: Frame) -> int | float | None:
     meta = getattr(frame, "metadata", None)
-    if isinstance(meta, dict):
+    if isinstance(meta, Mapping):
         src = _valid_src_id(meta.get(TURN_SRC_KEY))
         if src is not None:
             return src
@@ -156,7 +162,7 @@ class TurnGate(FrameProcessor):
             return
         if isinstance(frame, InterruptionFrame):
             meta = getattr(frame, "metadata", None)
-            if isinstance(meta, dict) and meta.get("source") in ("disconnect", "mode_switch"):
+            if isinstance(meta, Mapping) and meta.get("source") in ("disconnect", "mode_switch"):
                 self.reset()
             await self.push_frame(frame, direction)
             return
@@ -180,7 +186,9 @@ class TurnGate(FrameProcessor):
             if src_id is not None:
                 self._held_src_id = src_id if self._held_src_id is None else max(self._held_src_id, src_id)
             if isinstance(frame.user_id, str):
-                self._user_id = frame.user_id[:_MAX_USER_ID_CHARS]
+                uid = frame.user_id[:_MAX_USER_ID_CHARS]
+                if not _has_control_chars(uid):
+                    self._user_id = uid
             self._cancel_timer()
             if self.mode == "cancel":
                 if not self._speaking:

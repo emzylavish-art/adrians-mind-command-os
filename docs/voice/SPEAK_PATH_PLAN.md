@@ -5922,3 +5922,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/pytest -q server/pipecat/`: **85 passed** (0 failures, 48.84s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 396.6 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 47.6 ms).
 - **Honest scope note**: Cycle 725 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 57% < 90%; not pushed).
+
+### Cycle 726 (20261226T084320Z) — Harden `server/whisper_loop/loop.py` & `turn_gate.py` Mapping Metadata, Bounds, & Control-Char Guards
+- **Changes**:
+  - `server/whisper_loop/loop.py`:
+    - Added `_is_stale_turn()` accepting any `collections.abc.Mapping` (including `MappingProxyType`) for `TURN_SRC_KEY` across `StubLLM` (`InterimTranscriptionFrame`, `TranscriptionFrame`, `TextFrame`) and `StubTTS`, preserving `drop_untagged=False` for `InterimTranscriptionFrame`/`TranscriptionFrame` and `drop_untagged=True` for `TextFrame`.
+    - Updated `_reply()` with `src_id_override` so `TURN_SRC_KEY` from `Mapping` metadata is preserved on emitted replies.
+  - `server/whisper_loop/turn_gate.py`:
+    - Bounded `_valid_src_id()` to `0 < value <= sys.maxsize`.
+    - Updated `_extract_src_id()` and `InterruptionFrame` `disconnect`/`mode_switch` reset checks to accept any `collections.abc.Mapping` (including `MappingProxyType`).
+    - Added `_has_control_chars()` rejecting ASCII control characters / NUL (`ord < 32` or `ord == 127`) in `frame.user_id` so malformed IDs cannot overwrite clean `self._user_id` or propagate into flushed `TranscriptionFrame`s.
+  - Unit tests: Added `test_cycle726_loop_mapping_stale_turn_guards` in `server/whisper_loop/test_whisper_loop.py` and `test_cycle726_turn_gate_bounds_mapping_and_control_char_user_id` in `server/whisper_loop/test_turn_gate.py`.
+- **Tests & verification**:
+  - `server/pipecat/.venv/bin/pytest -q` on 11 `server/whisper_loop/` unit suites (`test_whisper_loop.py`, `test_turn_gate.py`, `test_bus_bargein.py`, `test_streaming.py`, `test_fallback_reason.py`, `test_echo_cancel.py`, `test_echo_guard.py`, `test_loop_profile.py`, `test_piper_tts.py`, `test_local_llm.py`, `test_whisper_stt_guard.py`): **193 passed** (0 failures, 25.99s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 437.0 ms, `pipecat_ws`: 10.7 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 49.5 ms).
+- **Honest scope note**: Cycle 726 verification ran locally with pytest and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 57.2% < 90%; not pushed).

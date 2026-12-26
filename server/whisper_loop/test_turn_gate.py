@@ -507,3 +507,59 @@ def test_cycle716_turn_gate_bounds_and_timer_error_isolation(monkeypatch):
         assert g.errors == 1
 
     asyncio.run(run())
+
+
+def test_cycle726_turn_gate_bounds_mapping_and_control_char_user_id(monkeypatch):
+    """Cycle 726: _valid_src_id bounds <= sys.maxsize; Mapping metadata supported for TURN_SRC_KEY
+    and disconnect/mode_switch; control-char user_id is rejected."""
+    import sys
+    from types import MappingProxyType
+    from pipecat.frames.frames import InterruptionFrame
+    from pipecat.processors.frame_processor import FrameProcessor as FrameProcessorBase
+    from turn_gate import TURN_SRC_KEY, _valid_src_id
+
+    assert _valid_src_id(1) == 1
+    assert _valid_src_id(sys.maxsize) == sys.maxsize
+    assert _valid_src_id(sys.maxsize + 1) is None
+    assert _valid_src_id(1e100) is None
+    assert _valid_src_id(0) is None
+    assert _valid_src_id(True) is None
+
+    async def _noop(self, frame, direction):
+        return None
+
+    async def run():
+        monkeypatch.setattr(FrameProcessorBase, "process_frame", _noop)
+        g = TurnGate(grace_ms=10, mode="hold")
+        out = []
+
+        async def push(frame, direction=D):
+            out.append(frame)
+
+        g.push_frame = push
+        g._speaking = True
+
+        # Clean user_id captured; MappingProxyType TURN_SRC_KEY extracted
+        tf1 = TranscriptionFrame(text="hello", user_id="alice", timestamp="2026-01-01T00:00:00Z")
+        tf1.id = sys.maxsize + 99  # oversized fallback id ignored
+        tf1.metadata = MappingProxyType({TURN_SRC_KEY: 77})
+        await g.process_frame(tf1, D)
+        assert g._user_id == "alice"
+        assert g._held_src_id == 77
+
+        # Control-char user_id must not overwrite clean user_id
+        tf2 = TranscriptionFrame(text="world", user_id="evil\x00\r\n", timestamp="2026-01-01T00:00:00Z")
+        tf2.id = 88
+        await g.process_frame(tf2, D)
+        assert g._user_id == "alice"
+        assert g._held_src_id == 88
+
+        # MappingProxyType disconnect InterruptionFrame resets held state
+        intr = InterruptionFrame()
+        intr.metadata = MappingProxyType({"source": "disconnect"})
+        await g.process_frame(intr, D)
+        assert g._held == []
+        assert g._held_src_id is None
+        assert g._user_id == ""
+
+    asyncio.run(run())

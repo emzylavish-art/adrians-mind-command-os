@@ -9,6 +9,7 @@ Announces mode=whisper_loop. Dry-construct verifies wiring without API keys.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 import math
 import sys
 from pathlib import Path
@@ -221,12 +222,29 @@ _MAX_TEXT_CHARS = 32_768
 
 
 
-def _reply(src: Frame) -> TextFrame:
+def _is_stale_turn(
+    frame: Frame,
+    fid: int | None,
+    cut_below_id: int,
+    *,
+    drop_untagged: bool = True,
+) -> tuple[bool, int | None]:
+    meta = getattr(frame, "metadata", None)
+    src = _valid_cut_id(meta.get(TURN_SRC_KEY)) if isinstance(meta, Mapping) else None
+    stale = (
+        (src is not None and src < cut_below_id)
+        or (src is None and fid is not None and fid < cut_below_id)
+        or (drop_untagged and src is None and fid is None and cut_below_id > 0)
+    )
+    return stale, src
+
+
+def _reply(src: Frame, *, src_id_override: int | None = None) -> TextFrame:
     """Reply tagged with the id of the transcript frame it answers (cancel-by-turn)."""
     raw_text = getattr(src, "text", "")
     txt = raw_text[:_MAX_TEXT_CHARS] if isinstance(raw_text, str) else ""
     reply = TextFrame(text=f"[whisper-llm] {txt}")
-    src_id = _valid_cut_id(getattr(src, "id", None))
+    src_id = src_id_override if src_id_override is not None else _valid_cut_id(getattr(src, "id", None))
     if src_id is not None:
         reply.metadata[TURN_SRC_KEY] = src_id
     return reply
@@ -286,40 +304,36 @@ class StubLLM(FrameProcessor):
             await self.push_frame(frame, direction)
             if direction != FrameDirection.DOWNSTREAM:
                 return
+            stale, src = _is_stale_turn(frame, fid, self.cut_below_id, drop_untagged=False)
             raw_text = getattr(frame, "text", None)
             if (not self._early_reply_live()
-                    and (fid is None or fid >= self.cut_below_id)
+                    and not stale
                     and isinstance(raw_text, str)
                     and len(raw_text[:_MAX_TEXT_CHARS].split(None, EARLY_START_WORDS)) >= EARLY_START_WORDS):
-                if fid is not None:
-                    self.early_src_id = fid
-                await self.push_frame(_reply(frame), direction)
+                eff_src = src if src is not None else fid
+                if eff_src is not None:
+                    self.early_src_id = eff_src
+                await self.push_frame(_reply(frame, src_id_override=eff_src), direction)
             return
         if isinstance(frame, TranscriptionFrame):
             await self.push_frame(frame, direction)
             if direction != FrameDirection.DOWNSTREAM:
                 return
-            if fid is not None and fid < self.cut_below_id:
+            stale, src = _is_stale_turn(frame, fid, self.cut_below_id, drop_untagged=False)
+            if stale:
                 self.dropped_turns += 1
                 self.early_src_id = None
                 return
             if not self._early_reply_live():
-                await self.push_frame(_reply(frame), direction)
+                await self.push_frame(_reply(frame, src_id_override=src), direction)
             self.early_src_id = None  # turn ends at final
             return
         if isinstance(frame, TextFrame) and direction == FrameDirection.DOWNSTREAM:
-            meta = getattr(frame, "metadata", None)
-            src = _valid_cut_id(meta.get(TURN_SRC_KEY)) if isinstance(meta, dict) else None
-            if (
-                (src is not None and src < self.cut_below_id)
-                or (src is None and fid is not None and fid < self.cut_below_id)
-                or (src is None and fid is None and self.cut_below_id > 0)
-            ):
+            stale, src = _is_stale_turn(frame, fid, self.cut_below_id)
+            if stale:
                 self.dropped_turns += 1
                 return
-            reply = _reply(frame)
-            if src is not None:
-                reply.metadata[TURN_SRC_KEY] = src
+            reply = _reply(frame, src_id_override=src)
             await self.push_frame(reply, direction)
             return
         await self.push_frame(frame, direction)
@@ -378,13 +392,8 @@ class StubTTS(FrameProcessor):
             and direction == FrameDirection.DOWNSTREAM
             and not isinstance(frame, (InterimTranscriptionFrame, TranscriptionFrame))
         ):
-            meta = getattr(frame, "metadata", None)
-            src = _valid_cut_id(meta.get(TURN_SRC_KEY)) if isinstance(meta, dict) else None
-            if (
-                (src is not None and src < self.cut_below_id)
-                or (src is None and fid is not None and fid < self.cut_below_id)
-                or (src is None and fid is None and self.cut_below_id > 0)
-            ):
+            stale, _ = _is_stale_turn(frame, fid, self.cut_below_id)
+            if stale:
                 self.dropped_replies += 1
                 return
             self.speaking = True

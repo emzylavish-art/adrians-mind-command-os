@@ -664,3 +664,89 @@ def test_cycle714_whisper_loop_text_bounds_and_audio_out_isolation():
         assert pushed == [(f1, FrameDirection.DOWNSTREAM)]
 
     asyncio.run(check())
+
+
+def test_cycle726_loop_mapping_stale_turn_guards():
+    """Cycle 726: StubLLM and StubTTS accept MappingProxyType TURN_SRC_KEY across
+    InterimTranscriptionFrame, TranscriptionFrame, and TextFrame, preserving TURN_SRC_KEY."""
+    import asyncio
+    from types import MappingProxyType
+    from pipecat.frames.frames import (
+        InterimTranscriptionFrame,
+        InterruptionFrame,
+        TextFrame,
+        TranscriptionFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+    import loop as wl
+
+    async def check():
+        llm = wl.StubLLM()
+        tts = wl.StubTTS()
+        llm_out = []
+        tts_out = []
+
+        async def _push_llm(f, d=FrameDirection.DOWNSTREAM):
+            llm_out.append(f)
+
+        async def _push_tts(f, d=FrameDirection.DOWNSTREAM):
+            tts_out.append(f)
+
+        llm.push_frame = _push_llm
+        tts.push_frame = _push_tts
+
+        intr = InterruptionFrame()
+        intr.id = 50
+        await llm.process_frame(intr, FrameDirection.DOWNSTREAM)
+        await tts.process_frame(intr, FrameDirection.DOWNSTREAM)
+        assert llm.cut_below_id == 50
+        assert tts.cut_below_id == 50
+        llm_out.clear()
+        tts_out.clear()
+
+        # Stale MappingProxyType TURN_SRC_KEY on Interim, Final, TextFrame, and StubTTS
+        stale_interim = InterimTranscriptionFrame(text="one two three four", user_id="u", timestamp="")
+        stale_interim.id = 99
+        stale_interim.metadata = MappingProxyType({wl.TURN_SRC_KEY: 40})
+        await llm.process_frame(stale_interim, FrameDirection.DOWNSTREAM)
+        assert [f for f in llm_out if type(f) is TextFrame] == []
+
+        stale_final = TranscriptionFrame(text="hello there", user_id="u", timestamp="")
+        stale_final.id = 99
+        stale_final.metadata = MappingProxyType({wl.TURN_SRC_KEY: 40})
+        await llm.process_frame(stale_final, FrameDirection.DOWNSTREAM)
+        assert [f for f in llm_out if type(f) is TextFrame] == []
+        assert llm.dropped_turns == 1
+
+        # Stale TextFrame with MappingProxyType TURN_SRC_KEY dropped by both StubLLM and StubTTS
+        stale_txt = TextFrame(text="old reply")
+        stale_txt.id = 99
+        stale_txt.metadata = MappingProxyType({wl.TURN_SRC_KEY: 49})
+        await llm.process_frame(stale_txt, FrameDirection.DOWNSTREAM)
+        await tts.process_frame(stale_txt, FrameDirection.DOWNSTREAM)
+        assert llm.dropped_turns == 2
+        assert tts.dropped_replies == 1
+        assert tts_out == []
+
+        # Untagged TextFrame with id=None after cut_below_id > 0 is dropped
+        untagged_txt = TextFrame(text="ghost reply")
+        untagged_txt.id = None  # type: ignore[assignment]
+        await llm.process_frame(untagged_txt, FrameDirection.DOWNSTREAM)
+        await tts.process_frame(untagged_txt, FrameDirection.DOWNSTREAM)
+        assert llm.dropped_turns == 3
+        assert tts.dropped_replies == 2
+
+        # Fresh TranscriptionFrame & TextFrame with MappingProxyType TURN_SRC_KEY >= 50 pass through
+        fresh_final = TranscriptionFrame(text="fresh turn", user_id="u", timestamp="")
+        fresh_final.id = 10
+        fresh_final.metadata = MappingProxyType({wl.TURN_SRC_KEY: 55})
+        await llm.process_frame(fresh_final, FrameDirection.DOWNSTREAM)
+        replies = [f for f in llm_out if type(f) is TextFrame]
+        assert len(replies) == 1
+        assert replies[0].metadata[wl.TURN_SRC_KEY] == 55
+
+        await tts.process_frame(replies[0], FrameDirection.DOWNSTREAM)
+        assert len(tts_out) == 1
+        assert tts.speaking is True
+
+    asyncio.run(check())
