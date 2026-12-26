@@ -197,4 +197,25 @@ describe("dictation state machine", () => {
     assert.equal(reduceDictation(corruptedPhase, { type: "stop_inserted", text: "injected" }), corruptedPhase);
     assert.equal(reduceDictation(corruptedPhase, { type: "cancel" }), corruptedPhase);
   });
+
+  it("freezes returned state snapshots and bounds raw multi-hundred-KB payloads before control-char stripping (Cycle 750)", () => {
+    const initial = createDictationMachine("Hi");
+    assert.equal(Object.isFrozen(initial), true);
+
+    const started = reduceDictation(initial, { type: "start" });
+    assert.equal(Object.isFrozen(started), true);
+
+    const hugeRaw = "\u0000" + "a".repeat(100_000);
+    const inserted = reduceDictation(started, { type: "stop_inserted", text: hugeRaw });
+    assert.equal(Object.isFrozen(inserted), true);
+    assert.equal(inserted.phase, "idle");
+    assert.equal(inserted.draft, "Hi " + "a".repeat(4000));
+
+    const started2 = reduceDictation(createDictationMachine(""), { type: "start" });
+    const hugeErr = "\u0007" + "e".repeat(100_000);
+    const errored = reduceDictation(started2, { type: "stop_error", message: hugeErr });
+    assert.equal(Object.isFrozen(errored), true);
+    assert.equal(errored.phase, "idle");
+    assert.equal(errored.status, "e".repeat(500));
+  });
 });

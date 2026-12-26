@@ -4,6 +4,8 @@ import {
   appendDictationText,
   blobToBase64,
   createDictationRecorder,
+  MAX_DICTATION_AUDIO_BYTES,
+  MAX_DICTATION_CHUNKS,
   preferredDictationMime,
 } from "./dictation.ts";
 
@@ -537,4 +539,111 @@ describe("dictation helpers", () => {
     }
   });
 
+
+  it("enforces blobToBase64 size bounds, caps recorder chunks/bytes, and cleans up mic tracks if Blob construction throws (Cycle 750)", async () => {
+    // 1. blobToBase64 fails fast on blob.size > limit without calling arrayBuffer()
+    let arrayBufferCalled = false;
+    const hugeSizeBlob = {
+      size: MAX_DICTATION_AUDIO_BYTES + 1,
+      async arrayBuffer() {
+        arrayBufferCalled = true;
+        return new Uint8Array(1).buffer;
+      },
+    } as unknown as Blob;
+    await assert.rejects(() => blobToBase64(hugeSizeBlob), /Dictation audio is too large/);
+    assert.equal(arrayBufferCalled, false);
+
+    // 2. blobToBase64 rejects oversized buffer even when blob.size lies or throws
+    const lyingBlob = {
+      size: 4,
+      async arrayBuffer() {
+        return new Uint8Array(32).buffer;
+      },
+    } as unknown as Blob;
+    await assert.rejects(() => blobToBase64(lyingBlob, 16), /Dictation audio is too large/);
+
+    // 3. Recorder ignores non-finite chunk sizes and caps total bytes & chunk count
+    const origMR = globalThis.MediaRecorder;
+    const origBlob = globalThis.Blob;
+    try {
+      let lastRec: {
+        state: string;
+        mimeType: string;
+        ondataavailable: ((ev: unknown) => void) | null;
+        onstop: (() => void) | null;
+        onerror: ((ev: unknown) => void) | null;
+      } | null = null;
+      class CapRecorder {
+        state = "inactive";
+        mimeType = "audio/webm";
+        ondataavailable: ((ev: unknown) => void) | null = null;
+        onstop: (() => void) | null = null;
+        onerror: ((ev: unknown) => void) | null = null;
+        constructor() {
+          lastRec = this;
+        }
+        start() {
+          this.state = "recording";
+        }
+        stop() {
+          this.state = "inactive";
+          queueMicrotask(() => this.onstop?.());
+        }
+      }
+      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = CapRecorder;
+
+      const rec = await createDictationRecorder({
+        getUserMedia: async () => ({ getTracks: () => [] }) as unknown as MediaStream,
+      });
+      await rec.start();
+      // Non-finite chunk size is ignored
+      lastRec!.ondataavailable?.({ data: { size: Number.POSITIVE_INFINITY } });
+      lastRec!.ondataavailable?.({ data: { size: Number.NaN } });
+      // Valid small chunk accepted
+      lastRec!.ondataavailable?.({ data: new origBlob(["abcd"], { type: "audio/webm" }) });
+      // Oversized chunk triggers byte cap and is dropped, along with subsequent chunks
+      lastRec!.ondataavailable?.({ data: { size: MAX_DICTATION_AUDIO_BYTES } });
+      lastRec!.ondataavailable?.({ data: new origBlob(["efgh"], { type: "audio/webm" }) });
+      const cappedRes = await rec.stop();
+      assert.equal(cappedRes.blob.size, 4);
+
+      // Chunk count cap stops accepting chunks past MAX_DICTATION_CHUNKS
+      const rec2 = await createDictationRecorder({
+        getUserMedia: async () => ({ getTracks: () => [] }) as unknown as MediaStream,
+      });
+      await rec2.start();
+      const oneByte = new origBlob(["x"], { type: "audio/webm" });
+      for (let i = 0; i < MAX_DICTATION_CHUNKS + 10; i++) {
+        lastRec!.ondataavailable?.({ data: oneByte });
+      }
+      const chunkCappedRes = await rec2.stop();
+      assert.equal(chunkCappedRes.blob.size, MAX_DICTATION_CHUNKS);
+
+      // 4. If Blob construction throws during onstop, mic tracks are still stopped and stop() rejects cleanly
+      let tracksStopped = 0;
+      const rec3 = await createDictationRecorder({
+        getUserMedia: async () =>
+          ({
+            getTracks: () => [
+              {
+                stop: () => {
+                  tracksStopped += 1;
+                },
+              },
+            ],
+          }) as unknown as MediaStream,
+      });
+      await rec3.start();
+      (globalThis as unknown as { Blob: unknown }).Blob = class ThrowingBlob {
+        constructor() {
+          throw new Error("blob oom");
+        }
+      };
+      await assert.rejects(() => rec3.stop(), /blob oom/);
+      assert.equal(tracksStopped, 1);
+    } finally {
+      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = origMR;
+      (globalThis as unknown as { Blob: unknown }).Blob = origBlob;
+    }
+  });
 });

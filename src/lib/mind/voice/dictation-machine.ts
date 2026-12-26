@@ -2,6 +2,7 @@
 
 import { MAX_VOICE_ERROR_CHARS } from "./errors.ts";
 import {
+  MAX_RAW_VOICE_TRANSCRIPT_CHARS,
   MAX_VOICE_TRANSCRIPT_CHARS,
   clampWithoutSplitSurrogate,
   stripControlChars,
@@ -54,13 +55,25 @@ function clampPeak(level: unknown): number {
   return Math.max(0, Math.min(1, level));
 }
 
+function boundRawText(text: string): string {
+  if (text.length <= MAX_RAW_VOICE_TRANSCRIPT_CHARS) return text;
+  let end = MAX_RAW_VOICE_TRANSCRIPT_CHARS;
+  const code = text.charCodeAt(end - 1);
+  if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+  return text.slice(0, end);
+}
+
+function freezeState(
+  phase: DictationPhase,
+  draft: string,
+  status: string | null,
+  peakLevel: number,
+): DictationMachineState {
+  return Object.freeze({ phase, draft, status, peakLevel });
+}
+
 export function createDictationMachine(draft = ""): DictationMachineState {
-  return {
-    phase: "idle",
-    draft: safeDraft(draft),
-    status: null,
-    peakLevel: 0,
-  };
+  return freezeState("idle", safeDraft(draft), null, 0);
 }
 
 export function reduceDictation(
@@ -79,12 +92,12 @@ export function reduceDictation(
   switch (actionType) {
     case "start":
       if (phase !== "idle") return state;
-      return {
-        phase: "recording",
+      return freezeState(
+        "recording",
         draft,
-        status: "Dictation recording… Stop to insert text into the composer (nothing is sent).",
-        peakLevel: 0,
-      };
+        "Dictation recording… Stop to insert text into the composer (nothing is sent).",
+        0,
+      );
     case "toggle":
       if (phase === "idle") return reduceDictation({ phase, draft, status, peakLevel }, { type: "start" });
       if (phase === "recording") {
@@ -96,77 +109,47 @@ export function reduceDictation(
       const rawLevel = safeRead<unknown>(action, "level");
       if (typeof rawLevel !== "number" || !Number.isFinite(rawLevel)) return state;
       const clamped = clampPeak(rawLevel);
-      return { phase: "recording", draft, status, peakLevel: Math.max(peakLevel, clamped) };
+      return freezeState("recording", draft, status, Math.max(peakLevel, clamped));
     }
     case "stop_begin":
       if (phase !== "recording") return state;
-      return {
-        phase: "transcribing",
-        draft,
-        status: "Transcribing dictation…",
-        peakLevel,
-      };
+      return freezeState("transcribing", draft, "Transcribing dictation…", peakLevel);
     case "stop_inserted": {
       if (phase !== "recording" && phase !== "transcribing") return state;
       const rawText = safeRead<unknown>(action, "text");
-      const stripped = typeof rawText === "string" ? stripControlChars(rawText).trim() : "";
+      const stripped = typeof rawText === "string" ? stripControlChars(boundRawText(rawText)).trim() : "";
       if (!stripped) return reduceDictation({ phase, draft, status, peakLevel }, { type: "stop_empty" });
       const text = clampWithoutSplitSurrogate(stripped, MAX_VOICE_TRANSCRIPT_CHARS);
       const base = draft.trimEnd();
       const nextDraft = !base ? text : `${base} ${text}`;
-      return {
-        phase: "idle",
-        draft: nextDraft,
-        status: "Dictation inserted into the composer. Nothing was sent.",
-        peakLevel: 0,
-      };
+      return freezeState(
+        "idle",
+        nextDraft,
+        "Dictation inserted into the composer. Nothing was sent.",
+        0,
+      );
     }
     case "stop_empty":
       if (phase !== "recording" && phase !== "transcribing") return state;
-      return {
-        phase: "idle",
-        draft,
-        status: "No speech detected. Nothing was inserted.",
-        peakLevel: 0,
-      };
+      return freezeState("idle", draft, "No speech detected. Nothing was inserted.", 0);
     case "stop_silent":
       if (phase !== "recording" && phase !== "transcribing") return state;
-      return {
-        phase: "idle",
-        draft,
-        status: "No speech detected. Nothing was inserted.",
-        peakLevel: 0,
-      };
+      return freezeState("idle", draft, "No speech detected. Nothing was inserted.", 0);
     case "stop_error": {
       if (phase !== "recording" && phase !== "transcribing") return state;
       const rawMessageInput = safeRead<unknown>(action, "message");
       const rawMessage =
-        typeof rawMessageInput === "string" ? stripControlChars(rawMessageInput).trim() : "";
+        typeof rawMessageInput === "string" ? stripControlChars(boundRawText(rawMessageInput)).trim() : "";
       const message = rawMessage
         ? clampWithoutSplitSurrogate(rawMessage, MAX_VOICE_ERROR_CHARS)
         : "Dictation failed. Nothing was inserted.";
-      return {
-        phase: "idle",
-        draft,
-        status: message,
-        peakLevel: 0,
-      };
+      return freezeState("idle", draft, message, 0);
     }
     case "cancel":
       if (phase !== "recording" && phase !== "transcribing") return state;
-      return {
-        phase: "idle",
-        draft,
-        status: "Dictation cancelled. Nothing was inserted.",
-        peakLevel: 0,
-      };
+      return freezeState("idle", draft, "Dictation cancelled. Nothing was inserted.", 0);
     case "overlay_open":
-      return {
-        phase: "idle",
-        draft,
-        status: null,
-        peakLevel: 0,
-      };
+      return freezeState("idle", draft, null, 0);
     default:
       return state;
   }

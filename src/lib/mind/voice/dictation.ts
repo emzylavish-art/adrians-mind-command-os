@@ -1,5 +1,7 @@
 /** Browser-side mic capture helpers for composer dictation (no auto-send). */
 
+import { MAX_AUDIO_DECODED_BYTES } from "./voice-input.ts";
+
 export type DictationRecorder = {
   start: () => Promise<void>;
   stop: () => Promise<{ blob: Blob; mime: string }>;
@@ -8,6 +10,8 @@ export type DictationRecorder = {
   stream: MediaStream | null;
 };
 
+export const MAX_DICTATION_AUDIO_BYTES = MAX_AUDIO_DECODED_BYTES;
+export const MAX_DICTATION_CHUNKS = 4_096;
 const MAX_STOP_TIMEOUT_MS = 600_000;
 
 function safeReadOption<T>(fn: () => T, fallback: T): T {
@@ -45,11 +49,27 @@ export function appendDictationText(current: string, transcript: string): string
   return needsSpace ? `${base} ${next}` : `${base}${next}`;
 }
 
-export async function blobToBase64(blob: Blob): Promise<string> {
+export async function blobToBase64(
+  blob: Blob,
+  maxBytes: number = MAX_DICTATION_AUDIO_BYTES,
+): Promise<string> {
   if (!blob || typeof blob.arrayBuffer !== "function") return "";
+  const limit =
+    typeof maxBytes === "number" && Number.isFinite(maxBytes) && maxBytes > 0
+      ? Math.min(MAX_DICTATION_AUDIO_BYTES, Math.trunc(maxBytes))
+      : MAX_DICTATION_AUDIO_BYTES;
   try {
-    if (typeof blob.size === "number" && blob.size === 0) return "";
-  } catch {
+    const size = blob.size;
+    if (typeof size === "number" && Number.isFinite(size)) {
+      if (size <= 0) return "";
+      if (size > limit) {
+        throw new Error(`Dictation audio is too large (${size} bytes; max ${limit}).`);
+      }
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("Dictation audio is too large")) {
+      throw error;
+    }
     /* fall back to arrayBuffer() */
   }
   const buffer = await blob.arrayBuffer();
@@ -62,6 +82,9 @@ export async function blobToBase64(blob: Blob): Promise<string> {
     return "";
   }
   if (bytes.length === 0) return "";
+  if (bytes.length > limit) {
+    throw new Error(`Dictation audio is too large (${bytes.length} bytes; max ${limit}).`);
+  }
   if (typeof btoa === "function") {
     let binary = "";
     const chunk = 0x8000;
@@ -137,6 +160,8 @@ export async function createDictationRecorder(options?: {
 
   const mimeType = requestedMime || preferredDictationMime();
   const chunks: BlobPart[] = [];
+  let totalChunkBytes = 0;
+  let chunkCapExceeded = false;
   let recorder: MediaRecorder;
   try {
     recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
@@ -242,11 +267,24 @@ export async function createDictationRecorder(options?: {
     }
   };
 
+  const resetChunks = () => {
+    chunks.length = 0;
+    totalChunkBytes = 0;
+    chunkCapExceeded = false;
+  };
+
   const cleanup = () => {
     if (cleanedUp) return;
     cleanedUp = true;
     stopTracks();
     closeAudioGraph();
+  };
+
+  const finalizeBlob = (mime: string, empty: boolean): Blob => {
+    const parts = empty ? [] : chunks.splice(0, chunks.length);
+    resetChunks();
+    cleanup();
+    return new Blob(parts, { type: mime });
   };
 
   const clearStopWaiter = () => {
@@ -261,13 +299,21 @@ export async function createDictationRecorder(options?: {
 
   try {
     recorder.ondataavailable = (event) => {
-      if (cancelled) return;
+      if (cancelled || chunkCapExceeded) return;
       try {
         const dataPart = event?.data;
         if (!dataPart) return;
-        if (typeof dataPart.size === "number" && dataPart.size > 0) {
-          chunks.push(dataPart);
+        const partSize = dataPart.size;
+        if (typeof partSize !== "number" || !Number.isFinite(partSize) || partSize <= 0) return;
+        if (
+          chunks.length >= MAX_DICTATION_CHUNKS ||
+          totalChunkBytes + partSize > MAX_DICTATION_AUDIO_BYTES
+        ) {
+          chunkCapExceeded = true;
+          return;
         }
+        chunks.push(dataPart);
+        totalChunkBytes += partSize;
       } catch {
         /* ignore hostile BlobEvent getters */
       }
@@ -276,11 +322,21 @@ export async function createDictationRecorder(options?: {
     recorder.onstop = () => {
       const mime = resolveMime();
       const resolve = stopResolve;
+      const reject = stopReject;
       clearStopWaiter();
       detachRecorderHandlers();
-      const blob = cancelled ? new Blob([], { type: mime }) : new Blob(chunks, { type: mime });
-      chunks.length = 0;
-      cleanup();
+      let blob: Blob;
+      try {
+        blob = finalizeBlob(mime, cancelled);
+      } catch (error) {
+        const err = error instanceof Error ? error : new Error("Dictation recording failed.");
+        if (reject) {
+          reject(err);
+        } else if (!cancelled) {
+          recorderError = err;
+        }
+        return;
+      }
       if (resolve) {
         resolve({ blob, mime });
       } else if (!cancelled) {
@@ -292,7 +348,7 @@ export async function createDictationRecorder(options?: {
       const reject = stopReject;
       clearStopWaiter();
       detachRecorderHandlers();
-      chunks.length = 0;
+      resetChunks();
       cleanup();
       let err: Error = new Error("Dictation recording failed.");
       try {
@@ -309,6 +365,7 @@ export async function createDictationRecorder(options?: {
     };
   } catch (error) {
     detachRecorderHandlers();
+    resetChunks();
     cleanup();
     throw error;
   }
@@ -323,11 +380,12 @@ export async function createDictationRecorder(options?: {
         throw new Error("Dictation recorder is currently stopping.");
       }
       if (safeRecorderState() === "recording") return;
-      chunks.length = 0;
+      resetChunks();
       try {
         recorder.start(250);
       } catch (error) {
         detachRecorderHandlers();
+        resetChunks();
         cleanup();
         throw error;
       }
@@ -339,7 +397,7 @@ export async function createDictationRecorder(options?: {
           const err = recorderError;
           recorderError = null;
           finishedResult = null;
-          chunks.length = 0;
+          resetChunks();
           detachRecorderHandlers();
           cleanup();
           return Promise.reject(err);
@@ -347,18 +405,20 @@ export async function createDictationRecorder(options?: {
         if (!cancelled && finishedResult) {
           const res = finishedResult;
           finishedResult = null;
-          chunks.length = 0;
+          resetChunks();
           detachRecorderHandlers();
           cleanup();
           return Promise.resolve(res);
         }
         const mime = resolveMime();
-        const blob = cancelled ? new Blob([], { type: mime }) : new Blob(chunks, { type: mime });
         finishedResult = null;
-        chunks.length = 0;
         detachRecorderHandlers();
-        cleanup();
-        return Promise.resolve({ blob, mime });
+        try {
+          const blob = finalizeBlob(mime, cancelled);
+          return Promise.resolve({ blob, mime });
+        } catch (error) {
+          return Promise.reject(error instanceof Error ? error : new Error("Dictation recording failed."));
+        }
       }
       let settled = false;
       const pending = new Promise<{ blob: Blob; mime: string }>((resolve, reject) => {
@@ -376,7 +436,7 @@ export async function createDictationRecorder(options?: {
           settled = true;
           clearStopWaiter();
           detachRecorderHandlers();
-          chunks.length = 0;
+          resetChunks();
           cleanup();
           reject(error);
           return;
@@ -385,12 +445,15 @@ export async function createDictationRecorder(options?: {
           stopTimer = setTimeout(() => {
             const mime = resolveMime();
             const res = stopResolve;
+            const rej = stopReject;
             clearStopWaiter();
             detachRecorderHandlers();
-            const blob = cancelled ? new Blob([], { type: mime }) : new Blob(chunks, { type: mime });
-            chunks.length = 0;
-            cleanup();
-            res?.({ blob, mime });
+            try {
+              const blob = finalizeBlob(mime, cancelled);
+              res?.({ blob, mime });
+            } catch (error) {
+              rej?.(error instanceof Error ? error : new Error("Dictation recording failed."));
+            }
           }, stopTimeoutMs);
           (stopTimer as { unref?: () => void } | null)?.unref?.();
         }
@@ -404,7 +467,7 @@ export async function createDictationRecorder(options?: {
       cancelled = true;
       recorderError = null;
       finishedResult = null;
-      chunks.length = 0;
+      resetChunks();
       const resolve = stopResolve;
       clearStopWaiter();
       detachRecorderHandlers();

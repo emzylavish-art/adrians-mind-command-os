@@ -6338,3 +6338,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --experimental-strip-types --test src/lib/mind/voice/realtime-session.test.ts src/lib/mind/voice/voice-input.test.ts src/lib/mind/voice/stt.test.ts`: **43 passed** (0 failures, 181.9 ms).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 459.8 ms, `pipecat_ws`: 12.0 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 68.2 ms).
 - **Honest scope note**: Cycle 749 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 61.9% < 90%; not pushed).
+
+### Cycle 750 — Harden Dictation Audio Bounds, Mic Cleanup & Frozen State Snapshots (`dictation.ts`, `dictation-machine.ts`) (2026-12-26)
+- **Changes**:
+  - `src/lib/mind/voice/dictation.ts`:
+    - Exported `MAX_DICTATION_AUDIO_BYTES = MAX_AUDIO_DECODED_BYTES` (`4_000_000`) and `MAX_DICTATION_CHUNKS = 4_096`.
+    - Hardened `blobToBase64(blob, maxBytes?)` to fail fast on oversized `blob.size` before allocating `arrayBuffer()` and reject oversized decoded buffers (`bytes.length > limit`) before building base64 strings.
+    - Hardened `createDictationRecorder()` `ondataavailable` to single-read `dataPart.size`, reject non-finite/non-positive sizes, and cap accumulated chunks at `MAX_DICTATION_CHUNKS` and `MAX_DICTATION_AUDIO_BYTES`.
+    - Added `finalizeBlob()` so `onstop`, inactive `stop()`, and `stopTimer` always clear `chunks` and call `cleanup()` (releasing mic tracks + `AudioContext`) before `new Blob(...)`, and reject pending `stop()` cleanly if `Blob` construction throws.
+  - `src/lib/mind/voice/dictation-machine.ts`:
+    - Bounded raw `stop_inserted` and `stop_error` inputs to `MAX_RAW_VOICE_TRANSCRIPT_CHARS` (surrogate-pair safe) before running `stripControlChars()` regexes.
+    - Froze all newly constructed `DictationMachineState` snapshots with `Object.freeze()`.
+  - **Audit note**: Audited `src/lib/mind/voice/barge-in.ts` — already enforces single-read hostile-getter guards, frozen state snapshots, extreme-ms saturation, echo-guard boundary straddling, and non-finite/non-object guards; all 14 tests remained green.
+  - **Tests**: Added Cycle 750 regression tests in `src/lib/mind/voice/dictation.test.ts` and `src/lib/mind/voice/dictation-machine.test.ts`.
+- **Tests & verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice/dictation.test.ts src/lib/mind/voice/dictation-machine.test.ts src/lib/mind/voice/barge-in.test.ts`: **37 passed** (0 failures, 166.7 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 538.6 ms, `pipecat_ws`: 12.9 ms, `whisper_loop`: 2.5 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 94.5 ms).
+- **Honest scope note**: Cycle 750 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 62% < 90%; not pushed).
+
