@@ -6690,3 +6690,9 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 ### Cycle 770 (20261226T195454Z)
 - Hardened `src/lib/mind/voice/realtime-session.ts`: rejects array handlers/output/options and array `error` objects; bounds pre-`.trim()` scans on error messages, partials, transcripts and `speakText` via `boundedTrim()`; caps ephemeral secret length (`MAX_EPHEMERAL_SECRET_CHARS` = 8192) before trim; `setMuted` is strict boolean.
 - Regression test added in `realtime-session.test.ts` (25/25 pass locally; no live xAI network).
+
+### Cycle 771 (20261226T201304Z) — Re-measured whisper_loop local speech-in → speech-out
+- Ran `scripts/voice/probes/whisper_loop_local_v2v_probe.py` with no key and no network: faster-whisper tiny.en → Qwen2.5-0.5B q4_k_m (llama.cpp, 4 threads) → Piper lessac-low. Status OK.
+- Time from end of speech to first audio (5 warm runs): p50 445.6 ms, max 553.0 ms. Cold-cache runs (5): p50 550.6 ms, max 698.6 ms. First turn after start: 802.6 ms.
+- Breakdown p50: STT 261.4 ms, LLM first clause 125.1 ms (TTFT 22.8 ms), Piper first audio 64.0 ms. Barge-in to TTS stop: p50 0.6 ms, 0 audio chunks after barge-in.
+- Caveats: input frames are unpaced, this is not a live mic or speaker, and the box is shared. Raw JSON is in `docs/voice/probe-runs/20261226T201304Z-whisper_loop_local_v2v.json`. STT is the largest stage, so it is the next latency target.
