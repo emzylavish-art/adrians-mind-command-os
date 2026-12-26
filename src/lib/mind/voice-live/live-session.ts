@@ -550,7 +550,11 @@ export class LiveVoiceSession {
     if (typeof text !== "string") return false;
     const trimmed = text.trim().slice(0, MAX_SEND_TEXT_CHARS);
     if (!trimmed) return false;
-    if (!this.open) return false;
+    if (this.intentionalClose || !this.open || this.phase === "off" || this.phase === "error") {
+      return false;
+    }
+    const seq = ++this.conductorSeq;
+    const gen = this.generation;
     if (this.assistantPlaying || this.safeIsPlaybackPlaying()) {
       this.safeInterruptPlayback();
       this.assistantPlaying = false;
@@ -569,7 +573,14 @@ export class LiveVoiceSession {
     this.send({ type: "response.create" });
     this.lastUserTranscript = trimmed;
     this.callHandler("onUserTranscript", trimmed);
-    if (this.intentionalClose || !this.open || this.phase === "off" || this.phase === "error") {
+    if (
+      this.intentionalClose ||
+      !this.open ||
+      this.phase === "off" ||
+      this.phase === "error" ||
+      this.generation !== gen ||
+      this.conductorSeq !== seq
+    ) {
       return true;
     }
     this.setPhase("thinking");
@@ -1102,6 +1113,9 @@ export class LiveVoiceSession {
   }
 
   private onMessage(event: MessageEvent) {
+    if (this.intentionalClose || !this.open || this.phase === "off" || this.phase === "error") {
+      return;
+    }
     const rawData = safeReadProp(event, "data");
     const raw = typeof rawData === "string" ? rawData : null;
     if (!raw || raw.length > MAX_INBOUND_JSON_CHARS) return;
@@ -1133,6 +1147,9 @@ export class LiveVoiceSession {
     }
     if (type === "input_audio_buffer.speech_started") {
       this.bargeIn();
+      if (this.intentionalClose || !this.open || this.phase === "off" || this.phase === "error") {
+        return;
+      }
       if (this.phase !== "interrupted") this.setPhase(this.muted ? "muted" : "user_speaking");
       return;
     }
@@ -1164,10 +1181,19 @@ export class LiveVoiceSession {
       if (this.dropCancelledResponseOutput) return;
       const rawDelta = safeReadProp(msg, "delta");
       if (typeof rawDelta === "string" && rawDelta && rawDelta.length <= MAX_AUDIO_DELTA_BASE64_CHARS) {
+        const deltaGen = this.generation;
+        const deltaSeq = this.conductorSeq;
         this.assistantPlaying = true;
         if (this.speakingStartedAtMs == null) this.speakingStartedAtMs = this.safeNow();
         this.setPhase("assistant_speaking");
-        if (this.intentionalClose || !this.open || this.phase === "off" || this.phase === "error") {
+        if (
+          this.intentionalClose ||
+          !this.open ||
+          this.dropCancelledResponseOutput ||
+          this.phase !== "assistant_speaking" ||
+          this.generation !== deltaGen ||
+          this.conductorSeq !== deltaSeq
+        ) {
           return;
         }
         this.safePlayDeltaBase64(rawDelta);
@@ -1207,25 +1233,37 @@ export class LiveVoiceSession {
         typeof msgTranscript === "string" && msgTranscript
           ? msgTranscript
           : this.pendingAssistantText;
-      const text = rawTranscript.trim();
+      const text = rawTranscript.trim().slice(0, MAX_PENDING_ASSISTANT_TEXT_CHARS);
       this.pendingAssistantText = "";
       if (text) this.callHandler("onAssistantTranscript", text);
       return;
     }
     if (type === "response.done" || type === "response.cancelled") {
+      const doneGen = this.generation;
+      const doneSeq = this.conductorSeq;
       const wasDroppingCancelled = this.dropCancelledResponseOutput;
       this.dropCancelledResponseOutput = false;
-      const leftover = this.pendingAssistantText.trim();
+      const leftover = this.pendingAssistantText.trim().slice(0, MAX_PENDING_ASSISTANT_TEXT_CHARS);
       this.pendingAssistantText = "";
+      this.assistantPlaying = false;
+      this.speakingStartedAtMs = null;
       if (type === "response.done" && !wasDroppingCancelled && leftover) {
         this.callHandler("onAssistantTranscript", leftover);
       }
-      this.assistantPlaying = false;
-      this.speakingStartedAtMs = null;
+      if (
+        this.intentionalClose ||
+        !this.open ||
+        this.phase === "off" ||
+        this.phase === "error" ||
+        this.generation !== doneGen ||
+        this.conductorSeq !== doneSeq
+      ) {
+        return;
+      }
       const preserveUserTurn =
         (type === "response.cancelled" || wasDroppingCancelled) &&
         (this.phase === "user_speaking" || this.phase === "interrupted");
-      if (!preserveUserTurn && this.phase !== "off" && this.phase !== "error") {
+      if (!preserveUserTurn) {
         this.setPhase(this.muted ? "muted" : "listening");
       }
     }
@@ -1260,6 +1298,16 @@ export class LiveVoiceSession {
     this.dropCancelledResponseOutput = true;
     this.send({ type: "response.cancel" });
     this.setPhase("thinking");
+    if (
+      this.intentionalClose ||
+      !this.open ||
+      this.phase === "off" ||
+      this.phase === "error" ||
+      this.generation !== gen ||
+      this.conductorSeq !== seq
+    ) {
+      return;
+    }
     const customConductor = safeReadProp(this.deps, "runConductor");
     const conduct =
       typeof customConductor === "function"
@@ -1339,7 +1387,14 @@ export class LiveVoiceSession {
       return;
     }
     this.callHandler("onAssistantTranscript", replyText);
-    if (this.intentionalClose || !this.open || this.phase === "off" || this.phase === "error") {
+    if (
+      this.intentionalClose ||
+      !this.open ||
+      this.phase === "off" ||
+      this.phase === "error" ||
+      this.generation !== gen ||
+      this.conductorSeq !== seq
+    ) {
       return;
     }
     this.speakForce(replyText);
@@ -1349,7 +1404,16 @@ export class LiveVoiceSession {
   speakForce(text: string) {
     if (typeof text !== "string") return;
     const trimmed = text.trim().slice(0, MAX_SPEAK_FORCE_CHARS);
-    if (!trimmed || !this.open) return;
+    if (
+      !trimmed ||
+      this.intentionalClose ||
+      !this.open ||
+      this.phase === "off" ||
+      this.phase === "error"
+    ) {
+      return;
+    }
+    this.conductorSeq += 1;
     this.safeInterruptPlayback();
     this.assistantPlaying = false;
     this.speakingStartedAtMs = null;

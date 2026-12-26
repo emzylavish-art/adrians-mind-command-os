@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createLivePlayback } from "./playback.ts";
+import { createLivePlayback, MAX_PLAYBACK_DELTA_BASE64_CHARS } from "./playback.ts";
 import { LiveSpeakerGain } from "./speaker-gain.ts";
 
 describe("voice-live playback", () => {
@@ -206,5 +206,28 @@ describe("voice-live playback", () => {
     assert.doesNotThrow(() => pb.interrupt());
     assert.doesNotThrow(() => pb.reset());
     assert.doesNotThrow(() => pb.dispose?.());
+  });
+
+  it("drops oversized base64 deltas and isolates throwing/rejecting speaker.playPcm16Base64 (cycle 746)", async () => {
+    let calls = 0;
+    const fakeSpeaker = {
+      isPlaying: false,
+      playPcm16Base64() {
+        calls += 1;
+        if (calls === 1) throw new Error("sync play boom");
+        return Promise.reject(new Error("async play boom"));
+      },
+      interrupt() {},
+      dispose() {},
+    } as unknown as LiveSpeakerGain;
+
+    const pb = createLivePlayback(fakeSpeaker);
+    await pb.playDeltaBase64("A".repeat(MAX_PLAYBACK_DELTA_BASE64_CHARS + 1), 16000);
+    assert.equal(calls, 0, "oversized base64 delta must be dropped before reaching speaker");
+
+    await assert.doesNotReject(() => pb.playDeltaBase64("AAAA", 16000));
+    await assert.doesNotReject(() => pb.playDeltaBase64("BBBB", 16000));
+    assert.equal(calls, 2);
+    pb.dispose?.();
   });
 });

@@ -5,6 +5,9 @@
 
 import { LiveSpeakerGain, readStoredVolume } from "./speaker-gain.ts";
 
+/** Upper bound on base64 PCM16 audio delta accepted by LivePlayback (~1 MiB decoded). */
+export const MAX_PLAYBACK_DELTA_BASE64_CHARS = 1_398_104;
+
 export type LivePlayback = {
   playDeltaBase64: (b64: string, sampleRate?: number) => Promise<void>;
   interrupt: () => void;
@@ -45,14 +48,25 @@ export function createLivePlayback(speaker?: LiveSpeakerGain): LivePlayback {
   return freezeResult({
     speaker: sp,
     async playDeltaBase64(b64: string, sampleRate?: number) {
-      if (disposed || typeof b64 !== "string" || !b64.trim()) return;
+      if (
+        disposed ||
+        typeof b64 !== "string" ||
+        b64.length > MAX_PLAYBACK_DELTA_BASE64_CHARS ||
+        !b64.trim()
+      ) {
+        return;
+      }
       const safeRate =
         typeof sampleRate === "number" && Number.isFinite(sampleRate) && sampleRate > 0
           ? sampleRate
           : undefined;
       const playFn = safeReadProp<LiveSpeakerGain["playPcm16Base64"]>(sp, "playPcm16Base64");
       if (typeof playFn !== "function") return;
-      await playFn.call(sp, b64, safeRate);
+      try {
+        await playFn.call(sp, b64, safeRate);
+      } catch {
+        /* isolate hostile speaker.playPcm16Base64() */
+      }
     },
     interrupt() {
       if (disposed) return;

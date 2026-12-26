@@ -6276,3 +6276,19 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --experimental-strip-types --test src/lib/mind/voice-live/barge-in.test.ts src/lib/mind/voice-live/use-live-voice-session.test.ts`: **15 passed** (0 failures, 145.4 ms).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 390.4 ms, `pipecat_ws`: 10.2 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 46.4 ms).
 - **Honest scope note**: Cycle 745 verification ran locally with `node --test` (including live local `ws_server.py --real-local` PiperTTS loopback) and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 61.1% < 90%; not pushed).
+### Cycle 746 — Harden LiveVoiceSession Re-entrancy & LivePlayback Delta Guards (`live-session.ts`, `playback.ts`) (2026-12-26)
+- **Changes**:
+  - `src/lib/mind/voice-live/live-session.ts`:
+    - Added top-level `onMessage()` teardown guard (`intentionalClose || !open || off || error`) and post-`bargeIn()` guard in `input_audio_buffer.speech_started` so re-entrant `end()` inside `onState("interrupted")` is never resurrected to `user_speaking`.
+    - Captured `deltaGen` / `deltaSeq` before `setPhase("assistant_speaking")` in `response.output_audio.delta` / `response.audio.delta` and checked `dropCancelledResponseOutput || phase !== "assistant_speaking" || generation !== deltaGen || conductorSeq !== deltaSeq` before `safePlayDeltaBase64()` so re-entrant `sendText()` / `speakForce()` / barge-in never plays stale audio.
+    - Bounded `response.output_audio_transcript.done` / `response.audio_transcript.done` to `MAX_PENDING_ASSISTANT_TEXT_CHARS` (65,536).
+    - Hardened `response.done` / `response.cancelled` to reset `assistantPlaying` / `speakingStartedAtMs` before `onAssistantTranscript` and verify `generation` / `conductorSeq` afterwards so re-entrant `speakForce()` / `sendText()` is not clobbered back to `listening`.
+    - Hardened `sendText()`, `speakForce()`, and orchestrator `handleUserTranscript()` with `intentionalClose` / `phase` teardown checks, `conductorSeq` invalidation of in-flight Ollama runs, and post-`setPhase("thinking")` / post-`onAssistantTranscript` re-entrancy guards.
+  - `src/lib/mind/voice-live/playback.ts`:
+    - Exported `MAX_PLAYBACK_DELTA_BASE64_CHARS = 1_398_104` (~1 MiB decoded PCM16) and dropped oversized base64 deltas before reaching `speaker.playPcm16Base64`.
+    - Isolated synchronous throws and async rejections from hostile `speaker.playPcm16Base64` inside `playDeltaBase64()`, matching `interrupt()`, `reset()`, `isPlaying`, and `dispose()`.
+  - **Tests**: Added Cycle 746 regression tests in `src/lib/mind/voice-live/live-session.test.ts` and `src/lib/mind/voice-live/playback.test.ts`.
+- **Tests & verification**:
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/live-session.test.ts src/lib/mind/voice-live/playback.test.ts src/lib/mind/voice-live/barge-in.test.ts src/lib/mind/voice-live/use-live-voice-session.test.ts`: **49 passed** (0 failures, 479.6 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 444.1 ms, `pipecat_ws`: 11.8 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 60.0 ms).
+- **Honest scope note**: Cycle 746 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 61.4% < 90%; not pushed).

@@ -1459,4 +1459,190 @@ describe("LiveVoiceSession", () => {
     s2.end();
     setLiveVoiceOccupied(false);
   });
+
+  it("guards re-entrant speech_started/audio/response.done/sendText/orchestrator callbacks and bounds transcript.done (cycle 746)", async () => {
+    setLiveVoiceOccupied(false);
+
+    // 1. Re-entrant end() inside bargeIn onState("interrupted") must NOT be resurrected to user_speaking.
+    let ws1: FakeSocket | undefined;
+    let s1!: LiveVoiceSession;
+    let now1 = 5000;
+    const phases1: string[] = [];
+    s1 = new LiveVoiceSession(
+      {
+        onState: (st) => {
+          phases1.push(st.phase);
+          if (st.phase === "interrupted") s1.end();
+        },
+      },
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_746_1", expiresAt: Date.now() + 60_000 }),
+        probeMic: okProbe,
+        skipMic: true,
+        now: () => now1,
+        socketFactory: () => {
+          ws1 = new FakeSocket();
+          queueMicrotask(() => ws1?.openNow());
+          return ws1;
+        },
+      },
+    );
+    await s1.start();
+    ws1!.emitMessage({ type: "response.output_audio.delta", delta: "AAAA" });
+    assert.equal(s1.state.phase, "assistant_speaking");
+    now1 += 1000;
+    ws1!.emitMessage({ type: "input_audio_buffer.speech_started" });
+    assert.equal(s1.state.phase, "off", "re-entrant end() during barge-in must stay off");
+    assert.equal(phases1.at(-1), "off");
+    setLiveVoiceOccupied(false);
+
+    // 2. Re-entrant sendText() inside audio delta onState("assistant_speaking") must skip playing the stale delta.
+    let ws2: FakeSocket | undefined;
+    let s2!: LiveVoiceSession;
+    let playCount2 = 0;
+    let sentDuringAudio = false;
+    s2 = new LiveVoiceSession(
+      {
+        onState: (st) => {
+          if (st.phase === "assistant_speaking" && !sentDuringAudio) {
+            sentDuringAudio = true;
+            s2.sendText("new typed turn");
+          }
+        },
+      },
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_746_2", expiresAt: Date.now() + 60_000 }),
+        probeMic: okProbe,
+        skipMic: true,
+        playback: {
+          isPlaying: false,
+          interrupt() {},
+          reset() {},
+          playDeltaBase64: async () => {
+            playCount2 += 1;
+          },
+          speaker: { dispose() {} },
+        } as unknown as import("./playback.ts").LivePlayback,
+        socketFactory: () => {
+          ws2 = new FakeSocket();
+          queueMicrotask(() => ws2?.openNow());
+          return ws2;
+        },
+      },
+    );
+    await s2.start();
+    ws2!.emitMessage({ type: "response.output_audio.delta", delta: "STALE" });
+    assert.equal(playCount2, 0, "stale audio delta must not play after re-entrant sendText()");
+    assert.equal(s2.state.phase, "thinking");
+    s2.end();
+    setLiveVoiceOccupied(false);
+
+    // 3. Re-entrant speakForce() inside response.done onAssistantTranscript must NOT be clobbered back to listening,
+    //    and oversized response.output_audio_transcript.done is capped at 65_536 chars.
+    let ws3: FakeSocket | undefined;
+    let s3!: LiveVoiceSession;
+    const transcripts3: string[] = [];
+    let forcedOnce = false;
+    s3 = new LiveVoiceSession(
+      {
+        onAssistantTranscript: (t) => {
+          transcripts3.push(t);
+          if (t === "leftover text" && !forcedOnce) {
+            forcedOnce = true;
+            s3.speakForce("follow-up");
+          }
+        },
+      },
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_746_3", expiresAt: Date.now() + 60_000 }),
+        probeMic: okProbe,
+        skipMic: true,
+        socketFactory: () => {
+          ws3 = new FakeSocket();
+          queueMicrotask(() => ws3?.openNow());
+          return ws3;
+        },
+      },
+    );
+    await s3.start();
+    ws3!.emitMessage({ type: "response.output_audio_transcript.done", transcript: "Z".repeat(80_000) });
+    assert.equal(transcripts3[0].length, 65_536, "transcript.done must be bounded to MAX_PENDING_ASSISTANT_TEXT_CHARS");
+
+    ws3!.emitMessage({ type: "response.output_audio_transcript.delta", delta: "leftover text" });
+    ws3!.emitMessage({ type: "response.done" });
+    assert.equal(s3.state.phase, "assistant_speaking", "re-entrant speakForce() in response.done must not be clobbered to listening");
+    s3.end();
+    setLiveVoiceOccupied(false);
+
+    // 4. Orchestrator mode: re-entrant end() during setPhase("thinking") must not invoke runConductor;
+    //    and sendText() must invalidate an in-flight runConductor so its late reply does not speakForce().
+    let ws4: FakeSocket | undefined;
+    let s4!: LiveVoiceSession;
+    let conductorCalls4 = 0;
+    s4 = new LiveVoiceSession(
+      {
+        onState: (st) => {
+          if (st.phase === "thinking") s4.end();
+        },
+      },
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_746_4", expiresAt: Date.now() + 60_000 }),
+        probeMic: okProbe,
+        skipMic: true,
+        getMode: () => "orchestrator",
+        runConductor: async () => {
+          conductorCalls4 += 1;
+          return { ok: true, text: "should not run" };
+        },
+        socketFactory: () => {
+          ws4 = new FakeSocket();
+          queueMicrotask(() => ws4?.openNow());
+          return ws4;
+        },
+      },
+    );
+    await s4.start();
+    ws4!.emitMessage({
+      type: "conversation.item.input_audio_transcription.completed",
+      transcript: "abort before ollama",
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(conductorCalls4, 0, "re-entrant end() during thinking must skip runConductor");
+    setLiveVoiceOccupied(false);
+
+    let ws5: FakeSocket | undefined;
+    let resolveConduct!: (v: { ok: true; text: string }) => void;
+    const transcripts5: string[] = [];
+    const s5 = new LiveVoiceSession(
+      { onAssistantTranscript: (t) => transcripts5.push(t) },
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_746_5", expiresAt: Date.now() + 60_000 }),
+        probeMic: okProbe,
+        skipMic: true,
+        getMode: () => "orchestrator",
+        runConductor: () =>
+          new Promise((res) => {
+            resolveConduct = res;
+          }),
+        socketFactory: () => {
+          ws5 = new FakeSocket();
+          queueMicrotask(() => ws5?.openNow());
+          return ws5;
+        },
+      },
+    );
+    await s5.start();
+    ws5!.emitMessage({
+      type: "conversation.item.input_audio_transcription.completed",
+      transcript: "first spoken turn",
+    });
+    await new Promise((r) => setTimeout(r, 5));
+    // User types a new turn while Ollama is still running -> bumps conductorSeq
+    assert.equal(s5.sendText("override typed turn"), true);
+    resolveConduct({ ok: true, text: "stale ollama reply" });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(transcripts5, [], "stale orchestrator reply must be dropped after sendText()");
+    s5.end();
+    setLiveVoiceOccupied(false);
+  });
 });
