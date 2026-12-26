@@ -194,3 +194,114 @@ test("make_probe_clip.sh validates args, converts audio to 24kHz PCM16 mono atom
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("Cycle 744: shell scripts reject 64-bit port overflow, CRLF/oversized secrets, space-separated NODE_OPTIONS, octal backoff, bad PREVIEW_CMD/LOG, and directory/extra-arg make_probe_clip inputs", () => {
+  const dir = mkdtempSync(join(tmpdir(), "vs-shell-c744-"));
+  try {
+    const infFile = join(dir, "inf.env");
+    const voiceFile = join(dir, "voice.env");
+    writeFileSync(infFile, "XAI_API_KEY=dummy-chat-key-12345\n");
+    writeFileSync(voiceFile, "XAI_VOICE_API_KEY=dummy-voice-key-67890\n");
+    const baseEnv = {
+      XAI_INFERENCE_ENV_FILE: infFile,
+      XAI_VOICE_ENV_FILE: voiceFile,
+      XAI_MANAGEMENT_KEY: "",
+      XAI_MANAGEMENT_API_KEY: "",
+    };
+
+    // 1. 64-bit port overflow (2^64 + 1 wraps to 1 in bash 64-bit arithmetic if digit length isn't capped)
+    const overflowPort = "18446744073709551617";
+    assert.equal(runBash("dev-preview.sh", [`--port=${overflowPort}`, "--dry-run"], baseEnv).status, 2);
+    assert.equal(runBash("preview-serve.sh", [`--port=${overflowPort}`, "--skip-build", "--dry-run"], baseEnv).status, 2);
+    assert.equal(
+      runBash("preview-supervise.sh", [], {
+        VOICE_PREVIEW_PORT: overflowPort,
+        VOICE_PREVIEW_LOG: join(dir, "overflow.log"),
+      }).status,
+      2
+    );
+
+    // 2. dev-preview.sh rejects CRLF / embedded-space / oversized secret values without leaking them
+    const crlfVoice = join(dir, "crlf.env");
+    writeFileSync(crlfVoice, "XAI_VOICE_API_KEY=dummy-voice-crlf\r\n");
+    const crlfRes = runBash("dev-preview.sh", ["--dry-run"], { ...baseEnv, XAI_VOICE_ENV_FILE: crlfVoice });
+    assert.equal(crlfRes.status, 1);
+    assert.ok(!crlfRes.stderr.includes("dummy-voice-crlf"));
+
+    const spacedVoice = join(dir, "spaced.env");
+    writeFileSync(spacedVoice, 'XAI_VOICE_API_KEY="dummy voice key"\n');
+    assert.equal(runBash("dev-preview.sh", ["--dry-run"], { ...baseEnv, XAI_VOICE_ENV_FILE: spacedVoice }).status, 1);
+
+    const hugeVoice = join(dir, "huge.env");
+    writeFileSync(hugeVoice, `XAI_VOICE_API_KEY=${"k".repeat(4097)}\n`);
+    assert.equal(runBash("dev-preview.sh", ["--dry-run"], { ...baseEnv, XAI_VOICE_ENV_FILE: hugeVoice }).status, 1);
+
+    // 3. dev-preview.sh strips space-separated "--max-old-space-size 2048" from NODE_OPTIONS
+    const spaceOpt = runBash("dev-preview.sh", ["--preview", "--port=8099", "--dry-run"], {
+      ...baseEnv,
+      NODE_OPTIONS: "--max-old-space-size 2048 --trace-warnings",
+    });
+    assert.equal(spaceOpt.status, 0, spaceOpt.stderr);
+    assert.match(spaceOpt.stdout, /NODE_OPTIONS=--trace-warnings --max-old-space-size=256/);
+    assert.ok(!spaceOpt.stdout.includes("2048"));
+
+    // 4. preview-supervise.sh handles leading-zero decimal env vars (08/09, no octal crash) and rejects oversized/invalid PREVIEW_CMD & directory LOG
+    const stubExit2 = join(dir, "exit2.sh");
+    writeFileSync(stubExit2, "#!/usr/bin/env bash\nexit 2\n");
+    chmodSync(stubExit2, 0o755);
+    const octalLog = join(dir, "octal.log");
+    const octalRes = runBash("preview-supervise.sh", [], {
+      VOICE_PREVIEW_PORT: "08098",
+      VOICE_PREVIEW_LOG: octalLog,
+      VOICE_PREVIEW_CMD: stubExit2,
+      VOICE_PREVIEW_SKIP_PORT_CHECK: "1",
+      VOICE_PREVIEW_BACKOFF_START: "08",
+      VOICE_PREVIEW_BACKOFF_MAX: "09",
+      VOICE_PREVIEW_HEALTHY_SECS: "08",
+      VOICE_PREVIEW_MAX_RESTARTS: "09",
+      VOICE_PREVIEW_POLL_SECS: "08",
+    });
+    assert.equal(octalRes.status, 2, octalRes.stderr);
+    assert.ok(!octalRes.stderr.includes("value too great for base"), "should not hit bash octal error");
+
+    assert.equal(
+      runBash("preview-supervise.sh", [], {
+        VOICE_PREVIEW_PORT: "8098",
+        VOICE_PREVIEW_LOG: dir, // directory, not a file
+        VOICE_PREVIEW_CMD: stubExit2,
+      }).status,
+      2
+    );
+    assert.equal(
+      runBash("preview-supervise.sh", [], {
+        VOICE_PREVIEW_PORT: "8098",
+        VOICE_PREVIEW_LOG: join(dir, "badcmd.log"),
+        VOICE_PREVIEW_CMD: join(dir, "does-not-exist.sh"),
+      }).status,
+      2
+    );
+    assert.equal(
+      runBash("preview-supervise.sh", [], {
+        VOICE_PREVIEW_PORT: "8098",
+        VOICE_PREVIEW_LOG: join(dir, "hugebackoff.log"),
+        VOICE_PREVIEW_CMD: stubExit2,
+        VOICE_PREVIEW_BACKOFF_START: "1000000000",
+      }).status,
+      2
+    );
+
+    // 5. make_probe_clip.sh rejects directory output path, >3600s duration, and >2 positional args
+    const srcWav = join(dir, "in.wav");
+    execFileSync("ffmpeg", [
+      "-v", "error", "-y",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000:duration=0.2",
+      srcWav,
+    ]);
+    assert.equal(runBash("make_probe_clip.sh", [srcWav, "0.1"], { PROBE_CLIP_OUT: dir }).status, 2);
+    assert.equal(runBash("make_probe_clip.sh", [srcWav, "0.1"], { PROBE_CLIP_OUT: `${dir}/` }).status, 2);
+    assert.equal(runBash("make_probe_clip.sh", [srcWav, "3601"], { PROBE_CLIP_OUT: join(dir, "x.pcm") }).status, 2);
+    assert.equal(runBash("make_probe_clip.sh", [srcWav, "0.1", "extra"], { PROBE_CLIP_OUT: join(dir, "x.pcm") }).status, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

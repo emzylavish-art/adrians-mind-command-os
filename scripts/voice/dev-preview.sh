@@ -15,6 +15,7 @@ VOICE_ENV="${XAI_VOICE_ENV_FILE:-/home/box/.secrets/xai_voice.env}"
 PORT="${VOICE_PREVIEW_PORT:-8095}"
 MODE="${VOICE_PREVIEW_MODE:-dev}"
 DRY_RUN=0
+MAX_KEY_CHARS=4096
 
 for arg in "$@"; do
   case "$arg" in
@@ -38,7 +39,7 @@ if [[ "$MODE" != "dev" && "$MODE" != "preview" ]]; then
   exit 2
 fi
 
-if [[ ! "$PORT" =~ ^[0-9]+$ ]] || (( 10#$PORT < 1 || 10#$PORT > 65535 )); then
+if [[ ! "$PORT" =~ ^[0-9]{1,5}$ ]] || (( 10#$PORT < 1 || 10#$PORT > 65535 )); then
   echo "dev-preview: invalid port '${PORT}' (expected 1..65535)" >&2
   exit 2
 fi
@@ -62,14 +63,25 @@ source "$INFERENCE_ENV"
 source "$VOICE_ENV"
 set +a
 
-if [[ -z "${XAI_API_KEY:-}" || -z "${XAI_API_KEY//[[:space:]]/}" ]]; then
-  echo "dev-preview: XAI_API_KEY not set or blank after sourcing inference env" >&2
-  exit 1
-fi
-if [[ -z "${XAI_VOICE_API_KEY:-}" || -z "${XAI_VOICE_API_KEY//[[:space:]]/}" ]]; then
-  echo "dev-preview: XAI_VOICE_API_KEY not set or blank after sourcing voice env" >&2
-  exit 1
-fi
+validate_secret() {
+  local var_name="$1"
+  local val="${!var_name:-}"
+  if [[ -z "$val" || -z "${val//[[:space:]]/}" ]]; then
+    echo "dev-preview: ${var_name} not set or blank after sourcing env" >&2
+    exit 1
+  fi
+  if (( ${#val} > MAX_KEY_CHARS )); then
+    echo "dev-preview: ${var_name} exceeds max length (${MAX_KEY_CHARS})" >&2
+    exit 1
+  fi
+  if [[ "$val" =~ [[:cntrl:][:space:]] ]]; then
+    echo "dev-preview: ${var_name} contains whitespace or control characters" >&2
+    exit 1
+  fi
+}
+
+validate_secret XAI_API_KEY
+validate_secret XAI_VOICE_API_KEY
 
 for mgmt_var in XAI_MANAGEMENT_KEY XAI_MANAGEMENT_API_KEY; do
   mgmt_val="${!mgmt_var:-}"
@@ -90,11 +102,17 @@ if [[ ! -f "$ROOT/scripts/with-app-env.mjs" ]]; then
   exit 1
 fi
 
-# Strip any prior --max-old-space-size flag before applying our mode-specific V8 heap cap.
+# Strip any prior --max-old-space-size flag (both =N and space-separated N forms) before applying our mode-specific V8 heap cap.
 CLEAN_NODE_OPTS=""
+SKIP_NEXT_OPT=0
 for opt in ${NODE_OPTIONS:-}; do
+  if [[ "$SKIP_NEXT_OPT" -eq 1 ]]; then
+    SKIP_NEXT_OPT=0
+    continue
+  fi
   case "$opt" in
     --max-old-space-size=*) ;;
+    --max-old-space-size) SKIP_NEXT_OPT=1 ;;
     *) CLEAN_NODE_OPTS="${CLEAN_NODE_OPTS:+${CLEAN_NODE_OPTS} }${opt}" ;;
   esac
 done

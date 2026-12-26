@@ -14,7 +14,7 @@ MAX_RESTARTS="${VOICE_PREVIEW_MAX_RESTARTS:-0}"
 POLL_INTERVAL="${VOICE_PREVIEW_POLL_SECS:-5}"
 PREVIEW_CMD="${VOICE_PREVIEW_CMD:-$ROOT/scripts/voice/dev-preview.sh}"
 
-if [[ ! "$PORT" =~ ^[0-9]+$ ]] || (( 10#$PORT < 1 || 10#$PORT > 65535 )); then
+if [[ ! "$PORT" =~ ^[0-9]{1,5}$ ]] || (( 10#$PORT < 1 || 10#$PORT > 65535 )); then
   echo "preview-supervise: invalid port '${PORT}' (expected 1..65535)" >&2
   exit 2
 fi
@@ -22,11 +22,23 @@ PORT="$((10#$PORT))"
 
 for num_var in BACKOFF_START BACKOFF_MAX HEALTHY_RUN_SECS MAX_RESTARTS POLL_INTERVAL; do
   val="${!num_var}"
-  if [[ ! "$val" =~ ^[0-9]+$ ]]; then
-    echo "preview-supervise: invalid ${num_var}='${val}' (expected non-negative integer)" >&2
+  if [[ ! "$val" =~ ^[0-9]{1,9}$ ]]; then
+    echo "preview-supervise: invalid ${num_var}='${val}' (expected 0..999999999)" >&2
     exit 2
   fi
+  # Normalize leading zeros to base-10 so bash arithmetic never treats 08/09 as invalid octal.
+  printf -v "$num_var" '%d' "$((10#$val))"
 done
+
+if [[ -z "$LOG" || -d "$LOG" || "$LOG" == */ ]]; then
+  echo "preview-supervise: invalid LOG path '${LOG}' (must be a non-empty file path)" >&2
+  exit 2
+fi
+
+if [[ -z "$PREVIEW_CMD" ]] || { [[ ! -x "$PREVIEW_CMD" ]] && ! command -v "$PREVIEW_CMD" >/dev/null 2>&1; }; then
+  echo "preview-supervise: PREVIEW_CMD not found or not executable: ${PREVIEW_CMD}" >&2
+  exit 2
+fi
 
 if (( BACKOFF_MAX < BACKOFF_START )); then
   BACKOFF_MAX="$BACKOFF_START"

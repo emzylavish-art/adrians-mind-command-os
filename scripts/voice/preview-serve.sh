@@ -25,11 +25,16 @@ for arg in "$@"; do
   esac
 done
 
-if [[ ! "$PORT" =~ ^[0-9]+$ ]] || (( 10#$PORT < 1 || 10#$PORT > 65535 )); then
+if [[ ! "$PORT" =~ ^[0-9]{1,5}$ ]] || (( 10#$PORT < 1 || 10#$PORT > 65535 )); then
   echo "preview-serve: invalid port '${PORT}' (expected 1..65535)" >&2
   exit 2
 fi
 PORT="$((10#$PORT))"
+
+if [[ ! -x "$ROOT/scripts/voice/dev-preview.sh" ]]; then
+  echo "preview-serve: missing or non-executable scripts/voice/dev-preview.sh" >&2
+  exit 1
+fi
 
 export PATH="$ROOT/node_modules/.bin:$PATH"
 

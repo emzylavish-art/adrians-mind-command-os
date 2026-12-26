@@ -6242,3 +6242,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test scripts/voice/voice-scripts.test.mjs scripts/voice/voice-shell-scripts.test.mjs`: **45 passed** (0 failures, 352.5 ms).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 435.7 ms, `pipecat_ws`: 11.1 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 59.2 ms).
 - **Honest scope note**: Cycle 743 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 60.7% < 90%; not pushed).
+### Cycle 744 — Harden Voice Shell Scripts (`dev-preview.sh`, `preview-serve.sh`, `preview-supervise.sh`, `make_probe_clip.sh`) (2026-12-26)
+- **Changes**:
+  - `scripts/voice/dev-preview.sh`:
+    - Tightened port regex to `^[0-9]{1,5}$` before range check to prevent 64-bit bash integer wraparound on oversized port inputs (e.g. `2^64 + 1`).
+    - Added `validate_secret()` helper to reject `XAI_API_KEY` / `XAI_VOICE_API_KEY` values containing whitespace or ASCII control characters (e.g. CRLF `\r`) or exceeding `MAX_KEY_CHARS=4096`, without leaking secret values.
+    - Updated `NODE_OPTIONS` sanitization to strip both `--max-old-space-size=<N>` and space-separated `--max-old-space-size <N>` forms before applying the mode-specific heap cap.
+  - `scripts/voice/preview-serve.sh`:
+    - Tightened port regex to `^[0-9]{1,5}$` to prevent 64-bit integer wraparound and verified `scripts/voice/dev-preview.sh` is executable before `exec`.
+  - `scripts/voice/preview-supervise.sh`:
+    - Tightened port regex to `^[0-9]{1,5}$` and bounded numeric env vars (`BACKOFF_START`, `BACKOFF_MAX`, `HEALTHY_RUN_SECS`, `MAX_RESTARTS`, `POLL_INTERVAL`) to `^[0-9]{1,9}$` with base-10 normalization (`10#$val`) so leading-zero values like `08`/`09` never trigger bash octal errors.
+    - Added pre-flight validation rejecting empty/directory `LOG` paths and missing/non-executable `PREVIEW_CMD` with exit code 2 instead of looping.
+  - `scripts/voice/make_probe_clip.sh`:
+    - Added argument count guard (`$# <= 2`), output path validation rejecting empty/directory/trailing-slash `PROBE_CLIP_OUT`, bounded `secs` regex & range (`0 < s <= 3600`), and `./` prefixing for flag-like relative `src` paths starting with `-`.
+  - **Tests**: Added Cycle 744 regression tests in `scripts/voice/voice-shell-scripts.test.mjs`.
+- **Tests & verification**:
+  - `node --test scripts/voice/voice-scripts.test.mjs scripts/voice/voice-shell-scripts.test.mjs`: **46 passed** (0 failures, 443.7 ms).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 417.2 ms, `pipecat_ws`: 11.0 ms, `whisper_loop`: 2.2 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 48.9 ms).
+- **Honest scope note**: Cycle 744 verification ran locally with `node --test` and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 61% < 90%; not pushed).

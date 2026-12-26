@@ -9,13 +9,23 @@ if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
   exit 0
 fi
 
+if (( $# > 2 )); then
+  echo "make_probe_clip: too many arguments (expected at most 2: [input-audio] [seconds])" >&2
+  exit 2
+fi
+
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 out="${PROBE_CLIP_OUT:-$here/fixtures/audio/probe_clip_24k.pcm}"
 src="${1:-}"
 secs="${2:-4.5}"
 
-if [[ ! "$secs" =~ ^[0-9]+([.][0-9]+)?$ ]] || ! awk -v s="$secs" 'BEGIN { exit !(s > 0) }'; then
-  echo "make_probe_clip: invalid seconds '${secs}' (expected positive number)" >&2
+if [[ -z "$out" || -d "$out" || "$out" == */ ]]; then
+  echo "make_probe_clip: invalid output path '${out}' (must be a non-empty file path)" >&2
+  exit 2
+fi
+
+if [[ ! "$secs" =~ ^[0-9]{1,5}([.][0-9]{1,6})?$ ]] || ! awk -v s="$secs" 'BEGIN { exit !(s > 0 && s <= 3600) }'; then
+  echo "make_probe_clip: invalid seconds '${secs}' (expected positive number <= 3600)" >&2
   exit 2
 fi
 
@@ -40,6 +50,9 @@ if [[ -z "$src" ]]; then
   curl -fsSL --max-time 30 -o "$tmp_src" https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/samples/jfk.wav
   src="$tmp_src"
 else
+  if [[ "$src" == -* ]]; then
+    src="./$src"
+  fi
   if [[ ! -f "$src" || ! -r "$src" ]]; then
     echo "make_probe_clip: input audio not found or unreadable: ${src}" >&2
     exit 1
