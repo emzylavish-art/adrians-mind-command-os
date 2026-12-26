@@ -6758,3 +6758,12 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - Barge-in 0.7 ms in all three, with 0 chunks after barge-in. The first base.en load (download plus load) took 3.9 s; models cache in `.models/`, which is git-ignored.
 - Reading: tiny.en makes JFK errors even with no prefix split, so the intermittent misses in cycles 775–777 are mainly a model-accuracy issue, not a split issue. base.en with fast + spec is clean (0/10) at ~406 ms p50 after the VAD stop. That is about 606 ms true end of speech to first audio at a 200 ms hangover, about 130 ms slower than tiny.en with the same levers (cycle 777, 273 ms p50) but still under the 1 s target.
 - Candidate default for accuracy: base.en + fast + spec 120 + hangover 200. Not promoted yet: this was one clip with n=5, and the synth clip and multi-turn probes still need re-checking on base.en.
+
+### Cycle 779 (20261226T221631Z) — base.en + fast + spec on the synth clip and the WS hands-free probe
+- **Synth pause clip, v2v probe** (base.en, fast, SPEC_MS=120 + PROMOTE, paced input, hangover 200, n=5 warm + 5 cold): VAD stop to first audio p50 315.0, max 340.8; STT p50 0.3; WER warm all 0, cold [0, 0.14, 0, 0, 0]; cold p50 322.8; first turn 486.3; barge-in 0.6 ms with 0 chunks after it. Compared with tiny.en in cycle 776: p50 253.7, WER 0/10.
+- **`whisper_loop_ws_hands_free_probe.py`** (same fast + spec env; 2 profiles, single run each): all_passed true for both models.
+  - 16k reverb, turn 1 (JFK fragment cut by acoustic barge-in): tiny.en "And so am I fellow American." vs base.en "And so my fellow Americans!". Final STT to first WS audio: tiny 363.9 ms, base 435.9 ms. Acoustic barge-in to interrupted: 184.5 / 184.1 ms, with 0 frames after the interrupt.
+  - 3G 8k reverb, turn 1: tiny "And so my fellow American!" vs base "And so my fellow America!". Final STT to first audio 274.8 / 286.4 ms; barge-in 130.0 / 205.1 ms; 0 frames after the interrupt.
+  - Turn 2 recovery: both models gave "What is the weather like in Lagos?". Final STT to first audio: tiny 288.9 / 343.9 ms, base 260.3 / 276.3 ms. 0 interrupts after turn 2.
+  - STT preload: tiny 864.4 ms (warm-up 191.4), base 980.3 ms (warm-up 282.7).
+- Reading: base.en fixes the 16k JFK fragment, but on 3G narrowband audio both models still drop the plural ("America/American"). base.en costs roughly 0–70 ms per turn in these single runs. All runs passed. The hands-free numbers are single runs, so they are indicative only.
