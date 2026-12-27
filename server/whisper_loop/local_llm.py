@@ -19,7 +19,7 @@ import threading
 import time
 from pathlib import Path
 
-from loop_profile import setting
+from loop_profile import setting, stage_mark
 from pipecat.frames.frames import (
     CancelFrame,
     EndFrame,
@@ -191,6 +191,7 @@ class LocalLLM(FrameProcessor):
 
     async def _generate(self, user_text: str, src_id: int, gen: int, direction: FrameDirection, stop: threading.Event):
         t0 = time.perf_counter()
+        stage_mark("llm_start", src_id)
         loop = asyncio.get_running_loop()
         q: asyncio.Queue = asyncio.Queue()
         self._queues.add(q)
@@ -254,6 +255,7 @@ class LocalLLM(FrameProcessor):
                 if tok is None:
                     break
                 if first_tok:
+                    stage_mark("llm_first_tok", src_id)
                     self.ttft_ms.append(max(0.0, (time.perf_counter() - t0) * 1000.0))
                     first_tok = False
                 rem = _MAX_TEXT_CHARS - len(full)
@@ -266,6 +268,7 @@ class LocalLLM(FrameProcessor):
                 buf += tok
                 full += tok
                 if first_clause and _clause_done(buf):
+                    stage_mark("llm_first_clause", src_id)
                     self.first_clause_ms.append(max(0.0, (time.perf_counter() - t0) * 1000.0))
                     await self.push_frame(self._reply(buf.strip(), src_id), direction)
                     buf, first_clause = "", False
@@ -276,6 +279,7 @@ class LocalLLM(FrameProcessor):
                 return
             if buf.strip():
                 if first_clause:
+                    stage_mark("llm_first_clause", src_id)
                     self.first_clause_ms.append(max(0.0, (time.perf_counter() - t0) * 1000.0))
                     first_clause = False
                 await self.push_frame(self._reply(buf.strip(), src_id), direction)

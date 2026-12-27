@@ -59,3 +59,17 @@ def setting(name: str, fallback: str = "") -> str:
     if prof not in PROFILES:
         raise ValueError(f"unknown VS_WHISPER_LOOP_PROFILE {raw_prof!r}; expected one of {sorted(PROFILES)}")
     return PROFILES[prof].get(key, fallback)
+
+
+# Cycle 806: opt-in per-stage trace (VS_STAGE_TRACE=1). Probes read STAGE_TRACE in-process to split
+# STT final -> first audio into LLM start / first token / first clause / TTS start / TTS first audio.
+STAGE_TRACE: list = []
+_STAGE_TRACE_MAX = 4096
+
+
+def stage_mark(kind: str, src_id: object = None) -> None:
+    if (os.environ.get("VS_STAGE_TRACE") or "").strip() != "1" or len(STAGE_TRACE) >= _STAGE_TRACE_MAX:
+        return
+    import time
+
+    STAGE_TRACE.append((time.perf_counter(), str(kind), src_id))

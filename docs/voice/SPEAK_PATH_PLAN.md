@@ -7169,3 +7169,32 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Next: break the over-1 s tail into its parts after STT final (LLM first token, then TTS first chunk).
 - Verification: see commit message. Local commit only (weekly usage 70% < 90%; not pushed).
 
+
+
+## Cycle 806: splitting turn 2's time from speech end to first audio into stages (opt-in VS_STAGE_TRACE)
+
+- Change:
+  - loop_profile.py adds `stage_mark()` and `STAGE_TRACE`. It does nothing unless VS_STAGE_TRACE=1.
+  - LocalLLM marks llm_start, llm_first_tok and llm_first_clause. PiperTTS marks tts_start and tts_first_audio.
+  - The 4g_louder_reverb probe reports `turn2_stages_from_speech_end_ms`. This is report-only and not part of ok.
+- Runs: 3 runs, base.en, stop_secs 0.3 default, fdt3, 9 barge-in scenarios. The room and network are simulated; all models are real and run on the local CPU. Outputs: docs/voice/probe-runs/cycle806_*.out.
+- ok in 9/9, and "Lagos" was in all 9 transcripts.
+- Stage durations, median (range), n=9:
+  - speech end -> STT final: 705.85 ms (646.38–813.09)
+  - STT final -> llm_start: about -1.3 ms, so the LLM starts on the STT final. There is no early start on partials in this path.
+  - LLM time to first token: 55.82 ms (47.79–101.70)
+  - first token -> first clause pushed: 121.40 ms (115.48–146.26)
+  - STT final -> first clause total: 177.46 ms (167.82–219.48)
+  - TTS start -> first audio: 83.01 ms (44.39–203.52). r2 had two outliers of about 200 ms, on 8k and on 4G.
+  - server TTS first audio -> client first audio: about 3–8 ms
+  - speech end -> client first audio: 1016.60 ms (933.08–1073.63); 5 of 9 runs were over 1 s. This is higher than the 983.59 ms median in cycle 804 under the same settings, which shows run-to-run noise on a shared box.
+- Reading:
+  - Endpointing plus STT is about 70% of voice-to-voice.
+  - After STT, the largest piece is the LLM waiting about 120 ms for a clause boundary after its first token. TTS adds about 83 ms, with rare ~200 ms stalls.
+  - Levers in order:
+    - (1) Start the LLM on stable partials. EARLY_START_WORDS exists but did not engage here.
+    - (2) Shorter end-of-speech silence (cycle 805).
+    - (3) Push the first clause sooner, for example on a word count.
+    - (4) Find the cause of the TTS first-chunk stalls.
+- Verification: see commit message. Local commit only (weekly usage 70.1% < 90%; not pushed).
+

@@ -35,6 +35,8 @@ from pipecat.frames.frames import (
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
+from loop_profile import stage_mark
+
 VOICE = Path(__file__).resolve().parents[2] / ".models" / "piper" / "en_US-lessac-low.onnx"
 _CACHE: dict[str, PiperVoice] = {}
 _CACHE_LOCK = threading.Lock()
@@ -172,6 +174,7 @@ class PiperTTS(FrameProcessor):
 
     async def _speak(self, text: str, gen: int, direction: FrameDirection, src_id: int | None = None):
         t0 = time.perf_counter()
+        stage_mark("tts_start", src_id)
         it = None
         started_pushed = False
         stopped_pushed = False
@@ -232,6 +235,7 @@ class PiperTTS(FrameProcessor):
                     await self.push_frame(audio_frame, direction)
                     self.chunks_pushed += 1
                     if first:
+                        stage_mark("tts_first_audio", src_id)
                         self.first_audio_ms.append(max(0.0, (now - t0) * 1000.0))
                         self.first_audio_t.append(now)
                         first = False

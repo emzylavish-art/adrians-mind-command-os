@@ -49,6 +49,7 @@ from pipecat.frames.frames import EndFrame  # noqa: E402
 from pipecat.pipeline.runner import WorkerRunner  # noqa: E402
 
 import loop as wl  # noqa: E402
+import loop_profile as _lp  # noqa: E402
 from ws_server import RESAMPLER_BACKEND, build_ws_worker, resample_pcm16_mono  # noqa: E402
 
 
@@ -414,6 +415,7 @@ async def run_case(
                     for off in range(0, len(clip2) - chunk_samples + 1, chunk_samples):
                         if float(np.sqrt(np.mean(clip2[off : off + chunk_samples] ** 2))) >= 200.0:
                             c2_speech_end_pos = off + chunk_samples
+                _lp.STAGE_TRACE.clear()  # cycle 806
                 t_base = time.perf_counter()
                 tick = 0
                 c1_pos = 0
@@ -592,6 +594,33 @@ async def run_case(
             and (t2_v2v_ms is not None and 0.0 <= t2_v2v_ms < 1000.0)
         )
 
+    # Cycle 806: opt-in turn-2 stage split (VS_STAGE_TRACE=1), ms from turn-2 speech end. Report-only.
+    t2_stages = None
+    ev = list(_lp.STAGE_TRACE)
+    if ev and turn2_first_audio_t is not None and t2_speech_end_t is not None:
+        starts = [e for e in ev if e[1] == "llm_start" and e[0] <= turn2_first_audio_t]
+        if starts:
+            s0 = starts[-1]
+
+            def _first(kind: str) -> float | None:
+                for e in ev:
+                    if e[1] == kind and e[0] >= s0[0] and e[2] == s0[2]:
+                        return e[0]
+                return None
+
+            def _rel(t: float | None) -> float | None:
+                return round((t - t2_speech_end_t) * 1000.0, 2) if t is not None else None
+
+            t2_stages = {
+                "stt_final": _rel(turn2_stt_final_t),
+                "llm_start": _rel(s0[0]),
+                "llm_first_tok": _rel(_first("llm_first_tok")),
+                "llm_first_clause": _rel(_first("llm_first_clause")),
+                "tts_start": _rel(_first("tts_start")),
+                "tts_first_audio": _rel(_first("tts_first_audio")),
+                "client_first_audio": _rel(turn2_first_audio_t),
+            }
+
     ec_stats = None
     if ec_proc is not None:
         ec_stats = {
@@ -639,6 +668,7 @@ async def run_case(
         "turn2_audio_bytes": turn2_audio_bytes,
         "turn2_audio_frames": turn2_audio_frames,
         "echo_cancel": ec_stats,
+        "turn2_stages_from_speech_end_ms": t2_stages,
     }
 
 
