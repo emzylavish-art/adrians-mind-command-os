@@ -7097,3 +7097,14 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Watch: fdt3 r6 4G onset 384.54 ms (single sample; fdt3 4G otherwise 144–167 ms).
 - No code change this cycle. Outputs: docs/voice/probe-runs/cycle800_*.out
 
+
+## Cycle 801: STT mishear rate on 4g_louder_reverb at fdt3; lag-jump hypothesis checked
+
+- Ran 4 more runs (r7–r10) of pipecat_ws_4g_louder_reverb_acoustic_bargein_probe at the fdt3 default. Simulated room and network only. No code change.
+- Barge-in held in all 12 barge-in scenarios: 1 interrupt each, 0 bleed bytes after ack. All 12 echo-only scenarios had 0 interruptions.
+- 4G from-onset ms: r7 144.57, r8 148.61, r9 145.27, r10 144.52. The cycle-800 r6 outlier (384.54 ms) did not come back in these 4 runs.
+- The probe failed twice (r7, r8), both on phone_4g_8k_reverb_400ms acoustic_bargein, and in both cases only on the STT text check: turn2 heard "What is the weather like in Laydas?" (r7) and "What is the other liking leg us?" (r8) instead of "Lagos". Detect and bleed were fine.
+- Lag-jump hypothesis (cycle 800, louder_16k r2 lag_jumps_blocked 11 with "Lakeland"): **not supported**. r8 louder_16k acoustic_bargein had lag_jumps_blocked 14 and transcribed correctly; the failing 4G runs had 5 (r7) and 1 (r8).
+- Uplink drops do not separate pass from fail either: the 4G acoustic_bargein ul_drops were 13/13 on the failing runs and 12–14 on the 9 passing runs across cycles 800–801 (r2–r10 plus fdt4 r5–r6).
+- STT text failure rate for the "Lagos" check on this probe, cycles 800–801 fdt3 (r2–r10, 27 barge-in scenarios): 3 of 27 (louder_16k r2, 4G r7, 4G r8). Interpretation: post-barge-in STT on the reverb + echo profiles is the flaky link, not barge-in detection. Possible next step: compare the clipped turn2 audio fed to STT on passing vs failing runs (the first 100–200 ms after ack), or loosen the probe's text check to a phonetic match while tracking WER separately.
+- Outputs: docs/voice/probe-runs/cycle801_*.out
