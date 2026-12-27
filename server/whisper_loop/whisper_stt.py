@@ -12,6 +12,7 @@ import asyncio
 from collections.abc import Mapping
 import math
 import os
+import re
 import sys
 import threading
 import time
@@ -218,6 +219,25 @@ def to_16k(pcm16: bytes, rate: int) -> np.ndarray:
 _DUMP_SEQ = [0]
 
 
+_GARBLE_BAD = re.compile(r"[\[\]{}<>\\|=_^~`]")
+_GARBLE_MIXED = re.compile(r"[A-Za-z]+\d{2,}[A-Za-z]+|\d+[A-Za-z]+\d+")
+
+
+def _looks_garbled(text: str) -> bool:
+    """True for a decode that is not speech text: markup/bracket chars, letter-digit-letter
+    tokens like 'dL579Balt', or under 80% letters/space/basic punctuation.
+    VS_WHISPER_GARBLE_GATE=0 turns it off."""
+    if os.environ.get("VS_WHISPER_GARBLE_GATE", "").strip() == "0":
+        return False
+    t = (text or "").strip()
+    if not t:
+        return False
+    if _GARBLE_BAD.search(t) or _GARBLE_MIXED.search(t):
+        return True
+    ok = sum(1 for c in t if c.isalpha() or c.isdigit() or c in " ,.?!'-:;%$&\"")
+    return ok / len(t) < 0.8
+
+
 def _maybe_dump_stt_input(audio: np.ndarray, text: str, model_name: str) -> None:
     """Opt-in debug (VS_WHISPER_DUMP_DIR): save each exact STT input buffer (float32 16 kHz .npy) + text.
 
@@ -422,6 +442,10 @@ class FasterWhisperSTT(FrameProcessor):
             cr = _opt_finite_metric(getattr(s, "compression_ratio", None))
             if self.max_compression_ratio is not None and cr is not None and cr > self.max_compression_ratio:
                 self.filtered_segments += 1
+                continue
+            if _looks_garbled(txt):
+                # Cycle 817: drop non-linguistic decodes (e.g. ']),dL579Balt' seen once on handoff 3G)
+                self.garbled_segments = getattr(self, "garbled_segments", 0) + 1
                 continue
             kept.append(txt)
             if sum(len(k) for k in kept) >= _MAX_TEXT_CHARS:

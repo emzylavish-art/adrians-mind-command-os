@@ -7361,3 +7361,12 @@ Simulated room and network, real CPU models (base.en). Plain base.en (no prefix/
 - Decision under the cycle-814 stop rule (equal or higher exact rate AND no worse mean WER): exact rate is higher, mean WER is 0.005 worse, so the rule is not met. That gap is well inside noise, so the two arms are effectively tied on accuracy while 850 ms is about 700 ms vs about 990 ms to first audio. Defaults unchanged for now.
 - New defect: the plain arm's handoff_wifi_to_3g failures (dead run, garbage transcript) are in the speak path itself and matter more than the profile choice. Next: reproduce handoff_wifi_to_3g alone and find out why r4 carried no audio and why r5 decoded garbage.
 
+
+## Cycle 817 (20261227T082817Z)
+Simulated room and network, real CPU models (base.en, plain). Went after the two cycle-816 handoff_wifi_to_3g_8k failures.
+- Reproduction: 6 full handoff_ambient runs with VS_WHISPER_DUMP_DIR set (scripts/voice/run_cycle817.sh). 6/6 ALL_OK=True (24/24 scenarios), so no repeat in 6 tries. Fixed seed 156 means the network drops are the same each run, and turn-1 STT input was 2.54 s every time. The failures are intermittent, not tied to the network seed. Plain handoff_ambient failure count so far: 2 of 12 runs (cycles 811, 816, 817).
+- r4 failure (cycle 816), from its log: VAD saw turn-1 speech start and stop (08:10:27.99 to 08:10:29.81), then nothing for 25 s until the client disconnected. turn1_stt_text=null, turn1_audio_bytes=0. The first STT call in that process produced no transcript and no reply. Cause not found (possibly CPU contention from other box work, or a stall on the first decode; hunch, not verified).
+- r5 failure: turn-2 decode was ']),dL579Balt'. The loop would have answered that as a question.
+- Fix (whisper_stt.py): _looks_garbled() gate in _filter_segments drops a segment with markup/bracket characters, a letter-digit-letter token like 'dL579Balt', or under 80% letters/digits/space/basic punctuation. Dropped segments are counted in garbled_segments. VS_WHISPER_GARBLE_GATE=0 turns it off. Tests: test_garble_gate.py (seen garbage rejected; real transcripts incl. times, phone numbers, %, $ kept). whisper_loop suite 250 passed. One handoff_ambient run with the gate on: ALL_OK=True (4/4).
+- Not fixed: the r4 dead first turn. Next: add a per-turn STT watchdog (log decode start/end and elapsed per call) so the next stall shows where it hangs.
+
