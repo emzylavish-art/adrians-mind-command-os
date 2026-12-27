@@ -237,7 +237,12 @@ async def run_whisper_loop_hf_profile(
     if not math.isfinite(chunk_samples_f) or not math.isfinite(bargein_trigger_f):
         raise ValueError(f"wire_sr={wire_sr!r} / bargein_after_ms={bargein_after_ms!r} overflows framing bounds")
     rng = random.Random(seed)
-    t1_pcm = _load_slice_at_sr(clip1_path, wire_sr, start_secs=0.0, end_secs=2.15) + _silence(wire_sr, 1.0)
+    # Turn-1 cut point. Default 2.15 s sits on the final /z/ decay of "Americans" (cycle 786:
+    # 2.10 s loses the plural offline for base.en at 8k and 16k); VS_HF_T1_END_SECS overrides for A/B runs.
+    t1_end = float(os.environ.get("VS_HF_T1_END_SECS", "") or 2.15)
+    if not (1.0 <= t1_end <= 2.5):
+        raise ValueError(f"VS_HF_T1_END_SECS must be in [1.0, 2.5], got {t1_end!r}")
+    t1_pcm = _load_slice_at_sr(clip1_path, wire_sr, start_secs=0.0, end_secs=t1_end) + _silence(wire_sr, 1.0)
     t2_pcm = _load_slice_at_sr(clip2_path, wire_sr, start_secs=0.32, end_secs=2.40) + _silence(wire_sr, 1.0)
 
     chunk_samples = int(chunk_samples_f)

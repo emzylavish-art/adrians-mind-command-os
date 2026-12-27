@@ -6813,3 +6813,12 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Unverified: which stage zeroes it (EchoCancelIn level gate, the 8 kHz serializer/resampler, or VAD stop handling), and why 16 kHz keeps the plural. That is next.
 - Raw: docs/voice/probe-runs/cycle785_ablation.jsonl, docs/voice/probe-runs/cycle785_stt_dumps/{clean_8k_turn1,full_3g_turn1}.npy, analyze.py; probe-results/hf3g_impairment_ablation.json.
 
+
+### Cycle 786 (20261227T000044Z): correction to cycle 785, plus an 8→16 kHz resampler artifact
+- **Correction:** the zeroed 100 ms tail found in cycle 785 is not a pipeline gate. The hands-free probe itself cuts turn 1 at 2.15 s (`_load_slice_at_sr(..., end_secs=2.15)`) and appends digital silence. The cycle 785 conclusion ("a stage upstream of STT hard-zeroes the tail") was wrong.
+- Probe: new opt-in `VS_HF_T1_END_SECS` (default stays 2.15). Offline cut sweep (base.en, +1 s zeros): plural lost at 2.10 s and kept at 2.15–2.40 s, both 8k and 16k. tiny.en at 8k lost the plural at every cut; at 16k it kept it from 2.30 s.
+- Real pipeline runs (loopback WS, real CPU models, simulated 3G + reverb; accurate base.en): t1 end 2.15 s seed 194, 2.30 s seeds 194/195/196, and 2.40 s seed 194 all gave **"America"** (5/5). Turn-2 latency 230.32–333.03 ms, all passed, 0 post-turn-2 interrupts. Extending the clip does not fix it, so the fixture cut is ruled out as the cause.
+- Spectral compare, cycle 785 clean_8k dump vs the same span of the soxr 8k→16k source over 1.6–2.15 s: matched within 0.2 dB below 3.4 kHz. Above that, 3.8–4 kHz is 20.7 dB vs -5.3 dB and >4 kHz is 23.9 dB vs -80.8 dB. SNR 30.0 dB, lag 0. The wire serializer resamples each 20 ms chunk one-shot (`soxr.resample(..., "HQ")` in ws_server.py), which leaves boundary artifacts and energy above 4 kHz.
+- base.en sits on a decision boundary for this clip: small changes flip the plural (dump[:1.6]+src[1.6:] gives "Americans"; the src alone at the dump length gives "America"). Low-passing the dump at 4 kHz flipped the clean_8k dump to "Americans" but not the full_3g dump. One low-passed decode hallucinated "AndCLASSIFIED". So the resampler artifact is a plausible contributor but not proven to be the cause.
+- Scripts: docs/voice/probe-runs/cycle786/{cut786,sp786,lp786}.py; runs: docs/voice/probe-runs/cycle786_hf3g_acc_t1end*.out.
+
