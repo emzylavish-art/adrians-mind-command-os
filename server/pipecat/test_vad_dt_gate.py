@@ -175,3 +175,55 @@ def test_cycle851_stale_gate_keeps_fresh_peak(monkeypatch):
         assert bi.bargeins == 1 and bi.vad_stale_suppressed == 0
 
     asyncio.run(_run())
+
+def _setup_peak(monkeypatch, peak_min):
+    if peak_min is None:
+        monkeypatch.delenv("VS_ACOUSTIC_FAST_DT_PEAK_MIN", raising=False)
+    else:
+        monkeypatch.setenv("VS_ACOUSTIC_FAST_DT_PEAK_MIN", str(peak_min))
+    return _setup(monkeypatch)
+
+
+def test_cycle856_fast_dt_peak_default_off(monkeypatch):
+    async def _run():
+        mon, bi, pushed = _setup_peak(monkeypatch, None)
+        assert bi.fast_dt_peak_min == 0.0
+        await _feed(bi, [4000.0, 4500.0, 4939.0])
+        assert bi.fast_dt_bargeins == 1 and bi.fast_dt_peak_suppressed == 0
+
+    asyncio.run(_run())
+
+
+def test_cycle856_fast_dt_peak_holds_weak_echo(monkeypatch):
+    async def _run():
+        mon, bi, pushed = _setup_peak(monkeypatch, 5400)
+        await _feed(bi, [4000.0, 4500.0, 4939.0, 4200.0, 100.0, 100.0])
+        assert bi.fast_dt_bargeins == 0 and bi.bargeins == 0
+        assert bi.fast_dt_peak_suppressed == 1
+        assert mon.speaking is True
+
+    asyncio.run(_run())
+
+
+def test_cycle856_fast_dt_peak_fires_on_strong_frame(monkeypatch):
+    from pipecat.frames.frames import InterruptionFrame
+
+    async def _run():
+        mon, bi, pushed = _setup_peak(monkeypatch, 5400)
+        await _feed(bi, [3600.0, 6000.0, 4000.0])
+        assert bi.fast_dt_bargeins == 1 and bi.fast_dt_peak_suppressed == 0
+        assert any(isinstance(f, InterruptionFrame) for f in pushed)
+        assert mon.speaking is False
+
+    asyncio.run(_run())
+
+
+def test_cycle856_fast_dt_peak_late_strong_frame_fires(monkeypatch):
+    async def _run():
+        mon, bi, pushed = _setup_peak(monkeypatch, 5400)
+        await _feed(bi, [4000.0, 4000.0, 4000.0, 4000.0])
+        assert bi.fast_dt_bargeins == 0 and bi.fast_dt_peak_suppressed == 1
+        await _feed(bi, [7000.0])
+        assert bi.fast_dt_bargeins == 1 and mon.speaking is False
+
+    asyncio.run(_run())

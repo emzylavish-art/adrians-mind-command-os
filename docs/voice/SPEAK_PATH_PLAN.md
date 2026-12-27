@@ -7727,3 +7727,10 @@ Result: 47/48. v2v n=96 p50=452.5 p90=567.7 max=656.8 over1s=0. bargein p50=365.
 Failure (lane D r6, seed 3816, off 3660): post_t3_false=1. A third dt_fast emit at 20:07:56 Lagos time fired during the turn-3 reply, with no user speech: dt_span max_rms=4939, strong=3/need 3 (fast_dt_min_rms=3500). The two real dt_fast barge-ins in that run peaked at 13967 and 8185. This is a new class, an echo false barge-in on the dt_fast path, and the VAD-path floor/stale gates don't cover it.
 Stop condition reset: this combo has 1 clean batch (c854) and then this 47/48. Next: survey the dt_fast span max_rms of real versus echo triggers across the c846-c855 runs to pick a safe dt_fast peak floor (between 4939 and the lowest real peak), and only then test it.
 
+
+## Cycle 856 (20261227T203631Z)
+Survey (c847-c855 traced probe logs, 372 files, 360 with dt_span lines): 705 real dt_fast barge-ins. Their lowest span peaks were 5995 (c853 C r2, the b2 of a run that failed on the VAD path), then 7467; p05 7873, p50 12682. The only dt_fast echo false barge-in was c855 D r6 at 4939.
+Code: opt-in VS_ACOUSTIC_FAST_DT_PEAK_MIN (default 0 = off) in AcousticBargeIn. A dt_fast streak that reaches need frames only emits once one frame in the streak is at or above the floor. Otherwise it is held (logs fast_dt_peak_held, counter fast_dt_peak_suppressed) and fires later if a strong frame arrives. Added 4 tests to test_vad_dt_gate.py; with test_ws_server.py, 82 passed.
+Batch: c855 config + floor 5400, on the same fresh seeds (300-360), 4x12. Result: 48/48. v2v n=96 p50=443.0 p90=487.2 max=585.3 over1s=0. bargein p50=365.1 max=460.2. lost_t3=0, splits=0, false=0. dt_fast emits 96; floor holds 0; start_grace 19; VAD floor/stale suppressions 0.
+Honest read: the new gate never fired, so the clean D r6 rerun was run-to-run variance, not the gate. The gate costs nothing in latency here (barge-in p50 365.1 vs 365.0 in c855), but this batch did not prove it works. Clean-batch count for the c855 combo + peak floor: 1.
+

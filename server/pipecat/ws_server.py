@@ -1028,6 +1028,13 @@ class AcousticBargeIn(FrameProcessor):
         # (c841b/c845off/c850) had dt_n>=1 and dt_age 775-1019 ms; every real no-peak VAD barge-in had dt_n=0.
         self.vad_stale_dt_ms: float = float(_parse_nonneg_float_env_c835("VS_ACOUSTIC_VAD_STALE_DT_MS", 0.0))
         self.vad_stale_suppressed: int = 0
+        # Cycle 856 (opt-in, default 0 = off): a dt_fast trigger also needs at least one frame in its streak at or
+        # above this RMS. Survey of c847-c855 traced runs: 705 real dt_fast barge-ins min span peak 5995 (next 7467);
+        # the one dt_fast echo false barge-in (c855 D r6) peaked at 4939.
+        self.fast_dt_peak_min: float = float(_parse_nonneg_float_env_c835("VS_ACOUSTIC_FAST_DT_PEAK_MIN", 0.0))
+        self._dt_streak_peak: float = 0.0
+        self._dt_peak_held: bool = False
+        self.fast_dt_peak_suppressed: int = 0
         self.vad_suppressed: int = 0
         self.vad_dt_peaks: list[float | None] = []
 
@@ -1124,10 +1131,22 @@ class AcousticBargeIn(FrameProcessor):
                 if tr is not None and len(tr) < _DT_TRACE_MAX:
                     tr.append((time.perf_counter(), -1.0 if dt_rms is None else dt_rms, self._dt_streak))
                 if dt_rms is not None and dt_rms >= self.fast_dt_min_rms:
+                    self._dt_streak_peak = dt_rms if self._dt_streak == 0 else max(self._dt_streak_peak, dt_rms)
+                    if self._dt_streak == 0:
+                        self._dt_peak_held = False
                     self._dt_streak += 1
                     self._dt_consec_hits += 1
                     self._dt_misses = 0
-                    if self._dt_streak >= self.fast_dt_frames:
+                    if (
+                        self._dt_streak >= self.fast_dt_frames
+                        and self.fast_dt_peak_min > 0.0
+                        and self._dt_streak_peak < self.fast_dt_peak_min
+                    ):
+                        if not self._dt_peak_held:
+                            self._dt_peak_held = True
+                            self.fast_dt_peak_suppressed += 1
+                            _bargein_log(f"fast_dt_peak_held peak={self._dt_streak_peak:.0f} min={self.fast_dt_peak_min:.0f}")
+                    elif self._dt_streak >= self.fast_dt_frames:
                         self._dt_streak = 0
                         self._dt_consec_hits = 0
                         self._dt_onset_grace_used = False
