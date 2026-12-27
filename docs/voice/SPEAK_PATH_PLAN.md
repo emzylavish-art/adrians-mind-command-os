@@ -7119,3 +7119,16 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - turn2_stt_final_to_first_ws_audio_ms over 12 scenarios: tiny.en median 311.71 (250.6–384.04), base.en median 276.01 (233.37–377.47). This metric starts at STT final, so it doesn't capture any extra base.en decode time. That cost still needs its own measurement.
 - Combined tiny.en STT text failures on this probe at fdt3 (cycles 800–802, r2–r14): 4 of 39 barge-in scenarios. base.en: 0 of 12 (small sample).
 - Outputs: docs/voice/probe-runs/cycle802_*.out (simulated room and network).
+
+
+## Cycle 803: STT decode cost, tiny.en vs base.en (same clip, box CPU)
+
+- Probe: scripts/voice/probes/local_whisper_stt_probe.py (existing; no code change). Clip fixtures/audio/probe_clip_24k.pcm (4.5 s of recorded speech), int8, 4 threads, 10 timed runs + 1 warmup per process, 2 processes per model, run one after another.
+- end_of_audio -> final transcript, p50 (max):
+  - tiny.en: r1 311.6 ms (392.2), r2 270.1 ms (281.3); rtf_p50 0.069 / 0.060
+  - base.en: r1 395.0 ms (452.4), r2 380.5 ms (419.4); rtf_p50 0.088 / 0.085
+- base.en adds about +70 to +125 ms p50 decode on this 4.5 s clip (r-pair ranges: 270.1–311.6 vs 380.5–395.0). Both models gave the same transcript ("And so my fellow Americans ask not"), identical across runs.
+- Rough budget (sum of separately measured parts, not one end-to-end run): base.en decode p50 ~381–395 ms + cycle 802 turn2 STT-final->first audio median 276.01 ms = ~657–671 ms, before VAD end-of-speech hangover and network. That leaves ~330 ms of the 1 s target for endpointing + network; the endpoint hangover is not included here and still has to be measured in the same run.
+- Caveats: whole-clip batch decode, not the 4G-degraded turn-2 audio from the barge-in probe; box shared with other agents (load not isolated). Outputs: docs/voice/probe-runs/cycle803_local_whisper_stt_*.out.
+- Verification: see commit message. Local commit only (weekly usage 69.8% < 90%; not pushed).
+
