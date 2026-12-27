@@ -1023,6 +1023,11 @@ class AcousticBargeIn(FrameProcessor):
         self._dt_hist: deque[tuple[float, float]] = deque(maxlen=200)
         self.vad_dt_window_s: float = _parse_pos_finite_float_env("VS_ACOUSTIC_VAD_DT_WINDOW_MS", 400.0) / 1000.0
         self.vad_min_dt_rms: float = float(_parse_nonneg_float_env_c835("VS_ACOUSTIC_VAD_MIN_DT_RMS", 0.0))
+        # Cycle 851 (opt-in, default 0 = off): suppress a VAD barge-in when no dt sample is in the peak window
+        # but the dt history is non-empty and its newest sample is at least this old. In the logs every echo leak
+        # (c841b/c845off/c850) had dt_n>=1 and dt_age 775-1019 ms; every real no-peak VAD barge-in had dt_n=0.
+        self.vad_stale_dt_ms: float = float(_parse_nonneg_float_env_c835("VS_ACOUSTIC_VAD_STALE_DT_MS", 0.0))
+        self.vad_stale_suppressed: int = 0
         self.vad_suppressed: int = 0
         self.vad_dt_peaks: list[float | None] = []
 
@@ -1083,6 +1088,13 @@ class AcousticBargeIn(FrameProcessor):
                     _bargein_log(f"vad_suppressed dt_peak={peak:.0f} min={self.vad_min_dt_rms:.0f}")
                     await self.push_frame(frame, direction)
                     return
+                if self.vad_stale_dt_ms > 0.0 and peak is None and self._dt_hist:
+                    _age_s = self.dt_hist_age_ms()
+                    if _age_s is not None and _age_s >= self.vad_stale_dt_ms:
+                        self.vad_stale_suppressed += 1
+                        _bargein_log(f"vad_stale_suppressed dt_n={len(self._dt_hist)} dt_age_ms={_age_s:.0f} min_age={self.vad_stale_dt_ms:.0f}")
+                        await self.push_frame(frame, direction)
+                        return
                 self._dt_streak = 0
                 self._dt_misses = 0
                 self._dt_consec_hits = 0

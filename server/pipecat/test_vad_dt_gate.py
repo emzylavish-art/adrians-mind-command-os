@@ -119,3 +119,59 @@ def test_dt_hist_age_ms(monkeypatch):
         assert bi.dt_hist_age_ms() is None
 
     asyncio.run(_run())
+
+
+def _setup_stale(monkeypatch, age_ms):
+    monkeypatch.setenv("VS_ACOUSTIC_VAD_STALE_DT_MS", str(age_ms))
+    return _setup(monkeypatch)
+
+
+def test_cycle851_stale_gate_default_off(monkeypatch):
+    monkeypatch.delenv("VS_ACOUSTIC_VAD_STALE_DT_MS", raising=False)
+
+    async def _run():
+        mon, bi, pushed = _setup(monkeypatch)
+        assert bi.vad_stale_dt_ms == 0.0
+        await _vad(bi)
+        assert bi.bargeins == 1 and bi.vad_stale_suppressed == 0
+
+    asyncio.run(_run())
+
+
+def test_cycle851_stale_gate_suppresses_stale_history(monkeypatch):
+    from pipecat.frames.frames import InterruptionFrame, VADUserStartedSpeakingFrame
+
+    async def _run():
+        mon, bi, pushed = _setup_stale(monkeypatch, 500)
+        await _feed(bi, [100.0])
+        t0, v = bi._dt_hist[-1]
+        bi._dt_hist[-1] = (t0 - 0.9, v)  # newest sample 900 ms old, outside the peak window
+        await _vad(bi)
+        assert bi.vad_stale_suppressed == 1 and bi.bargeins == 0
+        assert mon.speaking is True
+        assert not any(isinstance(f, InterruptionFrame) for f in pushed)
+        assert any(isinstance(f, VADUserStartedSpeakingFrame) for f in pushed)
+
+    asyncio.run(_run())
+
+
+def test_cycle851_stale_gate_keeps_empty_history_bargein(monkeypatch):
+    from pipecat.frames.frames import InterruptionFrame
+
+    async def _run():
+        mon, bi, pushed = _setup_stale(monkeypatch, 500)
+        await _vad(bi)  # dt_n=0: real user barge-ins in c843/c845/c850 looked like this
+        assert bi.bargeins == 1 and bi.vad_stale_suppressed == 0
+        assert any(isinstance(f, InterruptionFrame) for f in pushed)
+
+    asyncio.run(_run())
+
+
+def test_cycle851_stale_gate_keeps_fresh_peak(monkeypatch):
+    async def _run():
+        mon, bi, pushed = _setup_stale(monkeypatch, 500)
+        await _feed(bi, [5260.0])
+        await _vad(bi)
+        assert bi.bargeins == 1 and bi.vad_stale_suppressed == 0
+
+    asyncio.run(_run())
