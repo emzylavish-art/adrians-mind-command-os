@@ -6921,3 +6921,27 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Even clean, MDF only reaches about 2.4 dB, so it is weak with these settings in any case; the gating stage carries most of the suppression.
 - Next: stamp capture_end_t from a sample-count clock (anchor plus received samples / sample rate, slowly re-anchored to arrival time), then re-run base 3G and compare MDF echo-only ERLE. Single seed, so this is a direction, not proof.
 
+
+
+## Cycle 793: sample-count capture clock (negative result, stays opt-in)
+
+- Correction to cycle 792: loop.py:903 is the file-feed path. The WS path set no capture_end_t at all, so EchoCancelIn fell back to the processing-time clock.
+- ws_server.py: new SampleClockStamp (anchor = min of arrival − samples/sr, may rise at most 5 ms per second of audio, never later than arrival). RawPcmSpeakSerializer.deserialize stamps capture_end_t with it when VS_WIRE_SAMPLE_CLOCK=1 (default off); it resets on reset_session.
+- Tests: in a synthetic run, ±30 ms arrival jitter becomes at most a few ms of stamp wobble, and stamps are never in the future. The opt-in test passes. pipecat suite: 95 passed.
+- erle_stats now reports stamped and frames.
+- 3G accurate profile:
+
+| run | pass | ack ms | post-t2 interrupts | stamped | clamped | MDF / total echo-only dB |
+|---|---|---|---|---|---|---|
+| CLK=0 s198 | yes | 164.9 | 0 | 0 | 104 | 0.01 / 10.12 |
+| CLK=1 s197 | **no** | 226.6 | 1 | 518 | 35 | 0.00 / 3.14 |
+| CLK=1 s198 | **no** | 303.0 | 1 | 417 | 29 | 0.00 / 5.38 |
+| CLK=1 s199 | **no** | 141.2 | 5 | 1083 | 89 | 0.01 / 3.96 |
+
+- With the clock on, all 3 runs fail: total echo-only suppression collapses from about 10 dB to 3–5 dB, and spurious post-turn-2 interrupts appear. The MDF filter itself stays at about 0 dB.
+- Two possible reasons, both still to verify:
+  1. Only some EC frames carry the stamp (417–1083 stamped), so the reference read jumps between two clocks.
+  2. The probe's echo comes from a client-side FIFO paced by the jittered send schedule, so a sample-locked clock may not match the simulated room timeline.
+- Kept off by default. Next: compare the frames vs stamped counts and track down where the transport drops metadata before EchoCancelIn.
+- Outputs: docs/voice/probe-runs/cycle793_*.out
+

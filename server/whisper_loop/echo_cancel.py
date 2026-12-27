@@ -574,6 +574,8 @@ class EchoCancelIn(FrameProcessor):
             "erle_aec_db": _db(self.erle_mic_e, self.erle_aec_e),
             "erle_total_db": _db(self.erle_mic_e, self.erle_out_e),
             "clamped": int(self.clamped),
+            "stamped": int(getattr(self, "stamped", 0)),
+            "frames": int(getattr(self, "frames", 0)),
             "echo_only": None if self.erle_near_windows is None else {
                 "frames": int(self.erle_eo_frames),
                 "erle_aec_db": _db(self.erle_eo_mic_e, self.erle_eo_aec_e),

@@ -94,3 +94,34 @@ def test_outbound_stream_opt_in_and_reset_on_interrupt(monkeypatch):
     assert refs[-1] == (len(pcm), 16000)
     asyncio.run(ser.serialize(InterruptionFrame()))
     assert ser._out_stream is None and ser._ref_stream is None
+
+
+def test_sample_clock_stamp_dejitters_and_never_future():
+    import random
+    clk = w.SampleClockStamp(leak_s_per_s=0.005)
+    rnd = random.Random(3)
+    stamps, arrivals = [], []
+    for n in range(500):
+        true_end = 100.0 + (n + 1) * 0.02
+        now = true_end + 0.09 + rnd.uniform(-0.03, 0.03)
+        st = clk.stamp(160, 8000, now)
+        assert st <= now + 1e-12
+        stamps.append(st); arrivals.append(now)
+    d = [b - a for a, b in zip(stamps[200:], stamps[201:])]
+    raw = [b - a for a, b in zip(arrivals[200:], arrivals[201:])]
+    dev, raw_dev = max(abs(x - 0.02) for x in d), max(abs(x - 0.02) for x in raw)
+    assert dev < 0.01 and dev < 0.25 * raw_dev  # +/-30 ms arrival jitter cut to a few ms of stamp wobble
+    clk.reset()
+    assert clk.anchor is None and clk.total == 0
+
+
+def test_serializer_sample_clock_opt_in(monkeypatch):
+    import asyncio
+    ser = w.RawPcmSpeakSerializer(input_sample_rate=8000, pipeline_sample_rate=16000, output_sample_rate=8000)
+    pcm = bytes(320)
+    monkeypatch.delenv("VS_WIRE_SAMPLE_CLOCK", raising=False)
+    f = asyncio.run(ser.deserialize(pcm))
+    assert "capture_end_t" not in f.metadata
+    monkeypatch.setenv("VS_WIRE_SAMPLE_CLOCK", "1")
+    f = asyncio.run(ser.deserialize(pcm))
+    assert isinstance(f.metadata.get("capture_end_t"), float)

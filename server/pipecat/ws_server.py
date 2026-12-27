@@ -261,6 +261,47 @@ def _wire_stream_resample_enabled() -> bool:
     return os.environ.get("VS_WIRE_STREAM_RESAMPLE", "").strip() != "0"
 
 
+def _wire_sample_clock_enabled() -> bool:
+    # Stamp inbound mic frames with a sample-count capture clock (cycle 793, opt-in A/B).
+    return os.environ.get("VS_WIRE_SAMPLE_CLOCK", "").strip() == "1"
+
+
+class SampleClockStamp:
+    """De-jittered capture clock for wire PCM: anchor + received_samples / sr.
+
+    The anchor tracks the minimum of (arrival - samples/sr), i.e. the least-delayed packet, so
+    capture_end_t never exceeds arrival (no future PlaybackRef reads). It may rise by at most
+    leak_s_per_s seconds per second of audio, so lost packets (which permanently shift arrival
+    vs sample count) are re-absorbed slowly instead of re-introducing per-frame jitter.
+    """
+
+    def __init__(self, leak_s_per_s: float = 0.005):
+        if not math.isfinite(leak_s_per_s) or leak_s_per_s < 0.0:
+            raise ValueError("leak_s_per_s must be finite and >= 0")
+        self.leak = float(leak_s_per_s)
+        self.reset()
+
+    def reset(self) -> None:
+        self.anchor: float | None = None
+        self.total = 0
+        self.sr: int | None = None
+
+    def stamp(self, n_samples: int, sr: int, now: float) -> float:
+        if sr <= 0 or n_samples < 0 or not math.isfinite(now):
+            return now
+        if self.sr != sr:
+            self.reset()
+            self.sr = sr
+        self.total += n_samples
+        pos = self.total / float(sr)
+        est = now - pos
+        if self.anchor is None or est < self.anchor:
+            self.anchor = est
+        else:
+            self.anchor += min(est - self.anchor, self.leak * n_samples / float(sr))
+        return min(now, self.anchor + pos)
+
+
 def _wire_stream_resample_out_enabled() -> bool:
     # Outbound (TTS -> wire, wire -> echo reference) stateful resampling; opt-in (cycle 789).
     return os.environ.get("VS_WIRE_STREAM_RESAMPLE_OUT", "").strip() == "1"
@@ -307,6 +348,7 @@ class RawPcmSpeakSerializer(FrameSerializer):
         self._pending_mode: str | None = None
         self._session_epoch: int = 0
         self._in_stream: StreamResamplerPCM16 | None = None
+        self._cap_clock = SampleClockStamp()
         self._out_stream: StreamResamplerPCM16 | None = None
         self._ref_stream: StreamResamplerPCM16 | None = None
 
@@ -333,6 +375,7 @@ class RawPcmSpeakSerializer(FrameSerializer):
 
     def reset_session(self) -> None:
         self._in_stream = None
+        self._cap_clock.reset()
         self._reset_outbound_streams()
         self._session_epoch += 1
         self._pending_bargein_ids.clear()
@@ -450,15 +493,21 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 raw = raw[:usable]
             in_sr = self.input_sample_rate
             out_sr = self.pipeline_sample_rate
+            t_cap = None
+            if _wire_sample_clock_enabled():
+                t_cap = self._cap_clock.stamp(usable // step, in_sr, time.perf_counter())
             if in_sr != out_sr and self.input_channels == 1:
                 raw = self._inbound_resample(raw, in_sr, out_sr)
                 if not raw:
                     return None
-            return InputAudioRawFrame(
+            fr = InputAudioRawFrame(
                 audio=raw,
                 sample_rate=out_sr,
                 num_channels=self.input_channels,
             )
+            if t_cap is not None:
+                fr.metadata["capture_end_t"] = t_cap
+            return fr
         if isinstance(data, str):
             if len(data) > _MAX_INBOUND_JSON_CHARS:
                 return None
