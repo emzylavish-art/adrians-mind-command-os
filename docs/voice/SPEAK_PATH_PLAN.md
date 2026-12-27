@@ -7612,3 +7612,11 @@ Run (scripts/voice/run_cycle840.sh): wifi-to-3G alone, 4 lanes x 6, fresh seeds 
 - 14 near-miss recoveries: 9 at 1/9 windows, 2 at 2/9, 2 at 3/9, 1 at 7/9 (lane D r4, 7 low-confidence windows, gap 62 ms). No split turns this run.
 - The failure (lane A r2, seed 1276) lost turn 3 again. Measured pattern across all 4 lost-turn-3 runs so far (c837 B r1, B r3, C r5 and c840 A r2): Silero fired only 2 speech starts, never a 3rd, while both acoustic barge-ins (trig=dt_fast) fired normally. Passing runs show 3 starts. So the loss is the VAD never starting on turn 3 after acoustic barge-in #2, not STT.
 - Added the QUIET summary after the run, so the next lost turn will show whether Silero got frames after barge-in #2 and how high confidence reached.
+
+## Cycle 841 (2026-12-27, 4:36 PM Lagos time)
+
+Traced 4-lane load (scripts/voice/run_cycle841.sh, N=12, 48 fresh seeds, VS_VAD_TRACE=1): 47 of 48 ok. v2v over 95 turns p50 508.6 ms, max 797.9 ms, 0 over 1 s. Barge-in p50 245.4 ms, max 451.8 ms. 0 false barge-ins. Network simulated, CPU models real. Aggregator: scripts/voice/agg_runs.py.
+
+- Lost turn 3 caught with the QUIET trace (lane C r7, seed 2126). After barge-in #2 (dt_fast), Silero kept getting frames: smoothed volume reached 0.97 during turn 3. But Silero confidence peaked at only 0.65, under the 0.7 threshold, so VAD never started and turn 3 was never sent to STT. Cause measured: low Silero confidence on post-barge-in user speech, not missing audio or a muted path.
+- A/B: the same 48 seeds with VS_VAD_CONFIDENCE=0.6 (scripts/voice/run_cycle841b.sh): 44 of 48 ok. v2v p50 460.4 ms, max 557.4 ms, 0 over 1 s. Seed 2126 passed, but 2 echo false barge-ins appeared (seeds 1906, 2316) plus 2 other failures (seeds 2146, 2346). A global 0.6 threshold is worse (44 vs 47), so the default stays 0.7.
+- Next: a targeted fix. Lower the Silero threshold (e.g. to 0.55) only for a short window (about 1.5 s) after an acoustic barge-in fires, when the user is known to be talking, and keep 0.7 elsewhere. Opt-in first, then A/B on the same seeds.

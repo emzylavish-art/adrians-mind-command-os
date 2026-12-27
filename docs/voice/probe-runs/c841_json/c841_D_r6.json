@@ -1,0 +1,70 @@
+{
+  "probe": "pipecat_ws_handoff_ambient_acoustic_bargein",
+  "resampler_backend": "soxr",
+  "preload_ms": 1581.97,
+  "all_ok": true,
+  "passed": 1,
+  "total": 1,
+  "cases": [
+    {
+      "profile": "handoff_wifi_to_3g_8k",
+      "wire_sr": 8000,
+      "rt60_ms": 400.0,
+      "echo_db": -12.0,
+      "echo_delay_ms": 40.0,
+      "start_net": "wifi",
+      "handoff_net": "3g",
+      "final_net": "3g",
+      "seed": 2316,
+      "dl_drops": 10,
+      "ul_drops": 47,
+      "t3_ul_max_drop_run_chunks": 1,
+      "t3_ul_max_drop_run_ms": 20.0,
+      "t3_ul_max_send_gap_ms": 60.5,
+      "ambient": false,
+      "ambient_bursts": 0,
+      "turn1_stt_text": "And so am I fellow Americans!",
+      "turn1_audio_bytes": 14720,
+      "acoustic_interrupted_count": 2,
+      "lag_trace_by_net_ms": {
+        "wifi": {
+          "n": 33,
+          "median": 23.0,
+          "min": 15.0,
+          "max": 30.0
+        },
+        "3g": {
+          "n": 205,
+          "median": 242.0,
+          "min": 23.0,
+          "max": 300.0
+        }
+      },
+      "echo_cancel_stats": {
+        "frames": 1348,
+        "gated": 0,
+        "level_gated": 192,
+        "corr_gated": 46,
+        "last_lag_ms": 242.0,
+        "lag_jumps_blocked": 32
+      },
+      "name": "handoff_wifi_to_3g_8k__back_to_back_3turn",
+      "ok": true,
+      "turn1_bleed_after_ack_bytes": 0,
+      "bargein1_from_speech_onset_ms": 108.07,
+      "turn2_stt_text": "What is the weather like in Lagos?",
+      "turn2_audio_bytes": 16000,
+      "turn2_v2v_ms": 508.14,
+      "turn2_bleed_after_ack_bytes": 0,
+      "bargein2_from_speech_onset_ms": 430.98,
+      "turn3_stt_text": "and so my fellow America.",
+      "turn3_audio_bytes": 55040,
+      "turn3_v2v_ms": 415.49,
+      "post_turn3_false_bargeins": 0,
+      "turn3_extra_stt_texts": [],
+      "post_turn3_echo_stt_texts": [],
+      "lag_tracks_handoff": true
+    }
+  ],
+  "scope_note": "Loopback 127.0.0.1 WebSocket with real local CPU models (faster-whisper tiny.en, llama.cpp Qwen2.5-0.5B, Piper en_US-lessac-low, Silero VAD), simulated synthetic RIR echo coupling, deterministically simulated Wi-Fi/3G delay/jitter/packet-drop handoff and synthetic ambient noise; not a real room, speaker, microphone, or radio link."
+}
