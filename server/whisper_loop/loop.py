@@ -464,7 +464,8 @@ def make_vad() -> FrameProcessor | None:
             from vad_boost import boosted
             boost_ms = _parse_finite_float(setting("VS_VAD_BOOST_MS", "1500"), 1500.0, min_val=0.0)
             boost_stop = _parse_finite_float(setting("VS_VAD_BOOST_STOP_SECS"), None, min_val=0.0, strict_min=True)  # cycle 852 opt-in
-            _cls = boosted(_cls, boost_c, (boost_ms if boost_ms is not None else 1500.0) / 1000.0, boost_stop)
+            _cls = boosted(_cls, boost_c, (boost_ms if boost_ms is not None else 1500.0) / 1000.0, boost_stop,
+                           start_grace=setting("VS_VAD_BOOST_START_GRACE").strip() == "1")  # cycle 853 opt-in
         proc = VADProcessor(vad_analyzer=_cls(params=VADParams(**kw)))
         FALLBACKS.pop("vad", None)
         return proc

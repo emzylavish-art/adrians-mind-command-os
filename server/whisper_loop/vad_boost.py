@@ -41,7 +41,7 @@ def in_window(window_s: float, now: float | None = None) -> bool:
     return 0.0 <= now - _last_bargein <= window_s
 
 
-def boosted(base, conf_low: float, window_s: float, stop_secs: float | None = None):
+def boosted(base, conf_low: float, window_s: float, stop_secs: float | None = None, start_grace: bool = False):
     """Wrap a VAD analyzer class: inside the window, use conf_low (only if lower) for the threshold.
     Cycle 852: if stop_secs is given (VS_VAD_BOOST_STOP_SECS, opt-in), also use that longer stop time
     inside the window, so a 3G dip early in the post-barge-in turn does not split it."""
@@ -59,7 +59,31 @@ def boosted(base, conf_low: float, window_s: float, stop_secs: float | None = No
                 if conf_low < normal:
                     p.confidence = conf_low
                 try:
-                    return super()._run_analyzer(buffer)
+                    if not start_grace:
+                        return super()._run_analyzer(buffer)
+                    # Cycle 853 (opt-in VS_VAD_BOOST_START_GRACE=1): inside the window, a STARTING run that has
+                    # reached >= 2 frames survives one sub-threshold frame (once per start attempt) instead of
+                    # resetting to QUIET. c852 D r5 lost turn 3 to 4/6 and 5/6 aborts broken by single dips.
+                    from pipecat.audio.vad.vad_analyzer import VADState
+
+                    before = self._vad_state
+                    cnt = getattr(self, "_vad_starting_count", 0)
+                    st = super()._run_analyzer(buffer)
+                    if before == VADState.STARTING and st == VADState.QUIET and cnt >= 2 and not getattr(self, "_vs_grace_used", False):
+                        self._vad_state = VADState.STARTING
+                        self._vad_starting_count = cnt
+                        self._vs_grace_used = True
+                        stats["start_graces"] = stats.get("start_graces", 0) + 1
+                        try:
+                            from loguru import logger
+
+                            logger.debug(f"VS-VADBOOST start_grace kept={cnt}")
+                        except Exception:  # noqa: BLE001
+                            pass
+                        return VADState.STARTING
+                    if st != VADState.STARTING:
+                        self._vs_grace_used = False
+                    return st
                 finally:
                     p.confidence = normal
                     if normal_stop is not None:
