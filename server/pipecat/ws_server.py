@@ -1013,6 +1013,7 @@ class AcousticBargeIn(FrameProcessor):
         self._dt_consec_hits: int = 0
         self._dt_onset_grace_used: bool = False
         # Opt-in per-frame fast-dt trace (cycle 798): (perf_counter, dt_rms or -1, streak), capped.
+        self._dt_quiet: list[float] = [0.0, 0.0, 0.0, 0.0, 0.0]  # cycle 849: same, while monitor not speaking
         self._dt_span: list[float] = [0.0, 0.0, 0.0, 0.0]  # frames, max_rms, strong frames, max streak
         self.dt_trace: list[tuple[float, float, int]] | None = (
             [] if os.environ.get("VS_ACOUSTIC_DT_TRACE", "").strip() == "1" else None
@@ -1067,6 +1068,10 @@ class AcousticBargeIn(FrameProcessor):
             await self.push_frame(frame, direction)
             return
         if direction == FrameDirection.DOWNSTREAM and self.monitor.speaking:
+            if self.dt_trace is not None and self._dt_quiet[0] > 0:  # cycle 849: near-end energy seen while not speaking
+                q = self._dt_quiet
+                _bargein_log(f"dt_quiet frames={q[0]:.0f} max_rms={q[1]:.0f} strong={q[2]:.0f} max_streak={q[3]:.0f}")
+                self._dt_quiet = [0.0, 0.0, 0.0, 0.0, 0.0]
             if isinstance(frame, VADUserStartedSpeakingFrame):
                 peak = self.recent_dt_peak()
                 if len(self.vad_dt_peaks) < 256:
@@ -1151,6 +1156,19 @@ class AcousticBargeIn(FrameProcessor):
                 sp = self._dt_span
                 _bargein_log(f"dt_span frames={sp[0]:.0f} max_rms={sp[1]:.0f} strong={sp[2]:.0f} max_streak={sp[3]:.0f} need={self.fast_dt_frames} min_rms={self.fast_dt_min_rms:.0f}")
                 self._dt_span = [0.0, 0.0, 0.0, 0.0]
+            if self.dt_trace is not None and direction == FrameDirection.DOWNSTREAM and isinstance(frame, InputAudioRawFrame):
+                _m = getattr(frame, "metadata", None)
+                _v = _to_finite_float(_m.get("vs_dt_rms")) if isinstance(_m, Mapping) else None
+                q = self._dt_quiet  # frames, max_rms, strong, max_streak, cur_streak
+                q[0] += 1
+                if _v is not None and _v >= 0.0:
+                    q[1] = max(q[1], _v)
+                    if _v >= self.fast_dt_min_rms:
+                        q[2] += 1
+                        q[4] += 1
+                        q[3] = max(q[3], q[4])
+                    else:
+                        q[4] = 0
             self._dt_hist.clear()
             self._dt_streak = 0
             self._dt_misses = 0

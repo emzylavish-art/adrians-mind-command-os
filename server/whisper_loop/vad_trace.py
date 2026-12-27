@@ -65,6 +65,7 @@ def traced(base):
 
             before = self._vad_state
             stop_cnt = getattr(self, "_vad_stopping_count", 0)
+            start_cnt = getattr(self, "_vad_starting_count", 0)
             n0 = len(self.vs_trace)
             w0 = self.vs_win
             st = super()._run_analyzer(buffer)
@@ -75,6 +76,13 @@ def traced(base):
                 rows = list(self.vs_trace)[-max(need + 6, 12):]
                 s = summarize(rows[-need:] if need else rows, p.confidence, p.min_volume)
                 logger.debug(f"VS-VADTRACE stop#{self.vs_stops} need={need} cause={s} trace(conf/vol)={_fmt(rows)}")
+            elif before == VADState.STARTING and st == VADState.QUIET:
+                # Cycle 849: a start that never reached start_frames (c849 lane B r8 lost turn 3 had ~3 s of
+                # non-QUIET, non-started VAD right after the dt_fast barge-in with no trace output).
+                self.vs_start_aborts = getattr(self, "vs_start_aborts", 0) + 1
+                rows = list(self.vs_trace)[-max(start_cnt + 2, 4):]
+                s = summarize(rows, p.confidence, p.min_volume)
+                logger.debug(f"VS-VADTRACE start_abort#{self.vs_start_aborts} reached={start_cnt}/{getattr(self, '_vad_start_frames', 0)} conf_thr={p.confidence:.2f} cause={s} trace(conf/vol)={_fmt(rows)}")
             elif before == VADState.STOPPING and st == VADState.SPEAKING and stop_cnt > 0:
                 self.vs_near_miss_max = max(self.vs_near_miss_max, stop_cnt)
                 rows = list(self.vs_trace)[-(stop_cnt + 2):]
