@@ -7439,3 +7439,14 @@ Simulated room and network, real CPU models (base.en). Confirms the cycle 823 im
 - Raw: docs/voice/probe-runs/cycle824_profileonly_*.out.
 - Next: PASSIVE alone with default thread counts (no caps) two lanes; separately, investigate the 3g uplink-drop turn-2 onset miss (VAD start under 71 ul drops).
 
+
+## Cycle 825 (20261227T110000Z)
+Simulated room and network, real CPU models (base.en). Chased the cycle 824 laneB r2 dead run (3g_to_wifi: interrupt counted, but bot playback ran on to TTSStoppedFrame and VAD never started turn 2).
+- Correction to cycle 824: the 71 uplink drops are a consequence, not a cause. The handoff to wifi only happens at turn-2 stt.final, so a run that never reaches turn 2 stays on 3G for longer (the other 11 runs had 22-25).
+- Log analysis: that interrupt was a dt_fast barge-in (no VAD start logged). It landed about 0.1 s after clause-2 TTS had started (tts_start 43.251, bot restart 43.352); clause 2 then played in full (1.68 s). Pass runs show "Bot stopped speaking" without a TTSStoppedFrame (cut by the interrupt).
+- Added VS-BARGEIN trace (VS_STAGE_LOG=1) in server/pipecat/ws_server.py: emit (trigger, id), tap_cut at BotSpeechTap, and the first TTS frame passing after each cut, with src_id vs cut_below. Pipecat suite 98 passed.
+- Rerun (scripts/voice/run_cycle825.sh, same two profile-only lanes): 10 of 12 runs ALL_OK; v2v n=72 p50 378, p90 428, max 504 ms, 0 over 1 s; 0/121 slow LLM turns. 73 interrupts (72 dt_fast, 1 vad), 73 post-cut TTS passes, 0 stale (all src_id > cut_below, i.e., the next legitimate turn). The dead run did not recur (0/12).
+- The 2 failures this time are both wifi_to_3g and different: (a) A r2: 1 post-turn-3 false barge-in plus echo STT "It's a pleasure." (b) A r3: Whisper turn-2 hallucination "and you you you you you".
+- Running handoff failure tally since cycle 824: 4/24 runs, 4 different signatures, none latency.
+- Next: keep the trace on; target the repeated-token hallucination (a repetition gate in whisper_stt alongside the cycle 817 garbled gate), then the post-t3 echo leak.
+

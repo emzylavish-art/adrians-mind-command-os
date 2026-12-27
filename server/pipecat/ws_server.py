@@ -31,6 +31,8 @@ import math
 import os
 import sys
 import time
+
+from loguru import logger
 from pathlib import Path
 from collections.abc import Mapping, MutableMapping, Sequence
 from types import MappingProxyType
@@ -901,6 +903,15 @@ class BotSpeechMonitor:
                 self._play_end = min(max(self._play_end, next_end), now + _MAX_PLAY_AHEAD_S)
 
 
+_BARGEIN_LOG = os.environ.get("VS_STAGE_LOG", "").strip() == "1"
+
+
+def _bargein_log(msg: str) -> None:
+    """Cycle 825: barge-in trace (VS_STAGE_LOG=1) to localize turns where an interrupt did not cut playback."""
+    if _BARGEIN_LOG:
+        logger.debug(f"VS-BARGEIN {msg} t={time.perf_counter():.3f}")
+
+
 class BotSpeechTap(FrameProcessor):
     """Pass-through tap updating BotSpeechMonitor on TTS start/audio/stop and interruptions.
 
@@ -915,9 +926,24 @@ class BotSpeechTap(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if direction == FrameDirection.DOWNSTREAM:
+            if isinstance(frame, InterruptionFrame):
+                self._post_cut_logged = False
+                _bargein_log(f"tap_cut dir=down id={getattr(frame, 'id', None)} src={frame.metadata.get('source')} trig={frame.metadata.get('trigger')}")
             if not self.monitor.on_frame(frame):
                 return
+            if (
+                _BARGEIN_LOG and not getattr(self, "_post_cut_logged", True)
+                and isinstance(frame, (TTSStartedFrame, TTSAudioRawFrame, OutputAudioRawFrame))
+                and self.monitor._cut_below_id > 0
+            ):
+                self._post_cut_logged = True
+                meta = getattr(frame, "metadata", None)
+                src = meta.get("vs_turn_src_id") if isinstance(meta, Mapping) else None
+                _bargein_log(f"post_cut_pass kind={type(frame).__name__} fid={getattr(frame, 'id', None)} src_id={src} cut_below={self.monitor._cut_below_id}")
         elif direction == FrameDirection.UPSTREAM and isinstance(frame, (InterruptionFrame, CancelFrame, EndFrame)):
+            if isinstance(frame, InterruptionFrame):
+                self._post_cut_logged = False
+                _bargein_log(f"tap_cut dir=up id={getattr(frame, 'id', None)} src={frame.metadata.get('source')}")
             self.monitor.mark_interrupted(getattr(frame, "id", 0) or 0)
         await self.push_frame(frame, direction)
 
@@ -1004,6 +1030,7 @@ class AcousticBargeIn(FrameProcessor):
                 self.bargeins += 1
                 inter = self._make_acoustic_interruption()
                 self.monitor.mark_interrupted(inter.id)
+                _bargein_log(f"emit trig=vad id={inter.id}")
                 await self.push_frame(inter, direction)
             elif self.fast_dt_frames > 0 and isinstance(frame, InputAudioRawFrame):
                 meta = getattr(frame, "metadata", None)
@@ -1026,6 +1053,7 @@ class AcousticBargeIn(FrameProcessor):
                         inter = self._make_acoustic_interruption()
                         inter.metadata["trigger"] = "dt_fast"
                         self.monitor.mark_interrupted(inter.id)
+                        _bargein_log(f"emit trig=dt_fast id={inter.id}")
                         await self.push_frame(inter, direction)
                 elif dt_rms is not None and dt_rms >= 0.5 * self.fast_dt_min_rms:
                     # Brief inter-syllable dip during confirmed double-talk: hold streak rather than hard-resetting
