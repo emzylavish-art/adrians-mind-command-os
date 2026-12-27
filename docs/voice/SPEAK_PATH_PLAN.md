@@ -7132,3 +7132,19 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Caveats: whole-clip batch decode, not the 4G-degraded turn-2 audio from the barge-in probe; box shared with other agents (load not isolated). Outputs: docs/voice/probe-runs/cycle803_local_whisper_stt_*.out.
 - Verification: see commit message. Local commit only (weekly usage 69.8% < 90%; not pushed).
 
+
+
+## Cycle 804: end-of-speech to STT final / first reply audio, inside 4g_louder_reverb (tiny.en vs base.en)
+
+- Change: pipecat_ws_4g_louder_reverb_acoustic_bargein_probe.py now reports two report-only fields that are not part of the ok check: `turn2_speech_end_to_stt_final_ms` and `turn2_speech_end_to_first_ws_audio_ms`. Speech end is when the client sends the chunk containing clip2's last voiced sample (last 20 ms chunk with rms >= 200, the same gate as onset), before the simulated uplink delay. So these numbers include the simulated uplink delay, the VAD end-of-speech hangover, STT decode, and (for first audio) LLM/TTS plus downlink.
+- Runs: 2 per model at the fdt3 default; 6 barge-in scenarios per model. Simulated room and network, real local CPU models. Outputs: docs/voice/probe-runs/cycle804_4g_louder_reverb_speech_end_*.out.
+- tiny.en: barge-in ok 5/6. r2 4G failed on STT only, with the same mishear "What is the other liking leg us?". Combined tiny.en STT text failures on this probe at fdt3 (cycles 800–804): 5 of 45.
+  - speech end -> STT final: 564.46, 592.88, 616.40, 626.54, 633.63, 650.89 ms (median 621.47).
+  - speech end -> first reply audio: 832.49, 869.91, 913.58, 970.46, 988.34, 1080.26 ms (median 942.02; 1 of 6 over 1 s).
+- base.en: ok 6/6, and "Lagos" appeared in 6/6. Combined base.en: 0 of 18.
+  - speech end -> STT final: 632.13, 674.63, 676.07, 693.94, 715.51, 757.84 ms (median 685.01, which is +63.5 ms vs tiny.en).
+  - speech end -> first reply audio: 934.54, 963.09, 968.37, 998.81, 999.32, 1068.59 ms (median 983.59; 1 of 6 over 1 s).
+- Reading: both models sit right at the sub-1 s line, with medians of 942 and 984 ms. The largest share is speech end -> STT final (~560–760 ms). Cycle 803 measured decode alone at ~270–395 ms, so roughly 250–350 ms is endpointing hangover plus simulated uplink. That hangover is the next lever, more than the STT model choice.
+- Next: measure the VAD stop-silence setting's effect on speech end -> first audio and on false end-of-turn, with base.en.
+- Verification: see commit message. Local commit only (weekly usage 69.9% < 90%; not pushed).
+

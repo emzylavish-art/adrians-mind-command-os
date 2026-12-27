@@ -295,6 +295,7 @@ async def run_case(
     turn1_bleed_after_ack = 0
 
     turn2_stt_final_t: float | None = None
+    t2_speech_end_t: float | None = None  # cycle 804: sender time of last voiced turn-2 chunk
     turn2_stt_text: str | None = None
     turn2_first_audio_t: float | None = None
     turn2_audio_bytes = 0
@@ -407,6 +408,12 @@ async def run_case(
             recv_task = asyncio.create_task(receiver())
             try:
 
+                # Cycle 804: end of voiced audio in clip2 (last chunk with rms >= 200, same gate as onset).
+                c2_speech_end_pos: int | None = None
+                if clip2 is not None and len(clip2) >= chunk_samples:
+                    for off in range(0, len(clip2) - chunk_samples + 1, chunk_samples):
+                        if float(np.sqrt(np.mean(clip2[off : off + chunk_samples] ** 2))) >= 200.0:
+                            c2_speech_end_pos = off + chunk_samples
                 t_base = time.perf_counter()
                 tick = 0
                 c1_pos = 0
@@ -442,6 +449,8 @@ async def run_case(
                         end = min(c2_pos + chunk_samples, len(clip2))
                         user_chunk[: end - c2_pos] += clip2[c2_pos:end]
                         c2_pos = end
+                        if t2_speech_end_t is None and c2_speech_end_pos is not None and c2_pos >= c2_speech_end_pos:
+                            t2_speech_end_t = now
 
                     spk_chunk = np.zeros(chunk_samples, dtype=np.float32)
                     if not speaker_muted and echo_pending:
@@ -617,6 +626,16 @@ async def run_case(
         "turn1_bleed_after_ack_bytes": turn1_bleed_after_ack,
         "turn2_stt_text": turn2_stt_text,
         "turn2_stt_final_to_first_ws_audio_ms": t2_v2v_ms,
+        # Cycle 804 (report-only, not in ok): end of user speech (sender side, before uplink sim delay)
+        # -> STT final / -> first reply audio at the client. Includes uplink sim delay, VAD hangover, decode.
+        "turn2_speech_end_to_stt_final_ms": (
+            round((turn2_stt_final_t - t2_speech_end_t) * 1000.0, 2)
+            if (turn2_stt_final_t is not None and t2_speech_end_t is not None) else None
+        ),
+        "turn2_speech_end_to_first_ws_audio_ms": (
+            round((turn2_first_audio_t - t2_speech_end_t) * 1000.0, 2)
+            if (turn2_first_audio_t is not None and t2_speech_end_t is not None) else None
+        ),
         "turn2_audio_bytes": turn2_audio_bytes,
         "turn2_audio_frames": turn2_audio_frames,
         "echo_cancel": ec_stats,
