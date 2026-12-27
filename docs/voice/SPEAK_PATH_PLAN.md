@@ -6901,3 +6901,23 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - The 3G s199 failure is the rare spurious barge-in after turn 2. Echo leaked through, was transcribed as "Thank you.", and raised an acoustic interrupt 9.93 s after the turn-2 final. That run also had the lowest echo-only suppression (7.99 dB). This is the first link between the post-turn-2 failure and AEC suppression. It is one failure, so it's a lead, not proof.
 - Next: find out why MDF doesn't converge on the 8 kHz-wire reference (lag or alignment versus the 3G jitter, step size, or 8k band-limit leakage). Start by logging MDF lag estimates and residual ratio over time on 3G vs 16k.
 
+
+
+## Cycle 792: 3G impairment ablation of the MDF echo filter
+
+- New hands-free probe env vars: VS_HF_LOSS_MODE=drop|zero (zero-fill stands in for receiver PLC / jitter buffer that keeps the sample timeline), VS_HF_3G_JITTER_MS, and VS_HF_3G_LOSS_PCT. Their values are recorded in network.loss_mode. Probes: 144 passed.
+- All runs: 3G, accurate profile, seed 197, OUT=0. All 4 passed. "Echo-only" columns come from the cycle 791 split.
+
+| variant | dropped | MDF echo-only dB | total echo-only dB | clamped | ack ms |
+|---|---|---|---|---|---|
+| base (±30 ms jitter, 5% drop) | 48 | 0.03 | 11.61 | 101 | 182.5 |
+| zero-fill loss | 49 | 0.24 | **16.55** | 129 | 198.0 |
+| no jitter, 5% drop | 37 | **1.74** | 15.55 | 201 | 164.0 |
+| no jitter, no loss | 0 | 2.38 | 15.03 | 205 | 184.4 |
+
+- Jitter is what drives MDF to about 0 dB. Removing jitter alone brings the filter back to 1.74 dB, close to the clean run's 2.38.
+- My hunch (not yet verified): loop.py stamps capture_end_t on each received frame using wall-clock arrival time (line 903). Jitter in that stamp would shift the reference read by up to ±30 ms per frame.
+- Dropped packets cost little for MDF itself. Zero-filling them still raises total suppression by about 5 dB, because the gate stops seeing timeline jumps.
+- Even clean, MDF only reaches about 2.4 dB, so it is weak with these settings in any case; the gating stage carries most of the suppression.
+- Next: stamp capture_end_t from a sample-count clock (anchor plus received samples / sample rate, slowly re-anchored to arrival time), then re-run base 3G and compare MDF echo-only ERLE. Single seed, so this is a direction, not proof.
+

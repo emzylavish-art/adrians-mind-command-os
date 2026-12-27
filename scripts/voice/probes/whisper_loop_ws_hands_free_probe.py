@@ -379,7 +379,10 @@ async def run_whisper_loop_hf_profile(
                     mixed_chunk = _mix_echo(raw_chunk)
                     if loss_pct > 0.0 and rng.random() < (loss_pct / 100.0):
                         chunks_dropped += 1
-                        return True
+                        if _loss_mode() != "zero":
+                            return True
+                        # cycle 792 A/B: model receiver PLC/jitter buffer keeping the sample timeline (zero-fill)
+                        mixed_chunk = bytes(len(mixed_chunk))
                     if one_way_ms > 0 and not first_sent:
                         first_sent = True
                         await asyncio.sleep(one_way_ms / 1000.0)
@@ -610,6 +613,7 @@ async def run_whisper_loop_hf_profile(
             "one_way_ms": one_way_ms,
             "jitter_ms": jitter_ms,
             "loss_pct": loss_pct,
+            "loss_mode": _loss_mode(),
             "chunks_dropped": chunks_dropped,
         },
         "echo_sim": {
@@ -654,6 +658,23 @@ async def run_whisper_loop_hf_profile(
         "ws_json_msg_count": len(ws_json_msgs),
         "passed": passed,
     }
+
+
+def _loss_mode() -> str:
+    m = os.environ.get("VS_HF_LOSS_MODE", "").strip().lower() or "drop"
+    if m not in ("drop", "zero"):
+        raise ValueError(f"VS_HF_LOSS_MODE must be drop|zero, got {m!r}")
+    return m
+
+
+def _env_float(name: str, default: float, lo: float, hi: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    v = float(raw)
+    if not math.isfinite(v) or not lo <= v <= hi:
+        raise ValueError(f"{name} must be in [{lo}, {hi}], got {raw!r}")
+    return v
 
 
 def _hf_seed_from_env() -> int:
@@ -704,8 +725,8 @@ def main() -> int:
                 clip2_path=clip2,
                 wire_sr=8000,
                 one_way_ms=90.0,
-                jitter_ms=30.0,
-                loss_pct=5.0,
+                jitter_ms=_env_float("VS_HF_3G_JITTER_MS", 30.0, 0.0, 200.0),
+                loss_pct=_env_float("VS_HF_3G_LOSS_PCT", 5.0, 0.0, 50.0),
                 bargein_after_ms=300.0,
                 seed=seed,
                 echo_db=-12.0,
