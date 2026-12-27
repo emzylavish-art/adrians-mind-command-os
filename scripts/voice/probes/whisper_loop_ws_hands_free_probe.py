@@ -278,6 +278,9 @@ async def run_whisper_loop_hf_profile(
     tts_proc = _find_processor(pipeline, "PiperTTS")
     ab_proc = _find_processor(pipeline, "AcousticBargeIn")
     ec_proc = _find_processor(pipeline, "EchoCancelIn")
+    near_windows: list[list[float]] = []
+    if ec_proc is not None and hasattr(ec_proc, "erle_near_windows"):
+        ec_proc.erle_near_windows = near_windows
 
     ready = asyncio.Event()
 
@@ -363,6 +366,15 @@ async def run_whisper_loop_hf_profile(
                     dt = target - time.perf_counter()
                     if dt > 0:
                         await asyncio.sleep(dt)
+                    _near = np.frombuffer(raw_chunk, dtype=np.int16).astype(np.float64)
+                    _now = time.perf_counter()
+                    if _near.size and float(np.sqrt(np.mean(_near * _near))) > 100.0:
+                        if near_windows and near_windows[-1][1] == float("inf"):
+                            pass
+                        else:
+                            near_windows.append([_now, float("inf")])
+                    elif near_windows and near_windows[-1][1] == float("inf"):
+                        near_windows[-1][1] = _now
                     # Speaker playback and room echo occur locally even when the uplink packet is dropped
                     mixed_chunk = _mix_echo(raw_chunk)
                     if loss_pct > 0.0 and rng.random() < (loss_pct / 100.0):

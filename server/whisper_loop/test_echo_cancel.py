@@ -2604,3 +2604,16 @@ def test_erle_stats_accumulate_during_playback_only():
     assert st["playback_frames"] > 0
     assert st["erle_aec_db"] is not None and st["erle_aec_db"] >= 0.0
     assert st["erle_total_db"] is not None and st["erle_total_db"] >= 0.0
+
+
+def test_erle_echo_only_windows_bucket():
+    from echo_cancel import EchoCancelIn, PlaybackRef
+    ec = EchoCancelIn(PlaybackRef())
+    assert ec.erle_stats()["echo_only"] is None
+    ec.erle_near_windows = [[10.0, 11.0], [20.0, float("inf")]]
+    assert not ec._erle_echo_only(10.5)
+    assert not ec._erle_echo_only(9.9)      # inside pre margin
+    assert not ec._erle_echo_only(11.3)     # inside post margin
+    assert ec._erle_echo_only(12.0)
+    assert not ec._erle_echo_only(25.0)     # open window
+    assert ec.erle_stats()["echo_only"]["frames"] == 0

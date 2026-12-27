@@ -307,6 +307,15 @@ class EchoCancelIn(FrameProcessor):
         self.erle_mic_e = 0.0
         self.erle_aec_e = 0.0
         self.erle_out_e = 0.0
+        # optional near-end activity windows [(t_start, t_end_or_inf)] in ref.clock time (probe-fed, cycle 791):
+        # playback frames outside every window (with margins) count as echo-only for ERLE.
+        self.erle_near_windows: list | None = None
+        self.erle_near_pre_s = 0.15
+        self.erle_near_post_s = 0.40
+        self.erle_eo_frames = 0
+        self.erle_eo_mic_e = 0.0
+        self.erle_eo_aec_e = 0.0
+        self.erle_eo_out_e = 0.0
         self.stamped = 0
         self._lag_cand: int | None = None
         self._lag_cand_streak = 0
@@ -545,6 +554,15 @@ class EchoCancelIn(FrameProcessor):
                         self._level_erl = float(np.median(self._erl_hist))
         return gated
 
+    def _erle_echo_only(self, t: float) -> bool:
+        w = self.erle_near_windows
+        if w is None:
+            return False
+        for a, b in list(w):
+            if a - self.erle_near_pre_s <= t <= b + self.erle_near_post_s:
+                return False
+        return True
+
     def erle_stats(self) -> dict:
         """Playback-active ERLE totals: aec = MDF filter only, total = after gating/suppression."""
         def _db(num: float, den: float):
@@ -556,6 +574,12 @@ class EchoCancelIn(FrameProcessor):
             "erle_aec_db": _db(self.erle_mic_e, self.erle_aec_e),
             "erle_total_db": _db(self.erle_mic_e, self.erle_out_e),
             "clamped": int(self.clamped),
+            "echo_only": None if self.erle_near_windows is None else {
+                "frames": int(self.erle_eo_frames),
+                "erle_aec_db": _db(self.erle_eo_mic_e, self.erle_eo_aec_e),
+                "erle_total_db": _db(self.erle_eo_mic_e, self.erle_eo_out_e),
+                "near_windows": len(self.erle_near_windows),
+            },
         }
 
     async def cleanup(self):
@@ -657,6 +681,11 @@ class EchoCancelIn(FrameProcessor):
                 self.erle_frames += 1
                 self.erle_mic_e += _m_e
                 self.erle_aec_e += min(_e_e, _m_e)
+                _erle_eo = self._erle_echo_only(t)
+                if _erle_eo:
+                    self.erle_eo_frames += 1
+                    self.erle_eo_mic_e += _m_e
+                    self.erle_eo_aec_e += min(_e_e, _m_e)
             t_ref = t_cap if t_cap is not None else t
             _lag_dt = dt_active or (
                 self._level_erl is not None and _dt_env > 1e6
@@ -766,6 +795,8 @@ class EchoCancelIn(FrameProcessor):
             if _erle_on:
                 _ef = np.asarray(e, dtype=np.float64)
                 self.erle_out_e += float(_ef @ _ef)
+                if _erle_eo:
+                    self.erle_eo_out_e += float(_ef @ _ef)
             frame = InputAudioRawFrame(audio=np.clip(e, -32768, 32767).astype(np.int16).tobytes(),
                                        sample_rate=SR, num_channels=1)
             frame.metadata.update(md)

@@ -6879,3 +6879,25 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Next: split ERLE into echo-only frames (no near-end injection active) and double-talk frames, using the probe's known injection windows.
 - Outputs: docs/voice/probe-runs/cycle790_hf3g_acc_out{0,1}_s*.out
 
+
+
+## Cycle 791: echo-only ERLE split
+
+- EchoCancelIn now accepts erle_near_windows, a list of [start, end] near-end activity windows on the same clock (perf_counter), with margins of 150 ms before and 400 ms after. erle_stats() now also returns echo_only {frames, erle_aec_db, erle_total_db, near_windows}.
+- The hands-free probe fills those windows from each near-end chunk it sends (RMS > 100).
+- Tests: test_erle_echo_only_windows_bucket. Suites: whisper_loop 247 passed; pipecat + probes 237 passed.
+- An earlier draft defined the helper inside __init__, which broke 41 tests. Its probe runs were discarded and re-run after the fix.
+- Results (accurate profile, OUT=0):
+
+| run | pass | ack ms | MDF all / echo-only dB | total all / echo-only dB | clamped |
+|---|---|---|---|---|---|
+| 16k s194 | yes | 184.3 | 1.18 / 2.65 | 3.30 / **24.34** | 157 |
+| 3G s197 | yes | 183.0 | 0.09 / 0.16 | 3.21 / 11.01 | 192 |
+| 3G s198 | yes | 155.3 | 0.31 / 0.44 | 4.85 / 10.41 | 144 |
+| 3G s199 | **no** | 169.0 | 0.00 / 0.01 | 2.52 / **7.99** | 117 |
+
+- Double-talk frames make up only about 10 of roughly 550–610 playback frames, because barge-in cuts the TTS within about 170 ms. They dominate the "all" totals only because near-end speech passes through, as it should. The cycle 790 caveat (that the totals are a lower bound) therefore barely applied: the MDF filter really is close to 0 dB on the 8 kHz wire.
+- On 3G the gating stage provides 8–11 dB of echo-only suppression, versus 24 dB at 16 kHz.
+- The 3G s199 failure is the rare spurious barge-in after turn 2. Echo leaked through, was transcribed as "Thank you.", and raised an acoustic interrupt 9.93 s after the turn-2 final. That run also had the lowest echo-only suppression (7.99 dB). This is the first link between the post-turn-2 failure and AEC suppression. It is one failure, so it's a lead, not proof.
+- Next: find out why MDF doesn't converge on the 8 kHz-wire reference (lag or alignment versus the 3G jitter, step size, or 8k band-limit leakage). Start by logging MDF lag estimates and residual ratio over time on 3G vs 16k.
+
