@@ -792,6 +792,17 @@ class EchoCancelIn(FrameProcessor):
                     _dt_rms = float(np.sqrt(float(_dt_e @ _dt_e) / max(len(_dt_e), 1)))
                     if np.isfinite(_dt_rms):
                         md["vs_dt_rms"] = _dt_rms
+            if "vs_dt_rms" not in md:  # cycle 861: why no dt stamp this frame (trace-only diagnostic)
+                if corr_hit:
+                    md["vs_dt_why"] = "corr"
+                elif self._level_erl is None:
+                    md["vs_dt_why"] = "noerl"
+                elif not (self.res_rho is None or self.last_lag is not None or len(self.mic_hist) < self.H):
+                    md["vs_dt_why"] = "nolag"
+                elif level_hit:
+                    md["vs_dt_why"] = "lvl"
+                else:
+                    md["vs_dt_why"] = "low"
             if not np.all(np.isfinite(e)):
                 e = np.nan_to_num(e, nan=0.0, posinf=32767.0, neginf=-32768.0)
             if _erle_on:

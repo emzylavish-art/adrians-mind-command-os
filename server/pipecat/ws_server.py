@@ -1019,6 +1019,7 @@ class AcousticBargeIn(FrameProcessor):
         self._dt_quiet: list[float] = [0.0, 0.0, 0.0, 0.0, 0.0]  # cycle 849: same, while monitor not speaking
         self._dt_span: list[float] = [0.0, 0.0, 0.0, 0.0]  # frames, max_rms, strong frames, max streak
         self._dt_span_vals: list[int] = []  # cycle 858: per-frame dt_rms for the span (-1 = no value), capped
+        self._dt_span_why: dict[str, int] = {}  # cycle 861: per-span tally of echo_cancel vs_dt_why reasons
         self.dt_trace: list[tuple[float, float, int]] | None = (
             [] if os.environ.get("VS_ACOUSTIC_DT_TRACE", "").strip() == "1" else None
         )
@@ -1132,6 +1133,10 @@ class AcousticBargeIn(FrameProcessor):
                             sp[2] += 1
                     if len(self._dt_span_vals) < _DT_SPAN_VALS_MAX:
                         self._dt_span_vals.append(-1 if dt_rms is None else int(round(dt_rms)))
+                    if dt_rms is None:
+                        _why = meta.get("vs_dt_why") if isinstance(meta, Mapping) else None
+                        _wk = _why if isinstance(_why, str) else "nometa"
+                        self._dt_span_why[_wk] = self._dt_span_why.get(_wk, 0) + 1
                     sp[3] = max(sp[3], self._dt_streak + (1 if (dt_rms is not None and dt_rms >= self.fast_dt_min_rms) else 0))
                 tr = self.dt_trace
                 if tr is not None and len(tr) < _DT_TRACE_MAX:
@@ -1195,6 +1200,8 @@ class AcousticBargeIn(FrameProcessor):
                 self._dt_span = [0.0, 0.0, 0.0, 0.0]
                 _bargein_log("dt_span_vals " + ",".join(str(v) for v in self._dt_span_vals))
                 self._dt_span_vals = []
+                _bargein_log("dt_span_why " + (",".join(f"{k}={v}" for k, v in sorted(self._dt_span_why.items())) or "none"))
+                self._dt_span_why = {}
             if self.dt_trace is not None and direction == FrameDirection.DOWNSTREAM and isinstance(frame, InputAudioRawFrame):
                 _m = getattr(frame, "metadata", None)
                 _v = _to_finite_float(_m.get("vs_dt_rms")) if isinstance(_m, Mapping) else None
