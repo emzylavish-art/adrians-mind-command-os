@@ -982,7 +982,8 @@ async def run_3g_case(
 async def main() -> int:
     os.environ["VS_VAD"] = "silero"
     os.environ["VS_WHISPER_STT"] = "faster"
-    os.environ["VS_WHISPER_MODEL"] = "tiny.en"
+    # Opt-in STT model override (cycle 808, as cycle 802); default stays tiny.en.
+    os.environ["VS_WHISPER_MODEL"] = os.environ.get("VS_PROBE_WHISPER_MODEL", "").strip() or "tiny.en"
     os.environ["VS_WHISPER_LLM"] = "llama"
     os.environ["VS_WHISPER_TTS"] = "piper"
     # Clear ambient VS_ECHO_* so ws_server's built-in hands_free=True preset is tested directly

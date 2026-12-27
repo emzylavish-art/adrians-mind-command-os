@@ -807,7 +807,8 @@ async def run_multiturn_net_case(
 async def main() -> int:
     os.environ["VS_VAD"] = "silero"
     os.environ["VS_WHISPER_STT"] = "faster"
-    os.environ["VS_WHISPER_MODEL"] = "tiny.en"
+    # Opt-in STT model override (cycle 808, as cycle 802); default stays tiny.en.
+    os.environ["VS_WHISPER_MODEL"] = os.environ.get("VS_PROBE_WHISPER_MODEL", "").strip() or "tiny.en"
     os.environ["VS_WHISPER_LLM"] = "llama"
     os.environ["VS_WHISPER_TTS"] = "piper"
     for k in list(os.environ):

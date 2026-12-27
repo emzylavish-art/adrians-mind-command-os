@@ -7222,3 +7222,32 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Next: run the accurate profile on the other hands-free probes (multiturn 3G, phone, reverb phone, handoff ambient) to check accuracy and barge-in. If they hold, propose adding the profile's STT levers to HANDS_FREE_ECHO_DEFAULTS.
 - Verification: see commit message. Local commit only (weekly usage 70.3% < 90%; not pushed).
 
+
+
+## Cycle 808: accurate profile on the other hands-free probes (multiturn 3G, reverb phone, handoff/ambient)
+
+- Change: the multiturn_3g, reverb_phone and handoff_ambient acoustic barge-in probes now take an opt-in `VS_PROBE_WHISPER_MODEL` override, the same mechanism as cycle 802. With it unset they keep using tiny.en. Before this, they hard-set tiny.en, which overrode the profile's base.en.
+- Runs: one run per probe under each setting:
+  - accurate: VS_WHISPER_LOOP_PROFILE=accurate with base.en.
+  - default: tiny.en, no profile.
+  - The room and network were simulated; all models ran for real on the local CPU. Outputs: docs/voice/probe-runs/cycle808_*.out.
+- Results:
+
+  | Probe | accurate | default | Barge-in and false triggers |
+  |---|---|---|---|
+  | multiturn_3g | ALL_OK (4/4) | ALL_OK (4/4) | All barge-ins 0 bleed; post_t3_false 0 |
+  | reverb_phone | ALL_OK (6/6) | ALL_OK (6/6) | |
+  | handoff_ambient | ALL_OK (4/4) | ALL_OK (4/4) | Echo-only had 0 interrupts with 18 ambient bursts in the default run |
+
+- Turn-2 "Lagos" across the barge-in scenarios:
+  - accurate: 9/10. The miss was handoff_3g_to_wifi, which heard "What is the water-liking lid, guys?".
+  - default: 9/10. The same scenario missed, hearing "What is over, like in Likas?".
+  - Probe gap: handoff_ambient's ok check does not test turn-2 text, so this scenario's mishear passes under both settings. I'm recording it here; the probe is unchanged.
+- Turn-1/3 text: the JFK clip reads "America" or "Americans" in both settings. This is the known 8 kHz plural drop (cycles 781–783).
+- Cost: base.en preload took 2247.62 ms against 879.85 ms for tiny.en on multiturn_3g. This is session start only.
+- These probes report STT-final -> first audio, not time from the end of speech, so this cycle gives no new end-to-end latency comparison. The accurate profile did not regress accuracy or barge-in on any of the 3 probes, in one run each.
+- Next:
+  - Isolate which part of the accurate profile gives cycle 807's ~233 ms STT-final win on 4g_louder_reverb: spec120+promote alone vs prefix alone, with base.en.
+  - Then propose that lever as a hands-free default, with a unit test.
+- Verification: see commit message. Local commit only (weekly usage 70.5% < 90%; not pushed).
+
