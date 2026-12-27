@@ -7341,3 +7341,13 @@ Simulated room and network, real CPU models (base.en). Prefix+spec on (SPEC_MS=1
 - Sweep so far, t2 exact-match count out of 12: 600 ms 10/12, 850 ms 10/12, 1200 ms 10/12, plain base.en 8/12. Mean WER moves (0.071–0.107) only with how bad the two misses are. That makes the gap between settings noise at n=12. The 0.09 WER target can't tell them apart.
 - Latency is not noise: 600 and 850 ms give first audio at about 700–820 ms vs about 990 ms at 1200 ms and plain.
 - Next: run multiturn_3g and handoff_ambient about 6 times each, plain vs 850 ms, so the WER comparison has n≥36 before the "accurate" profile changes. Defaults unchanged.
+
+## Cycle 815 (20261227T081500Z)
+Simulated room and network, real CPU models (base.en). Prefix+spec on (SPEC_MS=120, PROMOTE=1), VS_WHISPER_MIN_PREFIX_MS=850. Ran 4 more runs (r3..r6) each of multiturn_3g and handoff_ambient (scripts/voice/run_cycle815.sh), all ALL_OK=True (8/8 runs).
+- New runs alone: t2 WER 0.089 (20/24 exact), t3 0.150 (6/20 exact).
+- Pooled with cycle 814 (6 runs per scenario, 12 files): t2 n=36 WER 0.095, 30/36 exact (83%), max 0.71; t3 n=30 WER 0.180.
+- Plain base.en reference (cycle 811, only 2 runs each): t2 n=12 WER 0.071, 8/12 exact (67%); t3 0.200.
+- Reading: 850 ms gets more turn-2 answers exactly right than plain (83% vs 67%), but when it misses on 3G it misses badly ("What is a waterliking lead us?", 0.71 three times in 36) where plain's misses are milder (max 0.43). The plain sample is still n=12, so the comparison is lopsided.
+- First attempt this cycle used system python3 (no websockets module) and failed before running; rerun with server/pipecat/.venv/bin/python. The runner now pins that interpreter.
+- Next: 4 more plain base.en runs each (n=36) so both arms match, then decide on the "accurate" profile. Defaults unchanged.
+
