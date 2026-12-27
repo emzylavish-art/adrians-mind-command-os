@@ -7564,3 +7564,11 @@ Simulated room and network, real CPU models (base.en). Word-run gate for short r
 - Regression with defaults (gate off; scripts/voice/run_cycle835.sh, N=10 per lane): 20 of 20 ALL_OK. Voice-to-voice over 120 turns: p50 380 ms, p90 446 ms, max 624 ms, 0 over 1 s. 120 dt_fast emits, 0 VAD emits. 200 decodes: wall p50 693 ms, 0 empty, 0 garbled.
 - No VAD false cut showed up this cycle, so there is no dt_peak measurement of the leak yet. The gate stays off until one is recorded.
 - Next: keep the logging on in the regression runs to capture dt_peak at the next VAD emit. Separately, run the wifi-to-3G case alone many times (it is the only case that has leaked), then pick a floor for VS_ACOUSTIC_VAD_MIN_DT_RMS that sits between the measured leak peak and soft real speech.
+
+
+## Cycle 836 (2026-12-27, wifi-to-3G echo-leak hunt)
+- Probe change: pipecat_ws_handoff_ambient_acoustic_bargein_probe.py now takes VS_PROBE_CASES (comma list of case names; runs only those) and VS_PROBE_SEED_OFFSET (shifts every case seed). Default behaviour (no env) is unchanged.
+- Run: scripts/voice/run_cycle836.sh, handoff_wifi_to_3g_8k only, 2 lanes x 8 runs, seed offsets 10..80 and 1010..1080 (16 distinct seeds), base.en float32 default, VAD gate off (default).
+- Result (measured, loopback with simulated network, real CPU models): 16/16 ok. Voice-to-voice over 32 turns: p50 370 ms, max 434 ms, 0 over 1 s. Barge-in from speech onset over 32 barge-ins: p50 247 ms, max 435 ms. post-turn-3 false barge-ins: 0. VAD emits: 0; dt_fast emits: 32 (every real barge-in).
+- So the leak did not reproduce in 16 isolated wifi-to-3G runs with fresh seeds; it has only appeared under the two-lane full-probe load (c833, c834). No dt_peak at a leak yet, so the gate stays off.
+- Next: repeat the isolated case under heavier concurrent load (3-4 lanes or a CPU-stress sidecar) to recreate the c833/c834 conditions and capture dt_peak at a VAD emit.

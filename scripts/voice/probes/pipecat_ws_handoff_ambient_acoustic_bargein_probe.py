@@ -833,19 +833,22 @@ async def main() -> int:
     def _norm(res):
         return dict(res) if isinstance(res, Mapping) else res
 
+    # Cycle 836: VS_PROBE_CASES (comma list of case names) runs a subset; VS_PROBE_SEED_OFFSET shifts every seed.
+    _seed_off = int(os.environ.get("VS_PROBE_SEED_OFFSET", "0") or 0)
+    _case_specs = [
+        ("handoff_wifi_to_3g_8k", 8000, c1_8k, c2_8k, dict(start_net="wifi", handoff_net="3g", seed=156)),
+        ("handoff_3g_to_wifi_8k", 8000, c1_8k, c2_8k, dict(start_net="3g", handoff_net="wifi", seed=157)),
+        ("ambient_bursts_reverb_16k", 16000, c1_16k, c2_16k, dict(ambient=True, bargein=False, seed=158)),
+        ("ambient_bursts_reverb_16k", 16000, c1_16k, c2_16k, dict(ambient=True, bargein=True, seed=158)),
+    ]
+    _only = {c.strip() for c in os.environ.get("VS_PROBE_CASES", "").split(",") if c.strip()}
     results = []
-    results.append(_norm(await run_multiturn_net_case(
-        "handoff_wifi_to_3g_8k", 8000, c1_8k, c2_8k, c1_8k, start_net="wifi", handoff_net="3g", seed=156)))
-    print(json.dumps(results[-1]), flush=True)
-    results.append(_norm(await run_multiturn_net_case(
-        "handoff_3g_to_wifi_8k", 8000, c1_8k, c2_8k, c1_8k, start_net="3g", handoff_net="wifi", seed=157)))
-    print(json.dumps(results[-1]), flush=True)
-    results.append(_norm(await run_multiturn_net_case(
-        "ambient_bursts_reverb_16k", 16000, c1_16k, c2_16k, c1_16k, ambient=True, bargein=False, seed=158)))
-    print(json.dumps(results[-1]), flush=True)
-    results.append(_norm(await run_multiturn_net_case(
-        "ambient_bursts_reverb_16k", 16000, c1_16k, c2_16k, c1_16k, ambient=True, bargein=True, seed=158)))
-    print(json.dumps(results[-1]), flush=True)
+    for _name, _sr, _ca, _cb, _kw in _case_specs:
+        if _only and _name not in _only:
+            continue
+        _kw = dict(_kw, seed=_kw["seed"] + _seed_off)
+        results.append(_norm(await run_multiturn_net_case(_name, _sr, _ca, _cb, _ca, **_kw)))
+        print(json.dumps(results[-1]), flush=True)
 
     all_ok = bool(results) and all(isinstance(r, Mapping) and r.get("ok") is True for r in results)
     report = {
