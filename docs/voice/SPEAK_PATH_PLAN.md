@@ -6970,3 +6970,27 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - With the timeline kept (zero-fill or no loss), the sample clock is the best result so far (about 16 dB). That points to the real fix: loss concealment that keeps the sample timeline (sequence numbers or a client-side jitter buffer), not more re-anchoring.
 - Single seeds, simulated 3G network and room echo: a direction, not proof.
 - Outputs: docs/voice/probe-runs/cycle794_*.out
+
+## Cycle 795: wire sequence numbers, zero-filling lost chunks on the server (opt-in)
+
+- Follows cycle 794: the sample clock only works when the timeline survives loss, so the server now rebuilds the timeline itself.
+- ws_server.py: binary PCM chunks may start with a 4-byte LE uint32 sequence number. It is enabled per connection with wire.config {"seq": true}, or for every connection with VS_WIRE_SEQ=1; it is off by default.
+  - A gap is zero-filled with silence of the same chunk length, at most 25 chunks per gap.
+  - Stale or duplicate chunks are dropped.
+  - The counters are seq_gaps_filled and seq_stale_dropped, and the state resets on reset_session.
+- The hands-free probe sends the header when VS_WIRE_SEQ=1. Dropped chunks still use up a sequence number, and network.wire_seq records the setting.
+- Tests: new test_wire_seq_zero_fills_gaps_and_drops_stale.
+- 3G accurate profile, drop loss (real drops, not the cycle 792 zero-fill stand-in):
+
+| run | dropped | pass | MDF / total echo-only dB | post-t2 interrupts | ack ms | t2 v2v ms |
+|---|---|---|---|---|---|---|
+| (cycle 793) CLK=0, no seq, s198 | — | yes | 0.01 / 10.12 | 0 | 164.9 | — |
+| CLK=0 SEQ=1 s198 | 55 | yes | 0.19 / 17.58 | 0 | 171.5 | 422.0 |
+| CLK=1 SEQ=1 s197 | 49 | yes | 1.28 / 18.49 | 0 | 216.8 | 272.7 |
+| CLK=1 SEQ=1 s198 | 55 | yes | 0.97 / **24.71** | 0 | 164.0 | 278.0 |
+
+- On s198, sequence zero-fill alone adds about 7.5 dB of echo-only suppression over the default. Adding the sample clock on top adds about 7 dB more, and MDF goes from about 0 to about 1 dB.
+- The 422 ms t2 v2v on the CLK=0 run is a single sample, and that path doesn't touch the reply side; it needs a repeat before it is read as anything.
+- Still opt-in: a real client must send the header (a browser/phone change outside this local scaffold). Results come from a simulated network and room on 1–2 seeds per variant.
+- Next: more seeds (s199+) for CLK=1+SEQ vs default, then decide whether CLK=1+SEQ becomes the hands-free default when the client negotiates seq.
+- Outputs: docs/voice/probe-runs/cycle795_*.out

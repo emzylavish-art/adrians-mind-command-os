@@ -323,6 +323,7 @@ async def run_whisper_loop_hf_profile(
     post_t2_stt_finals: list[str] = []
 
     chunks_dropped = 0
+    seq_ctr = [-1]
     echo_chunks_mixed = 0
     ws_json_msgs: list[tuple[float, dict]] = []
     stt_final_texts: list[str] = []
@@ -377,6 +378,7 @@ async def run_whisper_loop_hf_profile(
                         near_windows[-1][1] = _now
                     # Speaker playback and room echo occur locally even when the uplink packet is dropped
                     mixed_chunk = _mix_echo(raw_chunk)
+                    seq_ctr[0] += 1
                     if loss_pct > 0.0 and rng.random() < (loss_pct / 100.0):
                         chunks_dropped += 1
                         if _loss_mode() != "zero":
@@ -386,6 +388,9 @@ async def run_whisper_loop_hf_profile(
                     if one_way_ms > 0 and not first_sent:
                         first_sent = True
                         await asyncio.sleep(one_way_ms / 1000.0)
+                    if _wire_seq_on():
+                        # cycle 795: sequence header so the server zero-fills drops (seq counts dropped chunks too)
+                        mixed_chunk = (seq_ctr[0] & 0xFFFFFFFF).to_bytes(4, "little") + mixed_chunk
                     try:
                         await ws.send(mixed_chunk)
                         return True
@@ -614,6 +619,7 @@ async def run_whisper_loop_hf_profile(
             "jitter_ms": jitter_ms,
             "loss_pct": loss_pct,
             "loss_mode": _loss_mode(),
+            "wire_seq": _wire_seq_on(),
             "chunks_dropped": chunks_dropped,
         },
         "echo_sim": {
@@ -658,6 +664,10 @@ async def run_whisper_loop_hf_profile(
         "ws_json_msg_count": len(ws_json_msgs),
         "passed": passed,
     }
+
+
+def _wire_seq_on() -> bool:
+    return os.environ.get("VS_WIRE_SEQ", "").strip() == "1"
 
 
 def _loss_mode() -> str:

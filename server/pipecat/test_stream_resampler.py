@@ -156,3 +156,27 @@ def test_sample_clock_snap_env(monkeypatch):
     assert w._wire_sample_clock_snap_s() == 0.0
     monkeypatch.delenv("VS_WIRE_SAMPLE_CLOCK_SNAP_S")
     assert w._wire_sample_clock_snap_s() == 0.0
+
+
+def test_wire_seq_zero_fills_gaps_and_drops_stale(monkeypatch):
+    import asyncio
+    monkeypatch.delenv("VS_WIRE_SEQ", raising=False)
+    monkeypatch.delenv("VS_WIRE_SAMPLE_CLOCK", raising=False)
+    ser = w.RawPcmSpeakSerializer(input_sample_rate=16000, pipeline_sample_rate=16000, output_sample_rate=16000)
+    chunk = b"\x01\x00" * 320
+    # off by default: the 4 bytes are treated as audio
+    f = asyncio.run(ser.deserialize((0).to_bytes(4, "little") + chunk))
+    assert len(f.audio) == 644
+    asyncio.run(ser.deserialize('{"type": "wire.config", "sample_rate": 16000, "seq": true}'))
+    f = asyncio.run(ser.deserialize((10).to_bytes(4, "little") + chunk))
+    assert f.audio == chunk
+    f = asyncio.run(ser.deserialize((13).to_bytes(4, "little") + chunk))  # 11, 12 lost
+    assert len(f.audio) == 3 * len(chunk) and f.audio[:2 * len(chunk)] == bytes(2 * len(chunk))
+    assert ser.seq_gaps_filled == 2
+    assert asyncio.run(ser.deserialize((12).to_bytes(4, "little") + chunk)) is None
+    assert ser.seq_stale_dropped == 1
+    f = asyncio.run(ser.deserialize((1000).to_bytes(4, "little") + chunk))  # huge gap capped
+    assert len(f.audio) == (w._SEQ_MAX_FILL + 1) * len(chunk)
+    ser.reset_session()
+    f = asyncio.run(ser.deserialize((5).to_bytes(4, "little") + chunk))
+    assert f.audio == chunk

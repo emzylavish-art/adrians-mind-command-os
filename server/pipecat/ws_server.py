@@ -266,6 +266,14 @@ def _wire_sample_clock_enabled() -> bool:
     return os.environ.get("VS_WIRE_SAMPLE_CLOCK", "").strip() == "1"
 
 
+_SEQ_MAX_FILL = 25  # at most 25 lost chunks (500 ms at 20 ms) zero-filled per gap
+
+
+def _wire_seq_enabled() -> bool:
+    # Opt-in wire sequence headers for every connection (cycle 795); clients may also send wire.config seq=true.
+    return os.environ.get("VS_WIRE_SEQ", "").strip() == "1"
+
+
 def _wire_sample_clock_snap_s() -> float:
     # Loss re-anchor window for SampleClockStamp, seconds of audio (cycle 794, opt-in; 0 = off).
     try:
@@ -381,6 +389,11 @@ class RawPcmSpeakSerializer(FrameSerializer):
         self._session_epoch: int = 0
         self._in_stream: StreamResamplerPCM16 | None = None
         self._cap_clock = SampleClockStamp(snap_window_s=_wire_sample_clock_snap_s())
+        # Opt-in wire sequence numbers (cycle 795): 4-byte LE uint32 before each binary PCM chunk.
+        self._seq_mode = False
+        self._seq_next: int | None = None
+        self.seq_gaps_filled = 0
+        self.seq_stale_dropped = 0
         self._out_stream: StreamResamplerPCM16 | None = None
         self._ref_stream: StreamResamplerPCM16 | None = None
 
@@ -397,6 +410,29 @@ class RawPcmSpeakSerializer(FrameSerializer):
         self._out_stream = None
         self._ref_stream = None
 
+    def _seq_unwrap(self, raw: bytes) -> bytes:
+        """Strip the 4-byte sequence header; zero-fill lost chunks so the sample timeline holds.
+
+        Lost audio is replaced by silence of the same chunk length (capped at _SEQ_MAX_FILL chunks), so
+        capture clocks and the echo canceller stay aligned. Stale or duplicate chunks are dropped.
+        """
+        if len(raw) <= 4:
+            return b""
+        seq = int.from_bytes(raw[:4], "little")
+        body = raw[4:]
+        exp = self._seq_next
+        if exp is not None and seq < exp:
+            self.seq_stale_dropped += 1
+            return b""
+        gap = 0 if exp is None else seq - exp
+        self._seq_next = seq + 1
+        if gap > 0:
+            fill = min(gap, _SEQ_MAX_FILL)
+            self.seq_gaps_filled += fill
+            if len(body) * (fill + 1) <= _MAX_INBOUND_PCM_BYTES:
+                body = bytes(len(body) * fill) + body
+        return body
+
     def _inbound_resample(self, raw: bytes, in_sr: int, out_sr: int) -> bytes:
         if not _wire_stream_resample_enabled():
             return resample_pcm16_mono(raw, in_sr, out_sr)
@@ -408,6 +444,7 @@ class RawPcmSpeakSerializer(FrameSerializer):
     def reset_session(self) -> None:
         self._in_stream = None
         self._cap_clock.reset()
+        self._seq_next = None
         self._reset_outbound_streams()
         self._session_epoch += 1
         self._pending_bargein_ids.clear()
@@ -517,6 +554,10 @@ class RawPcmSpeakSerializer(FrameSerializer):
             raw = _safe_bytes(data)
             if not raw or len(raw) > _MAX_INBOUND_PCM_BYTES:
                 return None
+            if self._seq_mode or _wire_seq_enabled():
+                raw = self._seq_unwrap(raw)
+                if not raw:
+                    return None
             step = 2 * self.input_channels
             usable = len(raw) - (len(raw) % step)
             if usable <= 0:
@@ -602,6 +643,9 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 inter.metadata["session_epoch"] = self._session_epoch
                 return inter
             if mtype == "wire.config":
+                if msg.get("seq") is True and not self._seq_mode:
+                    self._seq_mode = True
+                    self._seq_next = None
                 sr = msg.get("sample_rate")
                 if not isinstance(sr, int) or isinstance(sr, bool) or sr not in SUPPORTED_WIRE_SAMPLE_RATES:
                     return None
