@@ -6994,3 +6994,26 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Still opt-in: a real client must send the header (a browser/phone change outside this local scaffold). Results come from a simulated network and room on 1–2 seeds per variant.
 - Next: more seeds (s199+) for CLK=1+SEQ vs default, then decide whether CLK=1+SEQ becomes the hands-free default when the client negotiates seq.
 - Outputs: docs/voice/probe-runs/cycle795_*.out
+
+## Cycle 796: seed sweep, CLK=1+SEQ vs default (3G, drop loss)
+
+- No code change. Ran 10 probes: seeds 199–203, each with the default (no seq, arrival clock) and with VS_WIRE_SAMPLE_CLOCK=1 VS_WIRE_SEQ=1. Accurate profile, ±30 ms jitter, 5% drop.
+
+| seed | variant | pass | dropped | MDF / total echo-only dB | ack ms | t1 / t2 v2v ms |
+|---|---|---|---|---|---|---|
+| 199 | default | yes | 43 | 0.16 / 10.45 | 152.9 | 280.5 / 313.7 |
+| 199 | CLK+SEQ | yes | 45 | 0.55 / 13.29 | 170.4 | 322.0 / 370.7 |
+| 200 | default | yes | 48 | 0.21 / 9.92 | 190.5 | 313.5 / 238.6 |
+| 200 | CLK+SEQ | **no** | 50 | 0.54 / 16.84 | **668.0** | 290.8 / 385.2 |
+| 201 | default | yes | 53 | 0.00 / 10.61 | 154.5 | 350.0 / 308.1 |
+| 201 | CLK+SEQ | yes | 53 | 0.52 / 19.98 | 165.5 | 341.5 / 231.4 |
+| 202 | default | yes | 52 | 0.02 / 7.70 | 136.5 | 407.6 / 405.4 |
+| 202 | CLK+SEQ | yes | 52 | 0.68 / 11.09 | 195.5 | 372.6 / 374.6 |
+| 203 | default | yes | 35 | 0.13 / 8.63 | 178.9 | 282.8 / 274.0 |
+| 203 | CLK+SEQ | yes | 34 | 0.72 / 16.29 | 180.7 | 314.5 / 247.7 |
+
+- Echo-only total suppression: the default averages 9.46 dB and CLK+SEQ 15.50 dB, about +6 dB, and CLK+SEQ is higher on every seed. MDF goes from about 0.1 to about 0.6 dB.
+- Cost: the barge-in ack is slower. The default averages 162.7 ms; CLK+SEQ averages 178.0 ms without s200, or 276.0 ms with it. On s200 the acoustic barge-in acked at 668 ms, over the probe's 400 ms limit (one fast_dt trigger, no post-t2 interrupts), so that run failed.
+- Average t2 v2v is about the same: 308.0 ms default vs 321.9 ms CLK+SEQ.
+- Reading: the stronger echo removal probably also weakens the near-end onset that barge-in detection keys on. This is a hunch I haven't checked. Not ready to become the default. Next: trace s200's dt and gate decisions around the injection to see why the trigger came late.
+- Outputs: docs/voice/probe-runs/cycle796_*.out (simulated network and room).
