@@ -6,6 +6,7 @@ on:
       - 'feat/chat-locked-visual-upgrade'
     paths:
       - 'patches/*.patch'
+      - 'patches/parts/v6.part06.txt'
   workflow_dispatch:
 
 concurrency:
@@ -26,6 +27,20 @@ jobs:
         with:
           ref: feat/chat-locked-visual-upgrade
           token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Reassemble v6 parts if present
+        run: |
+          set -euo pipefail
+          if ls patches/parts/v6.part*.txt >/dev/null 2>&1; then
+            echo "Reassembling v6 from parts..."
+            cat patches/parts/v6.part*.txt > patches/01-v6.patch
+            echo "8a8799c14d6d3b0825f3387bb4d2a9ef7af8cacc5fbc1635eaa553bd98d331dd  patches/01-v6.patch" | sha256sum -c -
+            mkdir -p patches/applied
+            mv patches/parts/v6.part*.txt patches/applied/ || true
+            echo "Reassembly complete and SHA verified"
+          else
+            echo "No v6 parts found, skipping reassembly"
+          fi
 
       - name: Apply uploaded patches
         run: |
@@ -61,7 +76,7 @@ jobs:
             echo "No changes to commit"
             exit 0
           fi
-          git commit -m "chore(chat): apply uploaded patches"
+          git commit -m "chore(chat): apply uploaded patches (reassembled v6 + followups)"
           git push origin HEAD:feat/chat-locked-visual-upgrade
 
       - name: Ensure Draft PR exists
