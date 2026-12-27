@@ -7386,3 +7386,12 @@ Simulated room and network, real CPU models (base.en, plain).
 - Plain handoff_ambient failure tally since cycle 811: 3 of 24 runs, each a different mode (816 r4 dead first turn, 816 r5 garbage decode, now gated; 818 r2 post-t3 phantom turn). The network seed is fixed (156), so run-to-run differences come from timing.
 - Next: test the timing/CPU-contention hunch by running handoff_ambient while a second probe loads the CPU (both local), and see whether the failure rate rises. If it does, the fix belongs in turn timing (echo hold after bot stop, first-decode warmup), not in the models.
 
+
+## Cycle 820 (20261227T091329Z)
+Simulated room and network, real CPU models (base.en, plain). Tested the CPU-contention hunch: 6 handoff_ambient runs while a second probe (multiturn_3g) looped on the same 8-core box (scripts/voice/run_cycle820.sh; 1-min load average 2.6–5.8).
+- Under load: 2 of 6 runs failed (3 of 24 scenarios). Unloaded, cycles 817 and 819: 0 of 12 runs; cycles 817–819 together: 1 of 18. Contention clearly raises the failure rate.
+- Failures: ambient_bursts_reverb_16k acoustic barge-in t2_v2v 6450 ms (r1) and 3419 ms (r3), against a sub-1 s target. Both stalls line up with the load probe's model preload in the other process (its preload_ms 6465 and 3403 in docs/voice/probe-runs/cycle820_load_multiturn_3g_concurrent.out). handoff_wifi_to_3g t2 decoded 'What Nicotine is the weather like in Lagos?' (v2v 1080 ms).
+- STT alone stayed fast: 60 decodes, p50 369, p95 532, max 1685 ms, 0 empty turns. Most of the multi-second stall is outside STT (LLM, TTS, or the event loop). Which one is not measured yet.
+- The load probe itself: 6/7 ALL_OK.
+- Next: per-stage timing (STT end, LLM first token, TTS first audio) for a loaded run, and check thread oversubscription (VS_WHISPER_THREADS, llama.cpp n_threads, Piper) when two pipelines share the CPU. Capping threads per pipeline is the likely fix (hunch).
+
