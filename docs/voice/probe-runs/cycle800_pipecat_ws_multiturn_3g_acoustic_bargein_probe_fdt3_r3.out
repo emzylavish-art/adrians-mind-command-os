@@ -1,0 +1,201 @@
+2026-12-27 03:44:55.479 | INFO     | pipecat:<module>:54 - ᓚᘏᗢ Pipecat 1.15.0 (Python 3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]) ᓚᘏᗢ
+2026-12-27 03:44:56.551 | DEBUG    | pipecat.audio.vad.silero:__init__:169 - Loading Silero VAD model...
+2026-12-27 03:44:56.584 | DEBUG    | pipecat.audio.vad.silero:__init__:194 - Loaded Silero VAD
+2026-12-27 03:44:56.587 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#0::Source -> SingleClientWebsocketServerInputTransport#0
+2026-12-27 03:44:56.587 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SingleClientWebsocketServerInputTransport#0 -> EchoCancelIn#0
+2026-12-27 03:44:56.587 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking EchoCancelIn#0 -> VADProcessor#0
+2026-12-27 03:44:56.587 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking VADProcessor#0 -> AcousticBargeIn#0
+2026-12-27 03:44:56.587 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking AcousticBargeIn#0 -> FasterWhisperSTT#0
+2026-12-27 03:44:56.587 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#0 -> LocalLLM#0
+2026-12-27 03:44:56.587 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#0 -> PiperTTS#0
+2026-12-27 03:44:56.587 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#0 -> BotSpeechTap#0
+2026-12-27 03:44:56.587 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking BotSpeechTap#0 -> SpeakStateBridge#1
+2026-12-27 03:44:56.587 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#1 -> AudioFrameOut#0
+2026-12-27 03:44:56.587 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking AudioFrameOut#0 -> SpeakStateForwarder#0
+2026-12-27 03:44:56.587 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateForwarder#0 -> SingleClientWebsocketServerOutputTransport#0
+2026-12-27 03:44:56.587 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SingleClientWebsocketServerOutputTransport#0 -> Pipeline#0::Sink
+2026-12-27 03:44:56.587 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#0::Source -> Pipeline#0
+2026-12-27 03:44:56.587 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#0 -> PipelineWorker#0::Sink
+2026-12-27 03:44:56.588 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-c1a377bf': added worker 'PipelineWorker#0'
+2026-12-27 03:44:56.592 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-c1a377bf': started running
+2026-12-27 03:44:56.593 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-c1a377bf': starting worker 'PipelineWorker#0'
+2026-12-27 03:44:56.593 | DEBUG    | pipecat.audio.vad.vad_analyzer:set_params:157 - Setting VAD params to: confidence=0.7 start_secs=0.2 stop_secs=0.3 min_volume=0.6
+2026-12-27 03:44:56.594 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#0: Starting. Waiting for StartFrame#0 to reach the end of the pipeline...
+2026-12-27 03:44:56.594 | INFO     | pipecat.transports.websocket.server:_server_task_handler:236 - Starting websocket server on 127.0.0.1:51143
+2026-12-27 03:44:56.597 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#0' ready (local)
+2026-12-27 03:44:56.597 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-c1a377bf': broadcasting registry: ['PipelineWorker#0']
+2026-12-27 03:44:56.597 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#0': activated
+2026-12-27 03:44:56.597 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#0: StartFrame#0 reached the end of the pipeline, pipeline is now ready.
+2026-12-27 03:44:56.597 | INFO     | pipecat.transports.websocket.server:_client_handler:245 - New client connection from ('127.0.0.1', 57344)
+2026-12-27 03:44:57.300 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_started:73 - VADProcessor#0: User started speaking
+2026-12-27 03:44:59.081 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_stopped:81 - VADProcessor#0: User stopped speaking
+2026-12-27 03:44:59.757 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-27 03:45:00.622 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-27 03:45:00.882 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_started:73 - VADProcessor#0: User started speaking
+2026-12-27 03:45:02.441 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_stopped:81 - VADProcessor#0: User stopped speaking
+2026-12-27 03:45:02.977 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-27 03:45:03.762 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-27 03:45:04.023 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_started:73 - VADProcessor#0: User started speaking
+2026-12-27 03:45:05.861 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_stopped:81 - VADProcessor#0: User stopped speaking
+2026-12-27 03:45:06.228 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-27 03:45:06.750 | DEBUG    | pipecat.transports.base_output:_handle_frame:922 - Bot stopped speaking based on TTSStoppedFrame
+2026-12-27 03:45:06.750 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-27 03:45:06.750 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-27 03:45:08.550 | DEBUG    | pipecat.transports.base_output:_handle_frame:922 - Bot stopped speaking based on TTSStoppedFrame
+2026-12-27 03:45:08.550 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-27 03:45:09.920 | INFO     | pipecat.transports.websocket.server:_client_handler:303 - Client ('127.0.0.1', 57344) disconnected
+2026-12-27 03:45:09.920 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#0: Closing. Waiting for EndFrame#0(reason: None) to reach the end of the pipeline...
+2026-12-27 03:45:09.923 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#0: EndFrame#0(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-27 03:45:09.923 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#0: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-27 03:45:09.924 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#0 is finishing...
+2026-12-27 03:45:09.924 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#0 has finished
+2026-12-27 03:45:09.924 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-c1a377bf': finished running
+2026-12-27 03:45:09.925 | DEBUG    | pipecat.audio.vad.silero:__init__:169 - Loading Silero VAD model...
+2026-12-27 03:45:09.957 | DEBUG    | pipecat.audio.vad.silero:__init__:194 - Loaded Silero VAD
+2026-12-27 03:45:09.959 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#2::Source -> SingleClientWebsocketServerInputTransport#1
+2026-12-27 03:45:09.959 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SingleClientWebsocketServerInputTransport#1 -> EchoCancelIn#1
+2026-12-27 03:45:09.959 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking EchoCancelIn#1 -> VADProcessor#1
+2026-12-27 03:45:09.959 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking VADProcessor#1 -> AcousticBargeIn#1
+2026-12-27 03:45:09.959 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking AcousticBargeIn#1 -> FasterWhisperSTT#1
+2026-12-27 03:45:09.959 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#1 -> LocalLLM#1
+2026-12-27 03:45:09.959 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#1 -> PiperTTS#1
+2026-12-27 03:45:09.959 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#1 -> BotSpeechTap#1
+2026-12-27 03:45:09.959 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking BotSpeechTap#1 -> SpeakStateBridge#3
+2026-12-27 03:45:09.959 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#3 -> AudioFrameOut#1
+2026-12-27 03:45:09.959 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking AudioFrameOut#1 -> SpeakStateForwarder#1
+2026-12-27 03:45:09.959 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateForwarder#1 -> SingleClientWebsocketServerOutputTransport#1
+2026-12-27 03:45:09.959 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SingleClientWebsocketServerOutputTransport#1 -> Pipeline#2::Sink
+2026-12-27 03:45:09.959 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#1::Source -> Pipeline#2
+2026-12-27 03:45:09.959 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#2 -> PipelineWorker#1::Sink
+2026-12-27 03:45:09.959 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-67780ecf': added worker 'PipelineWorker#1'
+2026-12-27 03:45:09.960 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-67780ecf': started running
+2026-12-27 03:45:09.960 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-67780ecf': starting worker 'PipelineWorker#1'
+2026-12-27 03:45:09.960 | DEBUG    | pipecat.audio.vad.vad_analyzer:set_params:157 - Setting VAD params to: confidence=0.7 start_secs=0.2 stop_secs=0.3 min_volume=0.6
+2026-12-27 03:45:09.961 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#1: Starting. Waiting for StartFrame#1 to reach the end of the pipeline...
+2026-12-27 03:45:09.961 | INFO     | pipecat.transports.websocket.server:_server_task_handler:236 - Starting websocket server on 127.0.0.1:41803
+2026-12-27 03:45:09.970 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#1' ready (local)
+2026-12-27 03:45:09.970 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-67780ecf': broadcasting registry: ['PipelineWorker#1']
+2026-12-27 03:45:09.970 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#1': activated
+2026-12-27 03:45:09.970 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#1: StartFrame#1 reached the end of the pipeline, pipeline is now ready.
+2026-12-27 03:45:09.971 | INFO     | pipecat.transports.websocket.server:_client_handler:245 - New client connection from ('127.0.0.1', 56538)
+2026-12-27 03:45:10.674 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_started:73 - VADProcessor#1: User started speaking
+2026-12-27 03:45:12.494 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_stopped:81 - VADProcessor#1: User stopped speaking
+2026-12-27 03:45:13.021 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-27 03:45:13.875 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-27 03:45:14.115 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_started:73 - VADProcessor#1: User started speaking
+2026-12-27 03:45:15.634 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_stopped:81 - VADProcessor#1: User stopped speaking
+2026-12-27 03:45:16.285 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-27 03:45:17.076 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-27 03:45:17.555 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_started:73 - VADProcessor#1: User started speaking
+2026-12-27 03:45:19.214 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_stopped:81 - VADProcessor#1: User stopped speaking
+2026-12-27 03:45:19.781 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-27 03:45:21.548 | DEBUG    | pipecat.transports.base_output:_handle_frame:922 - Bot stopped speaking based on TTSStoppedFrame
+2026-12-27 03:45:21.549 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-27 03:45:21.549 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-27 03:45:23.628 | DEBUG    | pipecat.transports.base_output:_handle_frame:922 - Bot stopped speaking based on TTSStoppedFrame
+2026-12-27 03:45:23.628 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-27 03:45:24.992 | INFO     | pipecat.transports.websocket.server:_client_handler:303 - Client ('127.0.0.1', 56538) disconnected
+2026-12-27 03:45:24.993 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#1: Closing. Waiting for EndFrame#1(reason: None) to reach the end of the pipeline...
+2026-12-27 03:45:24.995 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#1: EndFrame#1(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-27 03:45:24.996 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#1: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-27 03:45:24.997 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#1 is finishing...
+2026-12-27 03:45:24.997 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#1 has finished
+2026-12-27 03:45:24.998 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-67780ecf': finished running
+2026-12-27 03:45:25.000 | DEBUG    | pipecat.audio.vad.silero:__init__:169 - Loading Silero VAD model...
+2026-12-27 03:45:25.070 | DEBUG    | pipecat.audio.vad.silero:__init__:194 - Loaded Silero VAD
+2026-12-27 03:45:25.072 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#4::Source -> SingleClientWebsocketServerInputTransport#2
+2026-12-27 03:45:25.072 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SingleClientWebsocketServerInputTransport#2 -> EchoCancelIn#2
+2026-12-27 03:45:25.072 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking EchoCancelIn#2 -> VADProcessor#2
+2026-12-27 03:45:25.072 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking VADProcessor#2 -> AcousticBargeIn#2
+2026-12-27 03:45:25.072 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking AcousticBargeIn#2 -> FasterWhisperSTT#2
+2026-12-27 03:45:25.072 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#2 -> LocalLLM#2
+2026-12-27 03:45:25.072 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#2 -> PiperTTS#2
+2026-12-27 03:45:25.072 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#2 -> BotSpeechTap#2
+2026-12-27 03:45:25.072 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking BotSpeechTap#2 -> SpeakStateBridge#5
+2026-12-27 03:45:25.072 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#5 -> AudioFrameOut#2
+2026-12-27 03:45:25.072 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking AudioFrameOut#2 -> SpeakStateForwarder#2
+2026-12-27 03:45:25.073 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateForwarder#2 -> SingleClientWebsocketServerOutputTransport#2
+2026-12-27 03:45:25.073 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SingleClientWebsocketServerOutputTransport#2 -> Pipeline#4::Sink
+2026-12-27 03:45:25.073 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#2::Source -> Pipeline#4
+2026-12-27 03:45:25.073 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#4 -> PipelineWorker#2::Sink
+2026-12-27 03:45:25.073 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-ecb8915c': added worker 'PipelineWorker#2'
+2026-12-27 03:45:25.074 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-ecb8915c': started running
+2026-12-27 03:45:25.074 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-ecb8915c': starting worker 'PipelineWorker#2'
+2026-12-27 03:45:25.076 | DEBUG    | pipecat.audio.vad.vad_analyzer:set_params:157 - Setting VAD params to: confidence=0.7 start_secs=0.2 stop_secs=0.3 min_volume=0.6
+2026-12-27 03:45:25.076 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#2: Starting. Waiting for StartFrame#2 to reach the end of the pipeline...
+2026-12-27 03:45:25.077 | INFO     | pipecat.transports.websocket.server:_server_task_handler:236 - Starting websocket server on 127.0.0.1:38035
+2026-12-27 03:45:25.083 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#2' ready (local)
+2026-12-27 03:45:25.083 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-ecb8915c': broadcasting registry: ['PipelineWorker#2']
+2026-12-27 03:45:25.083 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#2': activated
+2026-12-27 03:45:25.083 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#2: StartFrame#2 reached the end of the pipeline, pipeline is now ready.
+2026-12-27 03:45:25.084 | INFO     | pipecat.transports.websocket.server:_client_handler:245 - New client connection from ('127.0.0.1', 43250)
+2026-12-27 03:45:25.949 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_started:73 - VADProcessor#2: User started speaking
+2026-12-27 03:45:27.668 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_stopped:81 - VADProcessor#2: User stopped speaking
+2026-12-27 03:45:28.079 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-27 03:45:28.600 | DEBUG    | pipecat.transports.base_output:_handle_frame:922 - Bot stopped speaking based on TTSStoppedFrame
+2026-12-27 03:45:28.600 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-27 03:45:28.601 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-27 03:45:30.481 | DEBUG    | pipecat.transports.base_output:_handle_frame:922 - Bot stopped speaking based on TTSStoppedFrame
+2026-12-27 03:45:30.481 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-27 03:45:40.087 | INFO     | pipecat.transports.websocket.server:_client_handler:303 - Client ('127.0.0.1', 43250) disconnected
+2026-12-27 03:45:40.087 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#2: Closing. Waiting for EndFrame#2(reason: None) to reach the end of the pipeline...
+2026-12-27 03:45:40.089 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#2: EndFrame#2(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-27 03:45:40.089 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#2: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-27 03:45:40.090 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#2 is finishing...
+2026-12-27 03:45:40.090 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#2 has finished
+2026-12-27 03:45:40.090 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-ecb8915c': finished running
+2026-12-27 03:45:40.091 | DEBUG    | pipecat.audio.vad.silero:__init__:169 - Loading Silero VAD model...
+2026-12-27 03:45:40.121 | DEBUG    | pipecat.audio.vad.silero:__init__:194 - Loaded Silero VAD
+2026-12-27 03:45:40.122 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#6::Source -> SingleClientWebsocketServerInputTransport#3
+2026-12-27 03:45:40.122 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SingleClientWebsocketServerInputTransport#3 -> EchoCancelIn#3
+2026-12-27 03:45:40.122 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking EchoCancelIn#3 -> VADProcessor#3
+2026-12-27 03:45:40.122 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking VADProcessor#3 -> AcousticBargeIn#3
+2026-12-27 03:45:40.122 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking AcousticBargeIn#3 -> FasterWhisperSTT#3
+2026-12-27 03:45:40.122 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#3 -> LocalLLM#3
+2026-12-27 03:45:40.122 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#3 -> PiperTTS#3
+2026-12-27 03:45:40.122 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#3 -> BotSpeechTap#3
+2026-12-27 03:45:40.122 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking BotSpeechTap#3 -> SpeakStateBridge#7
+2026-12-27 03:45:40.122 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#7 -> AudioFrameOut#3
+2026-12-27 03:45:40.122 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking AudioFrameOut#3 -> SpeakStateForwarder#3
+2026-12-27 03:45:40.122 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateForwarder#3 -> SingleClientWebsocketServerOutputTransport#3
+2026-12-27 03:45:40.122 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SingleClientWebsocketServerOutputTransport#3 -> Pipeline#6::Sink
+2026-12-27 03:45:40.123 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#3::Source -> Pipeline#6
+2026-12-27 03:45:40.123 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#6 -> PipelineWorker#3::Sink
+2026-12-27 03:45:40.123 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-b2b2baea': added worker 'PipelineWorker#3'
+2026-12-27 03:45:40.123 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-b2b2baea': started running
+2026-12-27 03:45:40.123 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-b2b2baea': starting worker 'PipelineWorker#3'
+2026-12-27 03:45:40.124 | DEBUG    | pipecat.audio.vad.vad_analyzer:set_params:157 - Setting VAD params to: confidence=0.7 start_secs=0.2 stop_secs=0.3 min_volume=0.6
+2026-12-27 03:45:40.124 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#3: Starting. Waiting for StartFrame#3 to reach the end of the pipeline...
+2026-12-27 03:45:40.124 | INFO     | pipecat.transports.websocket.server:_server_task_handler:236 - Starting websocket server on 127.0.0.1:52401
+2026-12-27 03:45:40.126 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#3' ready (local)
+2026-12-27 03:45:40.126 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-b2b2baea': broadcasting registry: ['PipelineWorker#3']
+2026-12-27 03:45:40.126 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#3': activated
+2026-12-27 03:45:40.126 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#3: StartFrame#3 reached the end of the pipeline, pipeline is now ready.
+2026-12-27 03:45:40.127 | INFO     | pipecat.transports.websocket.server:_client_handler:245 - New client connection from ('127.0.0.1', 38046)
+2026-12-27 03:45:40.991 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_started:73 - VADProcessor#3: User started speaking
+2026-12-27 03:45:42.716 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_stopped:81 - VADProcessor#3: User stopped speaking
+2026-12-27 03:45:43.083 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-27 03:45:43.684 | DEBUG    | pipecat.transports.base_output:_handle_frame:922 - Bot stopped speaking based on TTSStoppedFrame
+2026-12-27 03:45:43.684 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-27 03:45:43.685 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-27 03:45:44.031 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-27 03:45:44.273 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_started:73 - VADProcessor#3: User started speaking
+2026-12-27 03:45:45.811 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_stopped:81 - VADProcessor#3: User stopped speaking
+2026-12-27 03:45:46.316 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-27 03:45:48.117 | DEBUG    | pipecat.transports.base_output:_handle_frame:922 - Bot stopped speaking based on TTSStoppedFrame
+2026-12-27 03:45:48.117 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-27 03:45:48.118 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-27 03:45:57.129 | INFO     | pipecat.transports.websocket.server:_client_handler:303 - Client ('127.0.0.1', 38046) disconnected
+2026-12-27 03:45:57.129 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#3: Closing. Waiting for EndFrame#3(reason: None) to reach the end of the pipeline...
+2026-12-27 03:45:57.133 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-27 03:45:57.159 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#3: EndFrame#3(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-27 03:45:57.159 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#3: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-27 03:45:57.161 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#3 is finishing...
+2026-12-27 03:45:57.161 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#3 has finished
+2026-12-27 03:45:57.162 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-b2b2baea': finished running
+WROTE /tmp/vs800/pipecat_ws_multiturn_3g_acoustic_bargein_probe_r3.json
+ALL_OK=True preload_ms=763.56
+  multiturn_16k_back_to_back_reverb__back_to_back_3turn: ok=True b1=105.3ms t1_bleed=0B t2_v2v=285.76ms t2_stt='What is the weather like in Lagos?' b2=284.42ms t2_bleed=0B t3_v2v=127.6ms t3_stt='And so my fellow Americans.' post_t3_false=0 inter=2 ec={'frames': 666, 'gated': 0, 'level_gated': 172, 'corr_gated': 65, 'last_lag_ms': None, 'lag_jumps_blocked': 9}
+  multiturn_phone_8k_back_to_back_reverb__back_to_back_3turn: ok=True b1=104.09ms t1_bleed=0B t2_v2v=390.98ms t2_stt='What is the weather like in Lagos?' b2=284.89ms t2_bleed=0B t3_v2v=309.02ms t3_stt='And so am I fellow America.' post_t3_false=0 inter=2 ec={'frames': 751, 'gated': 0, 'level_gated': 224, 'corr_gated': 106, 'last_lag_ms': None, 'lag_jumps_blocked': 4}
+  phone_3g_8k_reverb_400ms__echo_only: ok=True inter=0 onset=Nonems bleed=0B t2_v2v=Nonems t2_stt=None drops=dl:0/ul:40 ec={'frames': 705, 'gated': 0, 'level_gated': 104, 'corr_gated': 24, 'last_lag_ms': None, 'lag_jumps_blocked': 12}
+  phone_3g_8k_reverb_400ms__acoustic_bargein: ok=True inter=1 onset=203.53ms bleed=0B t2_v2v=262.05ms t2_stt='What is the weather like in Lagos?' drops=dl:1/ul:40 ec={'frames': 805, 'gated': 0, 'level_gated': 38, 'corr_gated': 6, 'last_lag_ms': None, 'lag_jumps_blocked': 6}

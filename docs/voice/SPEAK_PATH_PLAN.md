@@ -7078,3 +7078,22 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Change: HANDS_FREE_ECHO_DEFAULTS VS_ACOUSTIC_FAST_DT_FRAMES "4" -> "3". The env override still works (set it to 4 to revert). Tests updated (test_ws_server.py, 3 asserts).
 - About 34–40 ms faster barge-in ack on average, with no false barge-in seen in these probes. These are simulated rooms; a real-room false-trigger check is still needed once a real client runs.
 - Outputs: docs/voice/probe-runs/cycle799_*.out
+
+
+## Cycle 800: false-trigger repeats at fdt3 (new default)
+
+- Repeated the three false-trigger probes at the fdt3 default: runs r2–r4 for each probe, plus r5–r6 of 4g_louder_reverb at both fdt3 and fdt4 for an A/B check. Simulated room and network only.
+- Echo-only (false-trigger) scenarios at fdt3 this cycle: 21 of 21 had 0 interruptions (handoff_ambient 3, multiturn_3g 3, 4g_louder_reverb 5 runs × 3 profiles = 15). handoff_ambient post_turn3_false_bargeins = 0 in all 9 handoff/ambient barge-in scenarios.
+- Every barge-in scenario had the expected interrupt count (1 for single barge-in, 2 for 3-turn) and 0 bytes of bleed after ack.
+
+| probe (fdt3) | runs | echo-only inter | barge-in ok | from-onset ms (range) |
+|---|---|---|---|---|
+| handoff_ambient | r2–r4 | 0 (3/3) | 9/9 | b1 103.96–184.73 |
+| multiturn_3g | r2–r4 | 0 (3/3) | 9/9 | b1 103.93–105.3; 3G onset 203.53–207.16 |
+| 4g_louder_reverb | r2–r6 | 0 (15/15) | 14/15 | 103.92–107.21 (16k/8k), 144.41–167.21 (4G), one 384.54 outlier (r6, 4G) |
+
+- The one failure (r2, louder_16k_reverb_minus6db, acoustic_bargein): the barge-in itself was fine (1 interrupt, onset 104.84 ms, 0 bleed), but STT heard "What is the weather like in Lakeland?", so the "lagos" check failed. This is the first "Lakeland" in any probe run. A similar STT slip happened at fdt4 r5 ("What is the other light in Lagos?", still passes). STT noise on the -6 dB echo profile, not a streak-length effect, as far as these samples show.
+- fdt4 r5–r6 A/B on 4g_louder_reverb: onset 143.32–145.4 ms (16k/8k), 165.0/208.44 ms (4G); all 12 scenarios ok. fdt3 stays ~40 ms faster on the louder profiles.
+- Watch: fdt3 r6 4G onset 384.54 ms (single sample; fdt3 4G otherwise 144–167 ms).
+- No code change this cycle. Outputs: docs/voice/probe-runs/cycle800_*.out
+
