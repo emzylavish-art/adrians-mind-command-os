@@ -7017,3 +7017,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Average t2 v2v is about the same: 308.0 ms default vs 321.9 ms CLK+SEQ.
 - Reading: the stronger echo removal probably also weakens the near-end onset that barge-in detection keys on. This is a hunch I haven't checked. Not ready to become the default. Next: trace s200's dt and gate decisions around the injection to see why the trigger came late.
 - Outputs: docs/voice/probe-runs/cycle796_*.out (simulated network and room).
+
+## Cycle 797: s200 repeat runs (is the 668 ms ack real?)
+
+- No code change. Repeated seed 200 (3G, accurate profile, 5% drop) 6× with CLK=1+SEQ=1 and 4× with the default. There was also one SEQ-only run.
+- The sim is **not deterministic on a fixed seed**: wall-clock pacing changes the drop and echo timeline per run. A single run on a seed is noisy, about ±2.5 dB on echo-only suppression.
+
+| variant (s200) | runs | pass | echo-only total dB mean (min–max) | ack ms mean (min–max) | t2 v2v ms mean |
+|---|---|---|---|---|---|
+| CLK+SEQ | 6 | 6/6 | 15.75 (12.99–18.07) | 181.4 (154.9–193.0) | 286.6 |
+| default | 4 | 3/4 | 9.89 (9.26–11.14) | 158.7 (141.7–188.5) | 289.0 |
+| SEQ only | 1 | 1/1 | 15.19 | 147.7 | — |
+
+- The 668 ms ack from cycle 796 did not come back in 6 repeats (the highest was 193 ms), so it reads as a rare timing outlier, not a steady regression. CLK+SEQ still acks about 20 ms later on average.
+- The default failure (rep3) was not barge-in. Turn-2 STT came back as "What is the butter like votues?" with no "lagos", which points to echo residue corrupting STT. That is a hunch: the stronger suppression may prevent it, but this isn't verified.
+- Across the 15 CLK+SEQ runs in cycles 795–797, the only failure is the cycle 796 outlier. The default has 1 failure in 9 runs at seeds 199–203/200.
+- Next: find where the extra ~20 ms of ack under CLK+SEQ comes from (dt_fast streak vs VAD onset after deeper suppression). Then consider making CLK+SEQ the hands-free default whenever the client negotiates seq.
+- Outputs: docs/voice/probe-runs/cycle797_*.out (simulated network and room).
