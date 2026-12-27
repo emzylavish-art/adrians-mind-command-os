@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cycle 853: c854 config + post-barge-in start grace (VS_VAD_BOOST_START_GRACE=1 VS_ACOUSTIC_VAD_MIN_DT_RMS=4000), traced (VS_ACOUSTIC_DT_TRACE=1 VS_ACOUSTIC_VAD_STALE_DT_MS=500 VS_VAD_BOOST_STOP_SECS=0.4 VS_VAD_BOOST_START_GRACE=1 span+quiet summaries) regression of the default-on post-barge-in VAD window (no VS_VAD_BOOST_* env set) on the original c841/c842 seeds.
+# Cycle 854: c853 config + VS_ACOUSTIC_VAD_MIN_DT_RMS=4000 floor gate, traced, on the c842 seeds (header fixed c855).
 set -u
 cd /workspace/voice-stream
 D=docs/voice/probe-runs

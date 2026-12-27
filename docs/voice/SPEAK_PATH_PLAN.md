@@ -7720,3 +7720,10 @@ Config: c853 (VS_VAD_TRACE=1, VS_ACOUSTIC_DT_TRACE=1, VS_ACOUSTIC_VAD_STALE_DT_M
 Result: 48/48 ok. v2v n=96 p50=471.6 p90=620.4 max=693.5 over1s=0. bargein p50=366.9 max=507.9. lost_t3=0, splits=0, false_bargeins=0.
 Gates: start_grace kept=20, floor-gate suppressions=0, stale-gate suppressions=0, VAD-path emits=1 (dt_n=0, not gated, real).
 Stop condition progress: 1 of 2 clean 48/48 batches with this combination. Next: repeat on fresh seeds (offsets shifted) for batch 2, then propose defaults.
+
+## Cycle 855 (20261227T201138Z)
+Config: c854 combo (stale 500, boost stop 0.4, start grace, floor 4000, traced) on fresh seeds, lane offsets 300/320/340/360 (off 3010-3720), replacing the c842 set. 4 lanes x N=12, handoff_wifi_to_3g_8k. Network simulated; CPU models real.
+Result: 47/48. v2v n=96 p50=452.5 p90=567.7 max=656.8 over1s=0. bargein p50=365.0 max=455.6. lost_t3=0, splits=0. start_grace kept=14, start aborts=51 (traced), floor/stale suppressions 0, VAD-path emits 0.
+Failure (lane D r6, seed 3816, off 3660): post_t3_false=1. A third dt_fast emit at 20:07:56 Lagos time fired during the turn-3 reply, with no user speech: dt_span max_rms=4939, strong=3/need 3 (fast_dt_min_rms=3500). The two real dt_fast barge-ins in that run peaked at 13967 and 8185. This is a new class, an echo false barge-in on the dt_fast path, and the VAD-path floor/stale gates don't cover it.
+Stop condition reset: this combo has 1 clean batch (c854) and then this 47/48. Next: survey the dt_fast span max_rms of real versus echo triggers across the c846-c855 runs to pick a safe dt_fast peak floor (between 4939 and the lowest real peak), and only then test it.
+
