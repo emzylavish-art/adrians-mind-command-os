@@ -175,21 +175,24 @@ def stt_threads() -> int:
 _COMPUTE_TYPES = ("int8", "float32", "int8_float32", "int16")
 
 
+_DEFAULT_COMPUTE_TYPE = "float32"  # cycle 834: speak-path default (was int8)
+
+
 def stt_compute_type() -> str:
-    """VS_WHISPER_COMPUTE_TYPE (default int8). Cycle 831: CTranslate2 int8 on CPU is not run-to-run
+    """VS_WHISPER_COMPUTE_TYPE (default float32 since cycle 834; int8 is the opt-out). Cycle 831: CTranslate2 int8 on CPU is not run-to-run
     deterministic (21-28/120 back-to-back text mismatches, rare byte-token runaways); float32 was 0/120
-    at ~+140 ms p50 per base.en decode. Unknown values fall back to int8."""
+    at ~+140 ms p50 per base.en decode; c832+c833 float32: 24 two-lane runs, 241 decodes, 0 garbled.
+    Unknown values fall back to the default."""
     v = os.environ.get("VS_WHISPER_COMPUTE_TYPE", "").strip().lower()
-    return v if v in _COMPUTE_TYPES else "int8"
+    return v if v in _COMPUTE_TYPES else _DEFAULT_COMPUTE_TYPE
 
 
 def load_model(name: str = "tiny.en") -> WhisperModel:
     clean = _validate_model_name(name)
     with _CACHE_LOCK:
         ct = stt_compute_type()
-        # Cycle 832: the cache key carries the compute type for non-default types only, so the
-        # long-standing "<model>" key (int8) is unchanged for existing callers and tests.
-        key = clean if ct == "int8" else f"{clean}@{ct}"
+        # Cycle 832/834: the cache key carries the compute type for non-default types only.
+        key = clean if ct == _DEFAULT_COMPUTE_TYPE else f"{clean}@{ct}"
         if key not in _CACHE:
             _CACHE[key] = WhisperModel(clean, device="cpu", compute_type=ct,
                                        cpu_threads=stt_threads(),

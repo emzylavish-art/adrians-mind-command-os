@@ -7540,3 +7540,16 @@ Simulated room and network, real CPU models (base.en). Word-run gate for short r
   - Echo-canceller stats for that case: last_lag 272 ms, 3G lag median 241 ms (range 43 to 286 ms), lag_jumps_blocked 23, level_gated 269, corr_gated 83.
   - The previous post_t3_false in this series was c825 laneA r2. That makes 2 such failures in about 80 runs since c824.
 - Next: replay the c833 laneB r5 far-end and mic streams through echo_cancel to see why the lag tracker let echo through at about 270 ms of 3G lag. Then propose float32 as the speak-path default, now that it has 24 runs with 0 garbled decodes.
+
+
+## Cycle 834 (2026-12-27, float32 becomes the STT default; the post-turn-3 echo barge-in is now the top failure)
+
+- whisper_stt.stt_compute_type() now defaults to float32 (_DEFAULT_COMPUTE_TYPE). VS_WHISPER_COMPUTE_TYPE=int8 is the opt-out, and unknown values fall back to the default. The default type keeps the plain "<model>" cache key, so preload and warmup load the same model the turns use. test_compute_type.py updated. whisper_loop suite 268 passed, Pipecat suite 98 passed, dry_construct_all.py exit 0.
+- Two-lane regression with no compute-type env set (scripts/voice/run_cycle834.sh): 11 of 12 runs ALL_OK. Voice-to-voice over 72 turns: p50 350 ms, p90 400 ms, max 438 ms, 0 over 1 s. Preload took 1388 to 1549 ms.
+- 121 decodes: wall p50 670 ms (float32 in use), at most 12 tokens, 0 garbled, 0 retries, 0 SLOW.
+- 1 failure, the same signature as c833: laneB r2, handoff_wifi_to_3g_8k, post_t3_false=1.
+  - The bot's turn-3 reply on 3G was cut by a VAD-triggered barge-in (trig=vad, id 2488), not dt_fast.
+  - The leaked audio (2.18 s) decoded to 0 segments, so the turn was empty and no reply text came from it.
+  - Echo-canceller stats for that case: last_lag 241 ms, lag_jumps_blocked 14, level_gated 72, corr_gated 34.
+- Since c824 there are now 3 post-turn-3 false barge-ins (c825, c833, c834). The last two came in consecutive cycles, both in the wifi-to-3G case and both through the VAD path. Speech-to-text failures are gone under float32 (36 runs, 0 garbled), so this echo leak is now the leading failure.
+- Next: find why the VAD barge-in path lets 3G echo (about 240 to 270 ms lag) through after turn 3. Compare the gating on the dt_fast path with the VAD path in ws_server's barge-in logic, and replay the case at fixed seed 156 several times.
