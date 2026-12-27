@@ -7251,3 +7251,23 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - Then propose that lever as a hands-free default, with a unit test.
 - Verification: see commit message. Local commit only (weekly usage 70.5% < 90%; not pushed).
 
+
+
+## Cycle 809: which accurate-profile lever gives the ~233 ms STT-final win (4g_louder_reverb, base.en)
+
+- No code change. I ran the probe with base.en, stop 0.3, fdt3 and VS_STAGE_TRACE=1, setting one lever's env at a time. The room and network were simulated; all models ran for real on the local CPU. Outputs: docs/voice/probe-runs/cycle809_*.out.
+- All runs were ok. Barge-in had 1 interrupt each time, and echo-only had 0 interrupts in every run. Turn 2 contained "Lagos" in every barge-in scenario (21/21); one transcript read "What is the better like in Lagos?".
+- Time from speech end to STT final / to client first audio, medians:
+  - none (cycle 806, n=9): 705.85 / 1016.60 ms
+  - spec120+promote only (n=6): 742.51 / 1067.00 ms. No gain.
+  - prefix only (n=6): 652.06 / 960.05 ms. About 54 ms gain.
+  - chunk=auto only (n=3): 696.36 / 975.93 ms. About the same as none.
+  - **prefix + spec120+promote (n=6): 457.74 / 754.71 ms. 0/6 over 1 s.**
+  - full accurate profile (cycle 807, n=9): 472.92 / 720.58 ms
+- Reading:
+  - The win needs prefix and spec together. The likely reason is that a spec job only gets reused or promoted against a prefix commit. With prefix off, the end-of-speech tail still decodes after the VAD stop. That mechanism is inferred from whisper_stt.py; I did not trace it.
+  - CHUNK=auto and LLM_STRIP_END add little on top.
+  - Spec alone looked slightly slower than none, which may be contention from the extra decode. Small n.
+- Candidate hands-free default: VS_WHISPER_PREFIX=1 + VS_WHISPER_SPEC_MS=120 + VS_WHISPER_SPEC_PROMOTE=1 with base.en. Cycles 775–777 flagged prefix splits hurting JFK WER with tiny.en at a 200 ms hangover. Before adopting this, check WER with base.en at the 300 ms hands-free hangover across the multi-turn probes with these three envs.
+- Verification: see commit message. Local commit only (weekly usage 70.7% < 90%; not pushed).
+
