@@ -39,3 +39,11 @@ def test_dump_records_raw_and_retry_segments(tmp_path, monkeypatch):
 def test_seg_summary_tolerates_missing_attrs():
     assert ws._seg_summary([object()]) == [{"t": "", "nsp": None, "lp": None, "cr": None}]
     assert ws._seg_summary(None) == []
+
+
+def test_dump_records_decode_stats(tmp_path, monkeypatch):
+    monkeypatch.setenv("VS_WHISPER_DUMP_DIR", str(tmp_path / "d"))
+    st = {"wall_ms": 1232.5, "proc_cpu_ms": 2400.0, "thread_cpu_ms": 30.0, "tokens": 90, "segments": 1, "py_threads": 9}
+    ws._maybe_dump_stt_input(np.zeros(160, np.float32), "", "base.en", decode_stats=st)
+    row = [json.loads(l) for l in (tmp_path / "d" / "index.jsonl").read_text().splitlines()][-1]
+    assert row["decode_stats"] == st

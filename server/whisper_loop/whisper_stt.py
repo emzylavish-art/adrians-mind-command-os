@@ -286,7 +286,8 @@ def _seg_summary(segs) -> list[dict]:
 
 
 def _maybe_dump_stt_input(audio: np.ndarray, text: str, model_name: str, segs=None, retry_segs=None,
-                          retry_text: str | None = None, decode_ms: float | None = None) -> None:
+                          retry_text: str | None = None, decode_ms: float | None = None,
+                          decode_stats: dict | None = None) -> None:
     """Opt-in debug (VS_WHISPER_DUMP_DIR): save each exact STT input buffer (float32 16 kHz .npy) + text.
 
     Off by default; never raises into the pipeline.
@@ -308,6 +309,8 @@ def _maybe_dump_stt_input(audio: np.ndarray, text: str, model_name: str, segs=No
                 row["raw"] = _seg_summary(segs)
             if decode_ms is not None:
                 row["decode_ms"] = decode_ms
+            if decode_stats:
+                row["decode_stats"] = decode_stats
             if retry_segs is not None:
                 row["retry_raw"] = _seg_summary(retry_segs)
                 row["retry_text"] = retry_text
@@ -555,6 +558,10 @@ class FasterWhisperSTT(FrameProcessor):
         secs = len(audio) / 16000.0
         logger.debug(f"VS-STT decode#{n} start audio={secs:.2f}s model={self.model_name}")
         _t = time.perf_counter()
+        # Cycle 830: process/thread CPU vs wall + token count, to tell a starved decode from one
+        # that computes more (garbled live decodes run ~2x wall while replaying clean offline).
+        _cpu0, _thr0 = time.process_time(), time.thread_time()
+        _nthreads = threading.active_count()
         segs, _ = model.transcribe(
             audio, language="en", beam_size=1, vad_filter=False, condition_on_previous_text=False,
             **extra)
@@ -562,13 +569,21 @@ class FasterWhisperSTT(FrameProcessor):
         self._last_word_run = False
         text = self._filter_segments(seg_list)
         ms = (time.perf_counter() - _t) * 1000.0
+        self.last_decode_stats = _st = {
+            "wall_ms": round(ms, 1),
+            "proc_cpu_ms": round((time.process_time() - _cpu0) * 1000.0, 1),
+            "thread_cpu_ms": round((time.thread_time() - _thr0) * 1000.0, 1),
+            "tokens": sum(len(getattr(x, "tokens", None) or []) for x in seg_list),
+            "segments": len(seg_list),
+            "py_threads": _nthreads,
+        }
         self.last_decode_ms = round(ms, 1)
         self.max_decode_ms = round(max(getattr(self, "max_decode_ms", 0.0), ms), 1)
         if ms > _slow_decode_ms():
             self.slow_decodes = getattr(self, "slow_decodes", 0) + 1
-            logger.warning(f"VS-STT decode#{n} SLOW {ms:.0f}ms audio={secs:.2f}s text_len={len(text)}")
+            logger.warning(f"VS-STT decode#{n} SLOW {ms:.0f}ms audio={secs:.2f}s text_len={len(text)} stats={_st}")
         else:
-            logger.debug(f"VS-STT decode#{n} end {ms:.0f}ms text_len={len(text)}")
+            logger.debug(f"VS-STT decode#{n} end {ms:.0f}ms text_len={len(text)} stats={_st}")
         first_text, retry_list = text, None
         if (
             not text
@@ -589,7 +604,8 @@ class FasterWhisperSTT(FrameProcessor):
             logger.warning(f"VS-STT decode#{n} all segments gated: raw={_seg_summary(seg_list)}"
                            + (f" retry_raw={_seg_summary(retry_list)}" if retry_list is not None else ""))
         _maybe_dump_stt_input(audio, first_text, self.model_name, segs=seg_list, retry_segs=retry_list,
-                              retry_text=text if retry_list is not None else None, decode_ms=self.last_decode_ms)
+                              retry_text=text if retry_list is not None else None, decode_ms=self.last_decode_ms,
+                              decode_stats=getattr(self, "last_decode_stats", None))
         return text
 
     def window_for(self, audio: np.ndarray) -> int | None:

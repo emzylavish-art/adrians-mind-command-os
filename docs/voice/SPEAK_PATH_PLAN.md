@@ -7495,3 +7495,13 @@ Simulated room and network, real CPU models (base.en). Word-run gate for short r
 - The probe runs in one process (nproc 8). The logs show no second decode in the same process during the bad decodes (prefix and spec are off in this profile, prefix_jobs=0).
 - Ruled out so far: the audio itself, the gate thresholds, in-process LLM and TTS threads (c828), and overlap on the shared model or across processes (c829). The slowness (about 2x) suggests something in-process takes CPU from the decode during the bad turns. Still open: the echo canceller or VAD (onnx) at that moment, and the post-barge-in state (c828's bad decode came 1.6 s after a dt_fast cut).
 - Next: add a per-decode CPU-time vs wall-time measurement (thread_time vs perf_counter) and a sample of active threads at decode start, to see whether the bad decode is starved or is computing more.
+
+
+## Cycle 830 (2026-12-27, a garbled decode computes more; it is not starved)
+
+- _transcribe now records per-decode stats: wall_ms, proc_cpu_ms (whole process), thread_cpu_ms (calling thread), tokens, segments and py_threads. They go into the decode debug/SLOW log line and into the dump index as decode_stats. 1 new test (test_stt_dump.py). whisper_loop suite: 266 passed.
+- Two-lane regression (scripts/voice/run_cycle830.sh): 12 of 12 runs ALL_OK. Voice-to-voice over 72 turns: p50 384 ms, p90 453 ms, max 505 ms, 0 over 1 s.
+- 120 decodes with stats. Medians: wall 556 ms, process CPU 1655 ms, calling-thread CPU 4 ms, 9 tokens.
+- One garbled decode caught again: laneA r1, stt_0005, 3.14 s of audio, raw compression_ratio 25.4. Its stats: wall 1422 ms, process CPU 3052 ms, 224 tokens against 9 normally. The retry recovered it, so the run passed.
+- Conclusion: the slow decodes are not CPU starvation. The greedy decoder diverged into a run of byte tokens (U+FFFD) and kept generating until the length limit, which is why the decode takes 2 to 3x as long. The other slow decodes in the top 5 (723 to 828 ms) were normal 9-token outputs with somewhat higher CPU. The divergence on audio that replays cleanly offline is still unexplained.
+- Proposed mitigation for next cycle: cap max_new_tokens in proportion to the audio length (opt-in env, for example about 10 tokens per second plus 10). A runaway decode would then stop after about 40 tokens instead of 224, and the compression gate plus retry would recover the turn about 0.8 s sooner. First check that the cap truncates none of the 120 clean c830 buffers.
