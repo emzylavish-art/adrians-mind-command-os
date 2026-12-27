@@ -7333,3 +7333,11 @@ Simulated room and network, real CPU models (base.en). Prefix+spec on (SPEC_MS=1
     1 t2_stt='What is a better like in Legas?'
     10 t2_stt='What is the weather like in Lagos?'
 - Conclusion: 600 ms keeps most of the latency win but misses the t2 WER ≤ 0.09 target. Next: try 800–900 ms. Defaults unchanged.
+
+## Cycle 814 (20261227T074041Z)
+Simulated room and network, real CPU models (base.en). Prefix+spec on (SPEC_MS=120, PROMOTE=1) with VS_WHISPER_MIN_PREFIX_MS=850.
+- 4g_louder_reverb acoustic turn-2, 2 runs (n=6), from speech end: STT final 383/395/437/447/523/530 ms; first audio 605/667/672/720/804/870 ms. Median first audio about 696 ms, 0/6 over 1 s, and all 6 transcripts exact.
+- WER, all ALL_OK=True: t2 mean 0.107 (10/12 exact; misses "What is a waterliking lead us?", "What is the better light in the gas?"), t3 0.240.
+- Sweep so far, t2 exact-match count out of 12: 600 ms 10/12, 850 ms 10/12, 1200 ms 10/12, plain base.en 8/12. Mean WER moves (0.071–0.107) only with how bad the two misses are. That makes the gap between settings noise at n=12. The 0.09 WER target can't tell them apart.
+- Latency is not noise: 600 and 850 ms give first audio at about 700–820 ms vs about 990 ms at 1200 ms and plain.
+- Next: run multiturn_3g and handoff_ambient about 6 times each, plain vs 850 ms, so the WER comparison has n≥36 before the "accurate" profile changes. Defaults unchanged.
