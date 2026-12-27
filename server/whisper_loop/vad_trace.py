@@ -1,0 +1,98 @@
+"""Cycle 840: opt-in Silero VAD trace (VS_VAD_TRACE=1).
+
+Wraps a VAD analyzer class so every analysis window records (wall time, confidence, volume).
+On each SPEAKING->QUIET stop it logs the last windows, and on each STOPPING->SPEAKING recovery
+it logs how close the stop came (stopping count vs frames needed), whether confidence or volume
+caused the dip, and the largest wall-clock gap between windows (frame starvation under load).
+Log only; no behaviour change.
+"""
+
+from __future__ import annotations
+
+import collections
+import time
+
+import numpy as np
+
+from loguru import logger
+
+TRACE_LEN = 40
+QUIET_EVERY = 31  # about 1 s of 32 ms windows
+
+
+def _fmt(rows) -> str:
+    return " ".join(f"{c:.2f}/{v:.2f}" for _, c, v in rows)
+
+
+def summarize(rows, conf_thr: float, vol_thr: float) -> dict:
+    """Pure helper (unit-tested): cause counts and max window gap for a trace slice."""
+    low_c = sum(1 for _, c, _v in rows if c < conf_thr)
+    low_v = sum(1 for _, c, v in rows if c >= conf_thr and v < vol_thr)
+    gaps = [(b[0] - a[0]) * 1000.0 for a, b in zip(rows, rows[1:])]
+    return {"n": len(rows), "low_conf": low_c, "low_vol_only": low_v, "gap_max_ms": round(max(gaps), 1) if gaps else 0.0}
+
+
+def traced(base):
+    class TracedVAD(base):  # type: ignore[misc, valid-type]
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            self.vs_trace = collections.deque(maxlen=TRACE_LEN)
+            self.vs_last_conf = 0.0
+            self.vs_near_miss_max = 0
+            self.vs_stops = 0
+            self.vs_win = 0
+
+        def voice_confidence(self, buffer) -> float:
+            c = super().voice_confidence(buffer)
+            try:
+                self.vs_last_conf = float(np.asarray(c, dtype=float).reshape(-1)[0])
+            except Exception:  # noqa: BLE001
+                self.vs_last_conf = float("nan")
+            return c
+
+        def _get_smoothed_volume(self, audio: bytes) -> float:
+            v = super()._get_smoothed_volume(audio)
+            try:
+                fv = float(np.asarray(v, dtype=float).reshape(-1)[0])
+            except Exception:  # noqa: BLE001
+                fv = float("nan")
+            self.vs_trace.append((time.perf_counter(), self.vs_last_conf, fv))
+            self.vs_win += 1
+            return v
+
+        def _run_analyzer(self, buffer: bytes):
+            from pipecat.audio.vad.vad_analyzer import VADState
+
+            before = self._vad_state
+            stop_cnt = getattr(self, "_vad_stopping_count", 0)
+            n0 = len(self.vs_trace)
+            w0 = self.vs_win
+            st = super()._run_analyzer(buffer)
+            need = getattr(self, "_vad_stop_frames", 0)
+            p = self._params
+            if before in (VADState.SPEAKING, VADState.STOPPING) and st == VADState.QUIET:
+                self.vs_stops += 1
+                rows = list(self.vs_trace)[-max(need + 6, 12):]
+                s = summarize(rows[-need:] if need else rows, p.confidence, p.min_volume)
+                logger.debug(f"VS-VADTRACE stop#{self.vs_stops} need={need} cause={s} trace(conf/vol)={_fmt(rows)}")
+            elif before == VADState.STOPPING and st == VADState.SPEAKING and stop_cnt > 0:
+                self.vs_near_miss_max = max(self.vs_near_miss_max, stop_cnt)
+                rows = list(self.vs_trace)[-(stop_cnt + 2):]
+                s = summarize(rows, p.confidence, p.min_volume)
+                logger.debug(f"VS-VADTRACE recover stopping={stop_cnt}/{need} near_miss_max={self.vs_near_miss_max} cause={s} new_windows={len(self.vs_trace) - n0}")
+            # Cycle 840: while QUIET, summarize every QUIET_EVERY windows so a lost turn shows
+            # whether Silero got frames at all and how high confidence/volume reached.
+            if st == VADState.QUIET:
+                self.vs_quiet_n = getattr(self, "vs_quiet_n", 0) + (self.vs_win - w0)
+                if self.vs_quiet_n >= QUIET_EVERY:
+                    rows = list(self.vs_trace)[-QUIET_EVERY:]
+                    mc = max((c for _, c, _v in rows), default=0.0)
+                    mv = max((v for _, _c, v in rows), default=0.0)
+                    logger.debug(f"VS-VADTRACE quiet windows={self.vs_quiet_n} max_conf={mc:.2f} max_vol={mv:.2f} span_ms={(rows[-1][0] - rows[0][0]) * 1000.0 if rows else 0:.0f}")
+                    self.vs_quiet_n = 0
+            else:
+                self.vs_quiet_n = 0
+            return st
+
+    TracedVAD.__name__ = f"Traced{base.__name__}"
+    return TracedVAD

@@ -451,7 +451,11 @@ def make_vad() -> FrameProcessor | None:
     if min_vol is not None:  # opt-in: smoothed volume floor (pipecat default 0.6; 0.4 avoids 160ms ramp lag after AEC mute)
         kw["min_volume"] = min_vol
     try:
-        proc = VADProcessor(vad_analyzer=SileroVADAnalyzer(params=VADParams(**kw)))
+        _cls = SileroVADAnalyzer
+        if setting("VS_VAD_TRACE").strip() == "1":  # cycle 840: opt-in conf/vol trace on VAD stops
+            from vad_trace import traced
+            _cls = traced(SileroVADAnalyzer)
+        proc = VADProcessor(vad_analyzer=_cls(params=VADParams(**kw)))
         FALLBACKS.pop("vad", None)
         return proc
     except Exception as e:  # noqa: BLE001

@@ -7601,3 +7601,14 @@ Probe instrumentation: the handoff/acoustic probe now reports t3_ul_max_drop_run
 - Across all 24 load runs: turn-3 max simulated drop run 40 ms (p50 20 ms), max send gap 80.7 ms (p50 78.9 ms). Both are far below the 300 ms Silero stop_secs, so the c838 hunch (a 3G uplink drop burst split turn 3) is not supported. The split is not reproducible from the seed; it looks load and timing dependent on the server side. Unverified.
 - The one failure (lane C r5, seed 8206) is an STT mishear ("And so might all America."), not latency (turn-3 v2v 168 ms).
 - Next: log the VAD speech-probability trace around each VAD stop on the server, so a future split shows whether Silero saw a real dip in confidence or was starved of frames under CPU load.
+
+## Cycle 840 (2026-12-27, 4:25 PM Lagos time)
+
+New opt-in Silero VAD trace (VS_VAD_TRACE=1, server/whisper_loop/vad_trace.py, wired in loop.make_vad; log only, default off). It logs confidence/volume for the windows before each VAD stop, each STOPPING->SPEAKING recovery (how close it came to ending the turn, and why), and a once-per-second summary while QUIET. Tests: server/whisper_loop/test_vad_trace.py, 3 passed.
+
+Run (scripts/voice/run_cycle840.sh): wifi-to-3G alone, 4 lanes x 6, fresh seeds (offsets 1110-1460), trace on. 23 of 24 ok. v2v over 47 turns p50 434.8 ms, max 726.0 ms, 0 over 1 s. Barge-in p50 270.6 ms, max 451.7 ms. 0 false barge-ins. Network simulated, CPU models real.
+
+- 71 VAD stops, all ending on low confidence (Silero conf fell below 0.7; volume never the only cause). Largest gap between analysis windows at a stop: 81.8 ms, so no frame starvation near the 300 ms stop window.
+- 14 near-miss recoveries: 9 at 1/9 windows, 2 at 2/9, 2 at 3/9, 1 at 7/9 (lane D r4, 7 low-confidence windows, gap 62 ms). No split turns this run.
+- The failure (lane A r2, seed 1276) lost turn 3 again. Measured pattern across all 4 lost-turn-3 runs so far (c837 B r1, B r3, C r5 and c840 A r2): Silero fired only 2 speech starts, never a 3rd, while both acoustic barge-ins (trig=dt_fast) fired normally. Passing runs show 3 starts. So the loss is the VAD never starting on turn 3 after acoustic barge-in #2, not STT.
+- Added the QUIET summary after the run, so the next lost turn will show whether Silero got frames after barge-in #2 and how high confidence reached.
