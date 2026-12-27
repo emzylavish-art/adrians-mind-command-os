@@ -594,6 +594,10 @@ class FasterWhisperSTT(FrameProcessor):
             "tokens": sum(len(getattr(x, "tokens", None) or []) for x in seg_list),
             "segments": len(seg_list),
             "py_threads": _nthreads,
+            # cycle 868: decoder confidence, to test whether post-turn-3 echo turns decode with low confidence
+            "min_logprob": round(min((float(getattr(x, "avg_logprob", 0.0)) for x in seg_list), default=0.0), 3),
+            "max_nospeech": round(max((float(getattr(x, "no_speech_prob", 0.0)) for x in seg_list), default=0.0), 3),
+            "max_cratio": round(max((float(getattr(x, "compression_ratio", 0.0)) for x in seg_list), default=0.0), 2),
         }
         self.last_decode_ms = round(ms, 1)
         self.max_decode_ms = round(max(getattr(self, "max_decode_ms", 0.0), ms), 1)
