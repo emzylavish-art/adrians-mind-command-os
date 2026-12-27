@@ -7351,3 +7351,13 @@ Simulated room and network, real CPU models (base.en). Prefix+spec on (SPEC_MS=1
 - First attempt this cycle used system python3 (no websockets module) and failed before running; rerun with server/pipecat/.venv/bin/python. The runner now pins that interpreter.
 - Next: 4 more plain base.en runs each (n=36) so both arms match, then decide on the "accurate" profile. Defaults unchanged.
 
+
+## Cycle 816 (20261227T081652Z)
+Simulated room and network, real CPU models (base.en). Plain base.en (no prefix/spec), 4 more runs (r3..r6) each of multiturn_3g and handoff_ambient (scripts/voice/run_cycle816.sh). multiturn_3g 4/4 ALL_OK=True. handoff_ambient 2/4 ALL_OK=True: r4 and r5 each failed handoff_wifi_to_3g_8k__back_to_back_3turn.
+- r4: the scenario produced no turns at all (t2_stt=None, t3_stt=None, drops dl:0/ul:0, ec frames 1400, all gates 0). Looks like no audio got through the pipeline on that run, not an STT miss.
+- r5: turn 2 transcript was garbage ']),dL579Balt' (WER 1.00) under 3G loss (drops dl:12/ul:48); turn 3 fine.
+- Pooled plain (cycles 811+816, 12 files): t2 n=35 WER 0.090, 27/35 exact (77%), max 1.00; t3 n=29 WER 0.186.
+- 850 ms prefix+spec (cycles 814+815, 12 files): t2 n=36 WER 0.095, 30/36 exact (83%), max 0.71; t3 n=30 WER 0.180.
+- Decision under the cycle-814 stop rule (equal or higher exact rate AND no worse mean WER): exact rate is higher, mean WER is 0.005 worse, so the rule is not met. That gap is well inside noise, so the two arms are effectively tied on accuracy while 850 ms is about 700 ms vs about 990 ms to first audio. Defaults unchanged for now.
+- New defect: the plain arm's handoff_wifi_to_3g failures (dead run, garbage transcript) are in the speak path itself and matter more than the profile choice. Next: reproduce handoff_wifi_to_3g alone and find out why r4 carried no audio and why r5 decoded garbage.
+
