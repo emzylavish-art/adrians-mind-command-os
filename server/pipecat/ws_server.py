@@ -1275,6 +1275,12 @@ HANDS_FREE_ECHO_DEFAULTS: Mapping[str, str] = MappingProxyType({
     "VS_ACOUSTIC_FAST_DT_FRAMES": "3",  # cycle 799: 4 -> 3, ~34 ms faster ack, no false barge-ins in probes
     "VS_ACOUSTIC_FAST_DT_MIN_RMS": "3500",
     "VS_VAD_STOP_SECS": "0.3",
+    # cycle 860: c852-c857 barge-in combo promoted to hands-free defaults (2 consecutive fresh-seed 48/48 batches, c856/c857)
+    "VS_VAD_BOOST_STOP_SECS": "0.4",
+    "VS_VAD_BOOST_START_GRACE": "1",
+    "VS_ACOUSTIC_VAD_MIN_DT_RMS": "4000",
+    "VS_ACOUSTIC_VAD_STALE_DT_MS": "500",
+    "VS_ACOUSTIC_FAST_DT_PEAK_MIN": "5400",
 })
 
 
