@@ -248,6 +248,31 @@ def _looks_garbled(text: str) -> bool:
     return ok / len(t) < 0.8
 
 
+def _repeat_run_min() -> int:
+    """VS_WHISPER_REPEAT_RUN (default 5; 0 = off): consecutive identical words that mark a decode loop."""
+    try:
+        return max(0, int(os.environ.get("VS_WHISPER_REPEAT_RUN", "") or 5))
+    except ValueError:
+        return 5
+
+
+def _has_word_run(text: str) -> bool:
+    """Cycle 826: True for a short-loop decode like 'and you you you you you' (seen on 3G handoff turn 2).
+    Short text keeps compression_ratio under the gate, so this catches what the ratio misses:
+    >= VS_WHISPER_REPEAT_RUN identical words in a row that make up at least half the words."""
+    n = _repeat_run_min()
+    if n <= 0:
+        return False
+    words = [w for w in re.sub(r"[^a-z0-9' ]+", " ", (text or "").lower()).split() if w]
+    if len(words) < n:
+        return False
+    best = run = 1
+    for a, b in zip(words, words[1:]):
+        run = run + 1 if a == b else 1
+        best = max(best, run)
+    return best >= n and best * 2 >= len(words)
+
+
 def _maybe_dump_stt_input(audio: np.ndarray, text: str, model_name: str) -> None:
     """Opt-in debug (VS_WHISPER_DUMP_DIR): save each exact STT input buffer (float32 16 kHz .npy) + text.
 
@@ -457,6 +482,11 @@ class FasterWhisperSTT(FrameProcessor):
                 # Cycle 817: drop non-linguistic decodes (e.g. ']),dL579Balt' seen once on handoff 3G)
                 self.garbled_segments = getattr(self, "garbled_segments", 0) + 1
                 continue
+            if _has_word_run(txt):
+                self.word_run_segments = getattr(self, "word_run_segments", 0) + 1
+                self._last_word_run = True
+                logger.debug(f"VS-STT word-run gate dropped text={txt[:80]!r}")
+                continue
             kept.append(txt)
             if sum(len(k) for k in kept) >= _MAX_TEXT_CHARS:
                 break
@@ -508,6 +538,7 @@ class FasterWhisperSTT(FrameProcessor):
             audio, language="en", beam_size=1, vad_filter=False, condition_on_previous_text=False,
             **extra)
         seg_list = list(segs)
+        self._last_word_run = False
         text = self._filter_segments(seg_list)
         ms = (time.perf_counter() - _t) * 1000.0
         self.last_decode_ms = round(ms, 1)
@@ -522,7 +553,7 @@ class FasterWhisperSTT(FrameProcessor):
             not text
             and self.temperature == 0.0
             and self.max_compression_ratio is not None
-            and self._has_speech_repetition_loop(seg_list)
+            and (self._has_speech_repetition_loop(seg_list) or self._last_word_run)
         ):
             self.repetition_retries += 1
             retry_extra = {**extra, "temperature": 0.2, "repetition_penalty": 1.1}
@@ -530,6 +561,7 @@ class FasterWhisperSTT(FrameProcessor):
                 audio, language="en", beam_size=1, vad_filter=False, condition_on_previous_text=False,
                 **retry_extra)
             text = self._filter_segments(list(retry_segs))
+            logger.debug(f"VS-STT decode#{n} repetition retry text_len={len(text)}")
         return text
 
     def window_for(self, audio: np.ndarray) -> int | None:

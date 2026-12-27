@@ -7450,3 +7450,13 @@ Simulated room and network, real CPU models (base.en). Chased the cycle 824 lane
 - Running handoff failure tally since cycle 824: 4/24 runs, 4 different signatures, none latency.
 - Next: keep the trace on; target the repeated-token hallucination (a repetition gate in whisper_stt alongside the cycle 817 garbled gate), then the post-t3 echo leak.
 
+
+## Cycle 826 (20261227T112100Z)
+Simulated room and network, real CPU models (base.en). Word-run gate for short repetition-loop decodes (cycle 825 A r3 turn 2 "and you you you you you").
+- Short text keeps compression_ratio under the existing gate, so the loop passed through. New _has_word_run in server/whisper_loop/whisper_stt.py: drops a segment with >= VS_WHISPER_REPEAT_RUN (default 5, 0 = off) identical words in a row that are at least half its words, logs "VS-STT word-run gate dropped", and when that empties the turn, it reuses the existing repetition retry (temperature 0.2, repetition_penalty 1.1; logs "repetition retry"). Keeps "no no no no" and long text with a "very very..." run.
+- Tests: server/whisper_loop/test_word_run_gate.py (4 tests, including retry wiring with a fake model). whisper_loop suite 263 passed (one unrelated test failed once in the first run, then 263/263 on two reruns; not identified), pipecat 98 passed.
+- Regression (scripts/voice/run_cycle826.sh, two profile-only shared_box lanes): 11 of 12 runs ALL_OK; v2v n=70 p50 358, p90 439, max 513 ms, 0 over 1 s; 0/117 slow LLM turns. The gate did not fire (no loop decode occurred), so its benefit on real audio is not yet measured.
+- 1 failure, new signature: B r3 ambient_bursts_reverb_16k acoustic_bargein: turn-1 decode (2.50 s) returned empty (text_len 0, not the word-run gate), so no reply and no barge-in.
+- Handoff/ambient failure tally since cycle 824: 5/36 runs, 5 different signatures, none latency.
+- Next: dump STT inputs (VS_WHISPER_DUMP_DIR) on the two-lane runs to capture the empty/looping decodes as replayable audio, then tune against the dumps instead of waiting for reruns.
+
