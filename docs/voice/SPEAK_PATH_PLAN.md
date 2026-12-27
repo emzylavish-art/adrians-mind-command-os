@@ -7471,3 +7471,16 @@ Simulated room and network, real CPU models (base.en). Word-run gate for short r
 - Fix for visibility: when every segment is gated, _transcribe now logs a warning with the raw segments (text, no_speech_prob, avg_logprob, compression_ratio) plus the retry's raw segments. The dump index also records raw, retry_raw, retry_text and decode_ms, so the next empty turn shows which gate dropped which text. Tests: test_stt_dump.py, +2 tests.
 - Flaky test identified: test_local_llm.py::test_cycle715_local_llm_bounds_generated_text_and_isolates_stream_close_error failed once (264 of 265), then passed on 2 full reruns and alone.
 - Next: rerun the lanes with the new raw logging until an empty turn recurs, then read which gate fired and on what text.
+
+
+## Cycle 828 (2026-12-27, raw-segment logging catches a garbled live decode)
+
+- Two-lane regression with cycle 827's raw-segment logging (scripts/voice/run_cycle828.sh): 12 of 12 runs ALL_OK. Voice-to-voice over 72 turns: p50 390 ms, p90 435 ms, max 524 ms, 0 over 1 s. 0 SLOW STT decodes.
+- The new logging caught one live decode where every segment was gated: laneA r3, handoff_3g_to_wifi_8k, turn 2 (3.06 s of audio, stt_0005.npy).
+  - Raw first decode: replacement characters (U+FFFD, invalid UTF-8 byte tokens) plus fragments "very" and "whee-". avg_logprob -0.06 (very confident), compression_ratio 25.3, no_speech_prob 0.081. It took 1232 ms, against ~520 ms normally.
+  - The compression-ratio gate dropped it. The temperature-0.2 retry returned "What is the weather like in Lagos?" (cr 0.85), so the turn recovered: stt_ms 1969, v2v 370 ms.
+  - The decode started 1.6 s after an acoustic barge-in (dt_fast) cut the turn-1 reply.
+- Offline replay of that buffer through the real _transcribe with the live STT env: the correct text in 10 of 10 runs. This is the same pattern as the cycle 827 empty turn. Clean audio, but the live process sometimes produces a garbled, slow, high-confidence decode.
+- Hypothesis tested and not supported: in-process llama.cpp and Piper threads beside the decode. scripts/voice/stt_concurrency_stress.py decoded both captured buffers 30 times solo, then 30 times while LLM generation (311 tokens) and Piper synthesis (320 chunks) looped in threads of the same process. 0 garbled or empty in both modes; p50 514 ms solo, 562 ms concurrent.
+- Open hypotheses for next cycles: two overlapping transcribe calls on the shared WhisperModel in one process (a prefix or speculative decode, or a decode left over from the cut turn), or cross-process CPU contention.
+- In both cycle 827 and cycle 828, laneB had a decode running at the same moment in the other process. Cross-process contention would explain the slowness but not the garbage.
