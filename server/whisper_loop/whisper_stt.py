@@ -13,6 +13,8 @@ from collections.abc import Mapping
 import math
 import os
 import re
+
+from loguru import logger
 import sys
 import threading
 import time
@@ -221,6 +223,14 @@ _DUMP_SEQ = [0]
 
 _GARBLE_BAD = re.compile(r"[\[\]{}<>\\|=_^~`]")
 _GARBLE_MIXED = re.compile(r"[A-Za-z]+\d{2,}[A-Za-z]+|\d+[A-Za-z]+\d+")
+
+
+def _slow_decode_ms() -> float:
+    """VS_WHISPER_SLOW_DECODE_MS (default 3000): a decode longer than this logs a warning."""
+    try:
+        return float(os.environ.get("VS_WHISPER_SLOW_DECODE_MS", "") or 3000.0)
+    except ValueError:
+        return 3000.0
 
 
 def _looks_garbled(text: str) -> bool:
@@ -489,11 +499,24 @@ class FasterWhisperSTT(FrameProcessor):
         if self.temperature is not None:
             extra["temperature"] = self.temperature
         model = load_model(self.model_name)
+        # Cycle 818 decode watchdog: log start/end of every decode so a stalled turn shows where it hangs.
+        n = self.decode_count = getattr(self, "decode_count", 0) + 1
+        secs = len(audio) / 16000.0
+        logger.debug(f"VS-STT decode#{n} start audio={secs:.2f}s model={self.model_name}")
+        _t = time.perf_counter()
         segs, _ = model.transcribe(
             audio, language="en", beam_size=1, vad_filter=False, condition_on_previous_text=False,
             **extra)
         seg_list = list(segs)
         text = self._filter_segments(seg_list)
+        ms = (time.perf_counter() - _t) * 1000.0
+        self.last_decode_ms = round(ms, 1)
+        self.max_decode_ms = round(max(getattr(self, "max_decode_ms", 0.0), ms), 1)
+        if ms > _slow_decode_ms():
+            self.slow_decodes = getattr(self, "slow_decodes", 0) + 1
+            logger.warning(f"VS-STT decode#{n} SLOW {ms:.0f}ms audio={secs:.2f}s text_len={len(text)}")
+        else:
+            logger.debug(f"VS-STT decode#{n} end {ms:.0f}ms text_len={len(text)}")
         _maybe_dump_stt_input(audio, text, self.model_name)
         if (
             not text
@@ -803,8 +826,9 @@ class FasterWhisperSTT(FrameProcessor):
                         self.spec_hits += 1
                     except asyncio.CancelledError:
                         pass
-                    except Exception:
+                    except Exception as e:
                         self.errors += 1
+                        logger.warning(f"VS-STT turn decode error: {e!r}")
                 elif tail and (not jobs or self._has_speech(tail)):
                     try:
                         tail_res = await asyncio.to_thread(self._transcribe, to_16k(tail, self._rate))
@@ -812,8 +836,9 @@ class FasterWhisperSTT(FrameProcessor):
                             parts.append(tail_res)
                     except asyncio.CancelledError:
                         pass
-                    except Exception:
+                    except Exception as e:
                         self.errors += 1
+                        logger.warning(f"VS-STT turn decode error: {e!r}")
                 t2 = time.perf_counter()
                 self.last_split = {"prefix_jobs": len(jobs), "prefix_wait_ms": round(max(0.0, (t1 - t0) * 1000.0), 1),
                                    "tail_stt_ms": round(max(0.0, (t2 - t1) * 1000.0), 1),
@@ -829,6 +854,10 @@ class FasterWhisperSTT(FrameProcessor):
                 text = join_parts([p for p in parts if p])
                 if len(text) > _MAX_TEXT_CHARS:
                     text = text[:_MAX_TEXT_CHARS].rstrip()
+                if not text:
+                    self.empty_turns = getattr(self, "empty_turns", 0) + 1
+                    logger.warning(f"VS-STT turn produced no text (parts={len(parts)} prefix_jobs={len(jobs)} "
+                                   f"spec_used={used_spec} tail_ms={self.last_split['tail_audio_used_ms']} errors={self.errors})")
                 if text:
                     ts = datetime.now(timezone.utc).isoformat()
                     tf = TranscriptionFrame(text=text, user_id=self.user_id, timestamp=ts)
