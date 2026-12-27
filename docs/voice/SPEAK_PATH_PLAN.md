@@ -7420,3 +7420,13 @@ Simulated room and network, real CPU models (base.en). shared_box thread-cap pro
 - Added stage mark llm_lock (after the model lock is taken) so the next run splits lock wait from eval.
 - Next: rerun two lanes with llm_lock marks; if it is eval, test llama.cpp n_threads_batch / smaller batch or a per-process LLM thread pin; if it is lock wait, find what holds the lock (cancelled generation still streaming).
 
+
+## Cycle 823 (20261227T102800Z)
+Simulated room and network, real CPU models (base.en). Two shared_box lanes again, now with the llm_lock stage mark, then the same with OMP_WAIT_POLICY=PASSIVE.
+- Rerun of cycle 822 (scripts/voice/run_cycle823.sh, 6 runs per lane): 7 of 12 runs ALL_OK; v2v n=72 p50 339, p90 518, max 9691 ms, 5 over 1 s. scripts/voice/stage_split.py over 117 LLM turns: 9 had time-to-first-token over 1 s (1436, 8238–9930 ms). In every one the model-lock wait was 0–5 ms and the time was all llama.cpp eval (llm_lock -> first token). Normal turns: eval p50 65, max 980 ms.
+- Hypothesis: llama.cpp's vendored libgomp (llama_cpp_python.libs/libgomp) spin-waits, and two processes spinning starve each other.
+- Test (scripts/voice/run_cycle823b.sh, identical but OMP_WAIT_POLICY=PASSIVE, 6 runs per lane): 12 of 12 runs ALL_OK (48/48 cases). v2v n=72 p50 386, p90 459, max 543 ms, 0 over 1 s. 120 LLM turns, 0 with time-to-first-token over 1 s; eval p50 89, max 263 ms. 1-min load average 1.4–2.6 (vs 2.0–5.5 in the rerun).
+- Cost: about 47 ms median v2v. Gain: max 9691 -> 543 ms.
+- Change: loop_profile now sets OMP_WAIT_POLICY=PASSIVE (setdefault, explicit env wins) at import when VS_WHISPER_LOOP_PROFILE=shared_box. Tests: test_process_env.py. Suite 259 passed. The measured run set the variable in the shell; the profile path itself is not yet measured end to end.
+- Next: rerun two lanes with only VS_WHISPER_LOOP_PROFILE=shared_box to confirm the import-time path; then check whether PASSIVE alone (default threads) is enough, and decide the default for multi-pipeline boxes.
+

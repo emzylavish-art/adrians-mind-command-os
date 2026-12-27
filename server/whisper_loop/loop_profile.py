@@ -41,6 +41,25 @@ PROFILES: Mapping[str, Mapping[str, str]] = MappingProxyType(
 )
 
 
+# Cycle 823: OpenMP spin-wait between two pipelines on one box caused 8-10 s llama.cpp prompt-eval
+# stalls (9/117 LLM turns, lock wait ~0 ms). OMP_WAIT_POLICY=PASSIVE removed them (0/120, max eval 263 ms).
+# libgomp reads this once at load, so it is set here at import time, before llama_cpp/ctranslate2 load;
+# an explicit OMP_WAIT_POLICY in the environment still wins.
+PROCESS_ENV: Mapping[str, Mapping[str, str]] = MappingProxyType(
+    {"shared_box": MappingProxyType({"OMP_WAIT_POLICY": "PASSIVE"})}
+)
+
+
+def apply_process_env() -> None:
+    raw = os.environ.get("VS_WHISPER_LOOP_PROFILE")
+    prof = raw.strip().lower() if isinstance(raw, str) else ""
+    for k, v in PROCESS_ENV.get(prof, {}).items():
+        os.environ.setdefault(k, v)
+
+
+apply_process_env()
+
+
 def _has_control_chars(s: str) -> bool:
     return any(ord(ch) < 32 or ord(ch) == 127 for ch in s)
 
