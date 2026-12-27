@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: apply-uploaded-patches-${{ github.ref}}
+  group: apply-uploaded-patches-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -27,7 +27,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: feat/chat-locked-visual-upgrade
-          token: ${{ secrets.github_token}}
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Pull verified patches from Google Drive
         run: |
@@ -79,7 +79,7 @@ jobs:
 
       - name: Ensure Draft PR exists
         env:
-          GH_TOKEN: ${{ secrets.github_token}}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           existing=$(gh pr list --head feat/chat-locked-visual-upgrade --json number -q '.[0].number' || true)
@@ -90,5 +90,5 @@ jobs:
               --base main \
               --head feat/chat-locked-visual-upgrade
           else
-            echo "Draft PR#$existing already exists"
+            echo "Draft PR #$existing already exists"
           fi
