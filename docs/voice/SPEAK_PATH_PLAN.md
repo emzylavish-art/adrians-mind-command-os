@@ -7460,3 +7460,14 @@ Simulated room and network, real CPU models (base.en). Word-run gate for short r
 - Handoff/ambient failure tally since cycle 824: 5/36 runs, 5 different signatures, none latency.
 - Next: dump STT inputs (VS_WHISPER_DUMP_DIR) on the two-lane runs to capture the empty/looping decodes as replayable audio, then tune against the dumps instead of waiting for reruns.
 
+
+
+## Cycle 827 (2026-12-27, VS_WHISPER_DUMP_DIR capture of the empty turn-1 decode)
+
+- Two-lane regression as cycle 826, with `VS_WHISPER_DUMP_DIR` on (scripts/voice/run_cycle827.sh; dumps under stt-dumps/, which git ignores). 11 of 12 runs ALL_OK. Voice-to-voice over 70 turns: p50 392 ms, p90 448 ms, max 536 ms, 0 over 1 s. 0 SLOW STT decodes.
+- 1 failure: laneB r3, handoff_3g_to_wifi_8k (seed 157). The turn-1 decode (2.38 s) took 1078 ms against a usual ~520 ms, every segment was gated (text_len=0), the repetition retry was also empty, and the turn produced no text. So no reply and no barge-in. Cycle 826's failure had the same signature on a different case (ambient 16 kHz, laneB r3).
+- Captured buffer: stt-dumps/c827_laneB_r3/stt_0004.npy. Offline replay (scripts/voice/replay_stt_pipeline.py) through the real FasterWhisperSTT._transcribe, with the ws_server STT env (max_no_speech 0.6, min_logprob -1.0, logprob_min_no_speech 0.45, max_cr 2.4, temperature 0, trim_lead 1, shared_box, 2 threads), returned "And so, my fellow America!" in 10 of 10 runs. Raw segment: nsp 0.041, lp -0.651, cr 0.76. scripts/voice/replay_stt_dump.py also decodes it cleanly with and without VAD.
+- Conclusion: the empty turn does not come from this audio. In the live process the same buffer decoded differently (2x slower, then gated). That points to runtime state in the first decode of a fresh session, or to contention, not to the gate thresholds. Root cause not found yet.
+- Fix for visibility: when every segment is gated, _transcribe now logs a warning with the raw segments (text, no_speech_prob, avg_logprob, compression_ratio) plus the retry's raw segments. The dump index also records raw, retry_raw, retry_text and decode_ms, so the next empty turn shows which gate dropped which text. Tests: test_stt_dump.py, +2 tests.
+- Flaky test identified: test_local_llm.py::test_cycle715_local_llm_bounds_generated_text_and_isolates_stream_close_error failed once (264 of 265), then passed on 2 full reruns and alone.
+- Next: rerun the lanes with the new raw logging until an empty turn recurs, then read which gate fired and on what text.

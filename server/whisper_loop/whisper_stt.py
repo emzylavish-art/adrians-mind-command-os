@@ -273,7 +273,20 @@ def _has_word_run(text: str) -> bool:
     return best >= n and best * 2 >= len(words)
 
 
-def _maybe_dump_stt_input(audio: np.ndarray, text: str, model_name: str) -> None:
+def _seg_summary(segs) -> list[dict]:
+    """Raw (pre-filter) segment fields for the debug dump; tolerant of fakes/missing attrs."""
+    out = []
+    for s in segs or []:
+        row = {"t": str(getattr(s, "text", ""))[:200]}
+        for k, a in (("nsp", "no_speech_prob"), ("lp", "avg_logprob"), ("cr", "compression_ratio")):
+            v = _opt_finite_metric(getattr(s, a, None))
+            row[k] = None if v is None else round(v, 3)
+        out.append(row)
+    return out
+
+
+def _maybe_dump_stt_input(audio: np.ndarray, text: str, model_name: str, segs=None, retry_segs=None,
+                          retry_text: str | None = None, decode_ms: float | None = None) -> None:
     """Opt-in debug (VS_WHISPER_DUMP_DIR): save each exact STT input buffer (float32 16 kHz .npy) + text.
 
     Off by default; never raises into the pipeline.
@@ -289,8 +302,16 @@ def _maybe_dump_stt_input(audio: np.ndarray, text: str, model_name: str) -> None
         name = f"stt_{_DUMP_SEQ[0]:04d}.npy"
         np.save(out / name, np.asarray(audio, dtype=np.float32))
         with open(out / "index.jsonl", "a", encoding="utf-8") as fh:
-            fh.write(_json.dumps({"file": name, "secs": round(len(audio) / 16000.0, 3),
-                                  "model": model_name, "text": text}) + "\n")
+            row = {"file": name, "secs": round(len(audio) / 16000.0, 3), "model": model_name, "text": text}
+            # Cycle 827: raw segments so an empty turn shows which gate dropped what.
+            if segs is not None:
+                row["raw"] = _seg_summary(segs)
+            if decode_ms is not None:
+                row["decode_ms"] = decode_ms
+            if retry_segs is not None:
+                row["retry_raw"] = _seg_summary(retry_segs)
+                row["retry_text"] = retry_text
+            fh.write(_json.dumps(row) + "\n")
     except Exception:
         pass
 
@@ -548,7 +569,7 @@ class FasterWhisperSTT(FrameProcessor):
             logger.warning(f"VS-STT decode#{n} SLOW {ms:.0f}ms audio={secs:.2f}s text_len={len(text)}")
         else:
             logger.debug(f"VS-STT decode#{n} end {ms:.0f}ms text_len={len(text)}")
-        _maybe_dump_stt_input(audio, text, self.model_name)
+        first_text, retry_list = text, None
         if (
             not text
             and self.temperature == 0.0
@@ -560,8 +581,15 @@ class FasterWhisperSTT(FrameProcessor):
             retry_segs, _ = model.transcribe(
                 audio, language="en", beam_size=1, vad_filter=False, condition_on_previous_text=False,
                 **retry_extra)
-            text = self._filter_segments(list(retry_segs))
+            retry_list = list(retry_segs)
+            text = self._filter_segments(retry_list)
             logger.debug(f"VS-STT decode#{n} repetition retry text_len={len(text)}")
+        if not text and seg_list:
+            # Cycle 827: an empty turn from non-empty raw output is otherwise invisible in the log.
+            logger.warning(f"VS-STT decode#{n} all segments gated: raw={_seg_summary(seg_list)}"
+                           + (f" retry_raw={_seg_summary(retry_list)}" if retry_list is not None else ""))
+        _maybe_dump_stt_input(audio, first_text, self.model_name, segs=seg_list, retry_segs=retry_list,
+                              retry_text=text if retry_list is not None else None, decode_ms=self.last_decode_ms)
         return text
 
     def window_for(self, audio: np.ndarray) -> int | None:
