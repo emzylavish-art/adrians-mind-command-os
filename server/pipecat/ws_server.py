@@ -155,6 +155,9 @@ def _parse_nonneg_int_env(name: str, default: int) -> int:
     return v if 0 <= v <= sys.maxsize else default
 
 
+_DT_SPAN_VALS_MAX = 400  # cycle 858: cap on per-frame dt_rms values logged per speaking span
+
+
 def _parse_nonneg_float_env_c835(name: str, default: float) -> float:
     raw = os.environ.get(name, "").strip()
     if not raw:
@@ -1015,6 +1018,7 @@ class AcousticBargeIn(FrameProcessor):
         # Opt-in per-frame fast-dt trace (cycle 798): (perf_counter, dt_rms or -1, streak), capped.
         self._dt_quiet: list[float] = [0.0, 0.0, 0.0, 0.0, 0.0]  # cycle 849: same, while monitor not speaking
         self._dt_span: list[float] = [0.0, 0.0, 0.0, 0.0]  # frames, max_rms, strong frames, max streak
+        self._dt_span_vals: list[int] = []  # cycle 858: per-frame dt_rms for the span (-1 = no value), capped
         self.dt_trace: list[tuple[float, float, int]] | None = (
             [] if os.environ.get("VS_ACOUSTIC_DT_TRACE", "").strip() == "1" else None
         )
@@ -1126,6 +1130,8 @@ class AcousticBargeIn(FrameProcessor):
                         sp[1] = max(sp[1], dt_rms)
                         if dt_rms >= self.fast_dt_min_rms:
                             sp[2] += 1
+                    if len(self._dt_span_vals) < _DT_SPAN_VALS_MAX:
+                        self._dt_span_vals.append(-1 if dt_rms is None else int(round(dt_rms)))
                     sp[3] = max(sp[3], self._dt_streak + (1 if (dt_rms is not None and dt_rms >= self.fast_dt_min_rms) else 0))
                 tr = self.dt_trace
                 if tr is not None and len(tr) < _DT_TRACE_MAX:
@@ -1187,6 +1193,8 @@ class AcousticBargeIn(FrameProcessor):
                 sp = self._dt_span
                 _bargein_log(f"dt_span frames={sp[0]:.0f} max_rms={sp[1]:.0f} strong={sp[2]:.0f} max_streak={sp[3]:.0f} need={self.fast_dt_frames} min_rms={self.fast_dt_min_rms:.0f}")
                 self._dt_span = [0.0, 0.0, 0.0, 0.0]
+                _bargein_log("dt_span_vals " + ",".join(str(v) for v in self._dt_span_vals))
+                self._dt_span_vals = []
             if self.dt_trace is not None and direction == FrameDirection.DOWNSTREAM and isinstance(frame, InputAudioRawFrame):
                 _m = getattr(frame, "metadata", None)
                 _v = _to_finite_float(_m.get("vs_dt_rms")) if isinstance(_m, Mapping) else None
