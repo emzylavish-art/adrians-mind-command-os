@@ -256,7 +256,9 @@ class StreamResamplerPCM16:
 
 
 def _wire_stream_resample_enabled() -> bool:
-    return os.environ.get("VS_WIRE_STREAM_RESAMPLE", "").strip() == "1"
+    # Default ON since cycle 788 (3G accurate A/B: plural kept 3/3 on vs 0/3 off, same seeds).
+    # VS_WIRE_STREAM_RESAMPLE=0 restores the per-chunk one-shot soxr path.
+    return os.environ.get("VS_WIRE_STREAM_RESAMPLE", "").strip() != "0"
 
 
 class RawPcmSpeakSerializer(FrameSerializer):

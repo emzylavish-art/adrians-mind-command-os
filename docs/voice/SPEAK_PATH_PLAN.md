@@ -6834,3 +6834,14 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - fast (tiny.en), seed 194: passed, but turn 1 was "And so am I, fellow America."
 - Next: more seeds, then flip the default on for 8 kHz wires if it holds, and apply the same treatment to the outbound serialize path.
 
+
+### Cycle 788 (20261227T002341Z): A/B confirms the stream resampler; now the default on the inbound path
+- Same-seed A/B, real pipeline (loopback WS, real CPU models, simulated 3G 90±30 ms / 5% drop + -12 dB RT60 400 ms reverb; not a live mic), accurate (base.en), seeds 197/198/199:
+  - VS_WIRE_STREAM_RESAMPLE=1: turn 1 **"Americans" 3/3**. Turn-2 STT-final→first audio 255.52 / 262.48 / 277.19 ms; barge-in ack 153.84 / 227.07 / 171.4 ms.
+  - VS_WIRE_STREAM_RESAMPLE=0 (old per-chunk): "America" 3/3. Turn-2 latency 250.96 / 260.95 / 369.5 ms; ack 204.47 / 170.82 / 153.95 ms.
+  - All 6 runs passed, with 0 post-turn-2 interrupts.
+- `_wire_stream_resample_enabled()` now defaults to ON; `VS_WIRE_STREAM_RESAMPLE=0` opts out. The test was updated to match.
+- Default-on full two-profile run, seed 194: 16k passed ("Americans", turn-2 latency 232.51 ms, ack 183.93 ms); 3G passed but gave "America" (turn-2 latency 249.04 ms, ack 163.19 ms). Seed 194 was also "America" with the stream resampler in cycle 787.
+- 3G accurate plural tally: stream resampler 5/7; per-chunk 0/26 (23 from cycles 781–786 + 3 here).
+- Tests: server/pipecat 92 pass, probes 144 pass; dry-construct rc=0.
+

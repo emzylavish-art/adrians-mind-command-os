@@ -59,13 +59,13 @@ def test_odd_chunk_sizes_keep_phase():
     assert np.array_equal(whole, np.frombuffer(b"".join(parts), np.int16))
 
 
-def test_serializer_uses_stream_only_when_enabled(monkeypatch):
+def test_serializer_stream_default_on_and_opt_out(monkeypatch):
     ser = w.RawPcmSpeakSerializer(input_sample_rate=8000, pipeline_sample_rate=16000)
     chunk = _tone(8000, 0.02).tobytes()
-    monkeypatch.delenv("VS_WIRE_STREAM_RESAMPLE", raising=False)
+    monkeypatch.setenv("VS_WIRE_STREAM_RESAMPLE", "0")
     ser._inbound_resample(chunk, 8000, 16000)
     assert ser._in_stream is None
-    monkeypatch.setenv("VS_WIRE_STREAM_RESAMPLE", "1")
+    monkeypatch.delenv("VS_WIRE_STREAM_RESAMPLE", raising=False)
     out = ser._inbound_resample(chunk, 8000, 16000)
     assert ser._in_stream is not None and len(out) == 640
     ser.reset_session()
