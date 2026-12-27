@@ -41,20 +41,29 @@ def in_window(window_s: float, now: float | None = None) -> bool:
     return 0.0 <= now - _last_bargein <= window_s
 
 
-def boosted(base, conf_low: float, window_s: float):
-    """Wrap a VAD analyzer class: inside the window, use conf_low (only if lower) for the threshold."""
+def boosted(base, conf_low: float, window_s: float, stop_secs: float | None = None):
+    """Wrap a VAD analyzer class: inside the window, use conf_low (only if lower) for the threshold.
+    Cycle 852: if stop_secs is given (VS_VAD_BOOST_STOP_SECS, opt-in), also use that longer stop time
+    inside the window, so a 3G dip early in the post-barge-in turn does not split it."""
 
     class BoostedVAD(base):  # type: ignore[misc, valid-type]
         def _run_analyzer(self, buffer: bytes):
             p = self._params
             normal = p.confidence
-            if conf_low < normal and in_window(window_s):
+            if in_window(window_s):
                 stats["boosted_windows"] += 1
-                p.confidence = conf_low
+                normal_stop = getattr(self, "_vad_stop_frames", None)
+                if stop_secs is not None and normal_stop and p.stop_secs > 0 and stop_secs > p.stop_secs:
+                    self._vad_stop_frames = max(normal_stop, round(normal_stop * stop_secs / p.stop_secs))
+                    stats["stop_boosted"] = stats.get("stop_boosted", 0) + 1
+                if conf_low < normal:
+                    p.confidence = conf_low
                 try:
                     return super()._run_analyzer(buffer)
                 finally:
                     p.confidence = normal
+                    if normal_stop is not None:
+                        self._vad_stop_frames = normal_stop
             return super()._run_analyzer(buffer)
 
     BoostedVAD.__name__ = f"Boosted{getattr(base, '__name__', 'VAD')}"
