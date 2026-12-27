@@ -7108,3 +7108,14 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Uplink drops do not separate pass from fail either: the 4G acoustic_bargein ul_drops were 13/13 on the failing runs and 12–14 on the 9 passing runs across cycles 800–801 (r2–r10 plus fdt4 r5–r6).
 - STT text failure rate for the "Lagos" check on this probe, cycles 800–801 fdt3 (r2–r10, 27 barge-in scenarios): 3 of 27 (louder_16k r2, 4G r7, 4G r8). Interpretation: post-barge-in STT on the reverb + echo profiles is the flaky link, not barge-in detection. Possible next step: compare the clipped turn2 audio fed to STT on passing vs failing runs (the first 100–200 ms after ack), or loosen the probe's text check to a phonetic match while tracking WER separately.
 - Outputs: docs/voice/probe-runs/cycle801_*.out
+
+## Cycle 802: STT model A/B on 4g_louder_reverb (tiny.en vs base.en)
+
+- Change: pipecat_ws_4g_louder_reverb_acoustic_bargein_probe.py now has an opt-in `VS_PROBE_WHISPER_MODEL` override. Unset, it stays tiny.en, so default behaviour is unchanged.
+- Process note: the first 4 runs this cycle were meant to use base.en, but my edit script failed, so they ran on tiny.en. I renamed them to tiny runs r11–r14. The base.en runs came after the edit was applied (files `*_base_r1..r4`). The probe logs don't print the model name. The model was chosen through the VS_WHISPER_MODEL env var, and .models/ holds both the tiny.en and base.en faster-whisper weights.
+- tiny.en r11–r14 (fdt3): 11/12 barge-in scenarios ok. r11 4G failed only on STT, which heard "What is the other liking leg us?", the same wrong text as cycle 801 r8. Barge-in was 1 interrupt each with 0 bleed; echo-only had 0 interrupts in 12/12.
+- base.en r1–r4 (fdt3): 12/12 barge-in scenarios ok, and turn-2 text had "Lagos" in 12/12 (one "What is a weather like in Lagos?"). 1 interrupt each, 0 bleed; echo-only had 0 interrupts in 12/12.
+- From onset (base.en): 16k/8k 102.34–105.78 ms, 4G 144.54–168.38 ms. That matches tiny.en, so the STT model doesn't affect barge-in detection.
+- turn2_stt_final_to_first_ws_audio_ms over 12 scenarios: tiny.en median 311.71 (250.6–384.04), base.en median 276.01 (233.37–377.47). This metric starts at STT final, so it doesn't capture any extra base.en decode time. That cost still needs its own measurement.
+- Combined tiny.en STT text failures on this probe at fdt3 (cycles 800–802, r2–r14): 4 of 39 barge-in scenarios. base.en: 0 of 12 (small sample).
+- Outputs: docs/voice/probe-runs/cycle802_*.out (simulated room and network).
