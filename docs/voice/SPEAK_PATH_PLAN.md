@@ -7591,3 +7591,13 @@ Rerun of the cycle 837 load (wifi-to-3G case alone, 4 concurrent lanes x 6 runs)
 - Echo leak not reproduced: 0 post-turn-3 false barge-ins and 0 acoustic VAD emits, so dt_n/dt_age_ms could not be measured this cycle.
 - The c837 hunch (barge-in #2 near 405-408 ms causes the lost turn 3) is falsified: 22 passing runs had b2 between 386 and 450 ms.
 - The one failure (lane B r4, seed 7196, ul_drops 56) is a different mode: turn 3 was split by a VAD stop (Silero stop_secs=0.3) into "and so" and then "Bye fellow American." 0.67 s later, so the turn-3 reply came at 1768 ms. Hunch to verify: a 3G uplink drop burst made a gap of more than 300 ms mid-utterance. Candidate fix: a short continuation window (merge an STT turn that starts within ~700 ms of the previous stop before the LLM reply commits), opt-in first.
+
+## Cycle 839 (2026-12-27, 4:05 PM Lagos time)
+
+Probe instrumentation: the handoff/acoustic probe now reports t3_ul_max_drop_run_chunks / t3_ul_max_drop_run_ms (longest run of consecutive simulated uplink drops while turn 3 is being spoken) and t3_ul_max_send_gap_ms (longest real wall-clock gap between uplink ws.send calls during turn 3). Edit applied by scripts/voice/c839_instrument.py.
+
+- Seed 7196 (the c838 split-turn failure, offset 7040) run alone twice: 2/2 ok, turn-3 v2v 206 ms, drop run 20 ms, send gap 60-80 ms.
+- Exact replay of the c838 4-lane seeds (scripts/voice/run_cycle839.sh): 23 of 24 ok. v2v over 48 turns p50 446.0 ms, max 522.3 ms, 0 over 1 s. Barge-in p50 234.5 ms, max 431.3 ms. 0 post-turn-3 false barge-ins. Seed 7196 passed under load this time.
+- Across all 24 load runs: turn-3 max simulated drop run 40 ms (p50 20 ms), max send gap 80.7 ms (p50 78.9 ms). Both are far below the 300 ms Silero stop_secs, so the c838 hunch (a 3G uplink drop burst split turn 3) is not supported. The split is not reproducible from the seed; it looks load and timing dependent on the server side. Unverified.
+- The one failure (lane C r5, seed 8206) is an STT mishear ("And so might all America."), not latency (turn-3 v2v 168 ms).
+- Next: log the VAD speech-probability trace around each VAD stop on the server, so a future split shows whether Silero saw a real dip in confidence or was starved of frames under CPU load.
