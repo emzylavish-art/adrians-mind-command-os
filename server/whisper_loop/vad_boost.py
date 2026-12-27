@@ -3,7 +3,7 @@
 Cycle 841 measured the lost turn 3: right after a dt_fast acoustic barge-in, Silero confidence on
 real user speech peaked at 0.65, under the 0.7 threshold, so the VAD never started. Lowering the
 threshold everywhere (0.6) added echo false barge-ins. This lowers it only for a short window after
-an acoustic barge-in, when the user is known to be talking. Off unless VS_VAD_BOOST_CONF is set.
+an acoustic barge-in, when the user is known to be talking. Default-on since cycle 846 (0.55 for 1.5 s); VS_VAD_BOOST_OFF=1 disables.
 """
 
 from __future__ import annotations

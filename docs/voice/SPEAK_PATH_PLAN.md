@@ -7653,3 +7653,12 @@ Sequential, never concurrent, ON first this time: ON 17:20:20-17:26:31 Lagos tim
 - OFF: 45/48 ok. v2v n=95 p50 420.6 ms, p90 502.8, max 1108.9, 1 over 1 s. Barge-in p50 283.7, max 606.6. 1 lost turn 3, 1 false barge-in, STT clips "and so my fellow America." and "And so my".
 - Two-pair result (c844 OFF-first, c845 ON-first): ON-minus-OFF v2v p50 = +47.7 ms and -12.9 ms, mean +17.4 ms. The c844 +48 ms was mostly run-order effect. ON had 0 lost turns and 0 false barge-ins in both pairs; OFF had 1 lost turn in both.
 - Stop condition (2+ pairs, 0 lost, 0 false, p50 cost under 20 ms) is met on the mean. Next: make the window the default (VS_VAD_BOOST_CONF=0.55, 1500 ms) with VS_VAD_BOOST_OFF=1 as the opt-out.
+
+## Cycle 846 (default-on post-barge-in VAD window, regression on original c841/c842 seeds)
+- Change: server/whisper_loop/loop.py now enables the cycle 842 window by default (Silero threshold 0.55 for 1500 ms after a dt_fast acoustic barge-in, whenever VS_VAD=silero). VS_VAD_BOOST_OFF=1 opts out; VS_VAD_BOOST_CONF / VS_VAD_BOOST_MS still override. Construct check: default builds BoostedSileroVADAnalyzer, VS_VAD_BOOST_OFF=1 builds plain SileroVADAnalyzer.
+- Regression (scripts/voice/run_cycle846.sh, no VS_VAD_BOOST_* env set, same seeds as c842: lanes A-D offsets 150/170/190/210, wifi->3G 8 kHz, N=12, 4 lanes concurrent like c842). Network simulated, CPU models real. Window marks seen in 48/48 runs. load1 at end about 3.9-4.6 on 8 cores.
+  - 47/48 ok. Voice-to-voice n=95: p50 444.5 ms, p90 583.8, max 679.9, 0 over 1 s. Barge-in p50 112.3, max 449.1. 0 false barge-ins.
+  - 1 fail (lane A r9, seed 1746): the second acoustic barge-in (b2) never fired during turn 2 playback, so turn 3 was never heard. This is upstream of the VAD window (only 1 window mark; turn 2 TTS started 3 s after it, outside the 1.5 s window). In c842 the same seed passed (b2 426.7 ms).
+  - Isolated reruns of seed 1746 (one at a time, 3x): 3/3 ok, b2 388.4 / 404.0 / 427.9 ms, turn 3 v2v 141.7-208.2 ms. So the b2 miss looks load-dependent, not reproducible on a quiet box.
+- Versus c842 (same seeds, window opt-in): 48/48, v2v p50 404 max 567. This run is 47/48, v2v p50 444 max 680; c842's load was not recorded alongside it, so the latency difference is not attributed.
+- Next: count how often b2 misses under 4-lane load across the c841-c846 runs, and look at the dt_fast double-talk detector's thresholds for the 3G-onset turn 2.
