@@ -7378,3 +7378,11 @@ Simulated room and network, real CPU models (base.en, plain).
 - The r2 failure is a new mode: handoff_wifi_to_3g_8k post_t3_false=1 (3 interruptions where 2 are expected). Turn-3 STT was correct. 33 ms after the bot stopped speaking its turn-3 reply (08:38:51.864), VAD fired "user started speaking" for 435 ms. That decoded to a 10-character text, and the bot replied to it. The echo lag on 3G was 219 ms (last_lag_ms), so the bot's own echo most likely arrived after playback ended and the echo gate had already released. That is a phantom turn on the echo tail. The text itself was not logged; that it was "Thank you." is a hunch from the length.
 - Next: hold the echo gate for the measured echo lag plus a margin after the bot stops speaking (now 219 ms on 3G), log the decoded text of any turn that starts within 500 ms of bot stop, then rerun handoff_ambient.
 
+
+## Cycle 819 (20261227T085908Z)
+Simulated room and network, real CPU models (base.en, plain).
+- whisper_stt.py now logs each pushed turn at debug level as "VS-STT turn text=... stt_ms=...", so a phantom turn shows its text. whisper_loop suite 251 passed.
+- 6 handoff_ambient runs (scripts/voice/run_cycle819.sh): 6/6 ALL_OK=True. No phantom or short echo-tail turns; every logged turn was the expected t1/t2/t3 utterance. STT ms per turn 325–436.
+- Plain handoff_ambient failure tally since cycle 811: 3 of 24 runs, each a different mode (816 r4 dead first turn, 816 r5 garbage decode, now gated; 818 r2 post-t3 phantom turn). The network seed is fixed (156), so run-to-run differences come from timing.
+- Next: test the timing/CPU-contention hunch by running handoff_ambient while a second probe loads the CPU (both local), and see whether the failure rate rises. If it does, the fix belongs in turn timing (echo hold after bot stop, first-decode warmup), not in the models.
+

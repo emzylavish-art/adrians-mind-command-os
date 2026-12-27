@@ -870,4 +870,6 @@ class FasterWhisperSTT(FrameProcessor):
                     await self.push_frame(tf, direction)
                     self.last_latency_ms = max(0.0, (time.perf_counter() - t0) * 1000.0)
                     self.transcripts.append(text)
+                    # Cycle 819: log each pushed turn so a phantom turn (e.g. on a 3G echo tail) shows its text.
+                    logger.debug(f"VS-STT turn text={text[:80]!r} stt_ms={self.last_latency_ms:.0f}")
         await self.push_frame(frame, direction)
