@@ -227,3 +227,26 @@ def test_cycle856_fast_dt_peak_late_strong_frame_fires(monkeypatch):
         assert bi.fast_dt_bargeins == 1 and mon.speaking is False
 
     asyncio.run(_run())
+
+
+def test_cycle857_c855_d_r6_echo_shape_blocked(monkeypatch):
+    # Shape replay of the c855 D r6 echo false barge-in. The log kept only the span
+    # summary (strong=3, max_streak=3, max_rms=4939, min_rms=3500), not per-frame
+    # values, so this is a synthetic sequence matching that summary.
+    async def _run():
+        mon, bi, pushed = _setup_peak(monkeypatch, 5400)
+        await _feed(bi, [3600.0, 4200.0, 4939.0, 900.0, 600.0, 300.0])
+        assert bi.fast_dt_bargeins == 0 and bi.fast_dt_peak_suppressed >= 1
+        assert mon.speaking is True
+
+    asyncio.run(_run())
+
+
+def test_cycle857_lowest_real_dt_fast_peak_still_fires(monkeypatch):
+    # Lowest real dt_fast span peak in the c847-c855 survey was 5995.
+    async def _run():
+        mon, bi, pushed = _setup_peak(monkeypatch, 5400)
+        await _feed(bi, [3600.0, 4500.0, 5995.0])
+        assert bi.fast_dt_bargeins == 1 and mon.speaking is False
+
+    asyncio.run(_run())
