@@ -7484,3 +7484,14 @@ Simulated room and network, real CPU models (base.en). Word-run gate for short r
 - Hypothesis tested and not supported: in-process llama.cpp and Piper threads beside the decode. scripts/voice/stt_concurrency_stress.py decoded both captured buffers 30 times solo, then 30 times while LLM generation (311 tokens) and Piper synthesis (320 chunks) looped in threads of the same process. 0 garbled or empty in both modes; p50 514 ms solo, 562 ms concurrent.
 - Open hypotheses for next cycles: two overlapping transcribe calls on the shared WhisperModel in one process (a prefix or speculative decode, or a decode left over from the cut turn), or cross-process CPU contention.
 - In both cycle 827 and cycle 828, laneB had a decode running at the same moment in the other process. Cross-process contention would explain the slowness but not the garbage.
+
+
+## Cycle 829 (2026-12-27, overlap hypotheses for garbled live decodes)
+
+- scripts/voice/stt_overlap_stress.py ran on the two captured buffers (c828 laneA r3 stt_0005, c827 laneB r3 stt_0004), with base.en, the shared_box profile and temperature 0. It counts outputs that are garbled (U+FFFD or compression ratio over 2.4) or empty.
+  - Two threads decoding at once on the one shared WhisperModel: 0 garbled or empty in 50 decodes. p50 1138 ms, max 1363 ms. That is about 2x solo, which matches the live slow-decode times (1078 ms in c827, 1232 ms in c828), but the overlap alone produced no garbage.
+  - Two separate processes each decoding 25 times at once: 0 of 50 garbled or empty. p50 627 ms in each.
+- Lane overlap in the c827 and c828 logs: the two lanes run almost in lockstep, so all 476 of 476 decodes overlap a decode in the other lane, with a median of 521 to 531 ms (normal). Only 6 decodes were slow (over 0.9 s). Cross-lane overlap therefore can't explain the rare slow or garbled decodes; that is ruled out.
+- The probe runs in one process (nproc 8). The logs show no second decode in the same process during the bad decodes (prefix and spec are off in this profile, prefix_jobs=0).
+- Ruled out so far: the audio itself, the gate thresholds, in-process LLM and TTS threads (c828), and overlap on the shared model or across processes (c829). The slowness (about 2x) suggests something in-process takes CPU from the decode during the bad turns. Still open: the echo canceller or VAD (onnx) at that moment, and the post-barge-in state (c828's bad decode came 1.6 s after a dt_fast cut).
+- Next: add a per-decode CPU-time vs wall-time measurement (thread_time vs perf_counter) and a sample of active threads at decode start, to see whether the bad decode is starved or is computing more.
