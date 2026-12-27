@@ -1021,6 +1021,7 @@ class AcousticBargeIn(FrameProcessor):
         self._dt_span: list[float] = [0.0, 0.0, 0.0, 0.0]  # frames, max_rms, strong frames, max streak
         self._dt_span_vals: list[int] = []  # cycle 858: per-frame dt_rms for the span (-1 = no value), capped
         self._dt_span_why: dict[str, int] = {}  # cycle 861: per-span tally of echo_cancel vs_dt_why reasons
+        self._res_db_hist: deque = deque(maxlen=15)  # cycle 866: last ~300 ms of echo_cancel vs_res_db while bot speaks
         self.dt_trace: list[tuple[float, float, int]] | None = (
             [] if os.environ.get("VS_ACOUSTIC_DT_TRACE", "").strip() == "1" else None
         )
@@ -1057,6 +1058,13 @@ class AcousticBargeIn(FrameProcessor):
         lo = t_now - self.vad_dt_window_s
         vals = [v for (t, v) in self._dt_hist if t >= lo]
         return max(vals) if vals else None
+
+    def res_db_summary(self) -> str:
+        """cycle 866: residual/mic dB over the last ~15 frames before an emit (diagnostic only)."""
+        h = list(self._res_db_hist)
+        if not h:
+            return "res_db_n=0"
+        return f"res_db_n={len(h)} res_db_mean={sum(h)/len(h):.1f} res_db_max={max(h):.1f}"
 
     def dt_hist_age_ms(self, now: float | None = None) -> float | None:
         """Cycle 837: ms since the newest vs_dt_rms sample, or None when the history is empty (cleared by reset)."""
@@ -1097,6 +1105,11 @@ class AcousticBargeIn(FrameProcessor):
                 q = self._dt_quiet
                 _bargein_log(f"dt_quiet frames={q[0]:.0f} max_rms={q[1]:.0f} strong={q[2]:.0f} max_streak={q[3]:.0f}")
                 self._dt_quiet = [0.0, 0.0, 0.0, 0.0, 0.0]
+            if isinstance(frame, InputAudioRawFrame):  # cycle 866: res_db history independent of fast_dt
+                _m866 = getattr(frame, "metadata", None)
+                _rdb = _to_finite_float(_m866.get("vs_res_db")) if isinstance(_m866, Mapping) else None
+                if _rdb is not None:
+                    self._res_db_hist.append(_rdb)
             if isinstance(frame, VADUserStartedSpeakingFrame):
                 peak = self.recent_dt_peak()
                 if len(self.vad_dt_peaks) < 256:
@@ -1130,7 +1143,7 @@ class AcousticBargeIn(FrameProcessor):
                 inter = self._make_acoustic_interruption()
                 self.monitor.mark_interrupted(inter.id)
                 _age = self.dt_hist_age_ms()
-                _bargein_log(f"emit trig=vad id={inter.id} dt_peak={'na' if peak is None else f'{peak:.0f}'} dt_n={len(self._dt_hist)} dt_age_ms={'na' if _age is None else f'{_age:.0f}'} since_bot_ms={'na' if _since_bot_ms is None else f'{_since_bot_ms:.0f}'}")
+                _bargein_log(f"emit trig=vad id={inter.id} dt_peak={'na' if peak is None else f'{peak:.0f}'} dt_n={len(self._dt_hist)} dt_age_ms={'na' if _age is None else f'{_age:.0f}'} since_bot_ms={'na' if _since_bot_ms is None else f'{_since_bot_ms:.0f}'} {self.res_db_summary()}")
                 await self.push_frame(inter, direction)
             elif self.fast_dt_frames > 0 and isinstance(frame, InputAudioRawFrame):
                 meta = getattr(frame, "metadata", None)

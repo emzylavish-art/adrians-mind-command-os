@@ -821,6 +821,11 @@ class EchoCancelIn(FrameProcessor):
                     md["vs_dt_why"] = "low"
             if not np.all(np.isfinite(e)):
                 e = np.nan_to_num(e, nan=0.0, posinf=32767.0, neginf=-32768.0)
+            # cycle 866: residual/mic energy ratio in dB per frame (diagnostic for echo vs near-end VAD emits)
+            _rm = float(mic_f @ mic_f)
+            if np.isfinite(_rm) and _rm > 1e4:
+                _re = float(np.asarray(e, dtype=np.float64) @ np.asarray(e, dtype=np.float64))
+                md["vs_res_db"] = float(10.0 * np.log10((_re + 1.0) / (_rm + 1.0)))
             if _erle_on:
                 _ef = np.asarray(e, dtype=np.float64)
                 self.erle_out_e += float(_ef @ _ef)
