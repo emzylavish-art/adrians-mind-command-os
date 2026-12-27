@@ -302,6 +302,11 @@ class EchoCancelIn(FrameProcessor):
         self.max_ratio_during_playback = 0.0
         self.proc_ms_max = 0.0
         self.clamped = 0
+        # cumulative playback-active energy totals for ERLE reporting (cycle 790); not cleared by reset()
+        self.erle_frames = 0
+        self.erle_mic_e = 0.0
+        self.erle_aec_e = 0.0
+        self.erle_out_e = 0.0
         self.stamped = 0
         self._lag_cand: int | None = None
         self._lag_cand_streak = 0
@@ -540,6 +545,19 @@ class EchoCancelIn(FrameProcessor):
                         self._level_erl = float(np.median(self._erl_hist))
         return gated
 
+    def erle_stats(self) -> dict:
+        """Playback-active ERLE totals: aec = MDF filter only, total = after gating/suppression."""
+        def _db(num: float, den: float):
+            if num <= 0.0:
+                return None
+            return round(10.0 * float(np.log10(num / max(den, 1e-9))), 2)
+        return {
+            "playback_frames": int(self.erle_frames),
+            "erle_aec_db": _db(self.erle_mic_e, self.erle_aec_e),
+            "erle_total_db": _db(self.erle_mic_e, self.erle_out_e),
+            "clamped": int(self.clamped),
+        }
+
     async def cleanup(self):
         self.reset(clear_ref=True)
         await super().cleanup()
@@ -634,6 +652,11 @@ class EchoCancelIn(FrameProcessor):
             _e_e = float(e @ e); _m_e = float(mic_f @ mic_f)
             if _e_e > _m_e:
                 e = mic_f; self.clamped += 1
+            _erle_on = float(r @ r) > 1e6
+            if _erle_on:
+                self.erle_frames += 1
+                self.erle_mic_e += _m_e
+                self.erle_aec_e += min(_e_e, _m_e)
             t_ref = t_cap if t_cap is not None else t
             _lag_dt = dt_active or (
                 self._level_erl is not None and _dt_env > 1e6
@@ -740,6 +763,9 @@ class EchoCancelIn(FrameProcessor):
                         md["vs_dt_rms"] = _dt_rms
             if not np.all(np.isfinite(e)):
                 e = np.nan_to_num(e, nan=0.0, posinf=32767.0, neginf=-32768.0)
+            if _erle_on:
+                _ef = np.asarray(e, dtype=np.float64)
+                self.erle_out_e += float(_ef @ _ef)
             frame = InputAudioRawFrame(audio=np.clip(e, -32768, 32767).astype(np.int16).tobytes(),
                                        sample_rate=SR, num_channels=1)
             frame.metadata.update(md)

@@ -277,6 +277,7 @@ async def run_whisper_loop_hf_profile(
     llm_proc = _find_processor(pipeline, "LocalLLM")
     tts_proc = _find_processor(pipeline, "PiperTTS")
     ab_proc = _find_processor(pipeline, "AcousticBargeIn")
+    ec_proc = _find_processor(pipeline, "EchoCancelIn")
 
     ready = asyncio.Event()
 
@@ -604,6 +605,7 @@ async def run_whisper_loop_hf_profile(
             "delay_ms": echo_delay_ms,
             "rt60_ms": rt60_ms,
             "echo_chunks_mixed": echo_chunks_mixed,
+            "aec": ec_proc.erle_stats() if ec_proc is not None and hasattr(ec_proc, "erle_stats") else None,
         },
         "pipeline_mode_announcement": {
             "first_ws_json": first_ws_json,

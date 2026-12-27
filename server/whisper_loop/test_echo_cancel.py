@@ -2575,3 +2575,32 @@ def test_cycle742_vs_dt_rms_sanitizes_nonfinite_residual():
             assert np.isfinite(md["vs_dt_rms"])
 
     asyncio.run(_run())
+
+
+def test_erle_stats_accumulate_during_playback_only():
+    import asyncio, numpy as np, time
+    from echo_cancel import EchoCancelIn, PlaybackRef
+    from pipecat.frames.frames import InputAudioRawFrame
+    ref = PlaybackRef()
+    ec = EchoCancelIn(ref)
+    assert ec.erle_stats()["erle_aec_db"] is None and ec.erle_stats()["playback_frames"] == 0
+    rng = np.random.default_rng(1)
+    pushed = []
+    async def _push(f, d=None):
+        pushed.append(f)
+    ec.push_frame = _push
+    async def run():
+        for _ in range(60):
+            spk = (rng.standard_normal(320) * 3000).astype(np.int16)
+            now = time.perf_counter()
+            ref.write(spk.tobytes(), 16000, now=now)
+            mic = (spk.astype(np.float64) * 0.25).astype(np.int16)
+            f = InputAudioRawFrame(audio=mic.tobytes(), sample_rate=16000, num_channels=1)
+            f.metadata["capture_end_t"] = now
+            from pipecat.processors.frame_processor import FrameDirection
+            await EchoCancelIn.process_frame(ec, f, FrameDirection.DOWNSTREAM)
+    asyncio.run(run())
+    st = ec.erle_stats()
+    assert st["playback_frames"] > 0
+    assert st["erle_aec_db"] is not None and st["erle_aec_db"] >= 0.0
+    assert st["erle_total_db"] is not None and st["erle_total_db"] >= 0.0

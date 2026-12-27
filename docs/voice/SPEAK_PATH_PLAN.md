@@ -6859,3 +6859,23 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Verdict: neutral on barge-in and latency at n=3–4, no regression. An echo-canceller residual metric isn't exposed by the probe yet, so the AEC effect isn't measured. Keep it opt-in until it is.
 - Outputs: docs/voice/probe-runs/cycle789_hf3g_acc_out1_s*.out
 
+
+
+## Cycle 790: AEC ERLE exposed in the hands-free probe
+
+- echo_cancel.py: EchoCancelIn now keeps running energy totals for frames where playback is active (ref energy > 1e6) and has a new erle_stats() method. It returns playback_frames, erle_aec_db (mic vs. the MDF output after the energy clamp, before gating), erle_total_db (mic vs. the final output after gating/suppression), and clamped. Test: test_erle_stats_accumulate_during_playback_only; whisper_loop suite is 246 passing.
+- The probe now writes echo_sim.aec into each profile.
+- 3G accurate profile, seeds 197/198/199:
+
+| | ack ms | t2 final→audio ms | erle_aec dB | erle_total dB | clamped | pass |
+|---|---|---|---|---|---|---|
+| OUT=0 | 198.7 / 156.1 / 163.1 | 259.2 / 249.7 / 311.1 | 0.20 / 0.07 / 0.05 | 3.42 / 4.34 / 3.08 | 242 / 189 / 151 | 3/3 |
+| OUT=1 | **544.5** / 172.5 / 169.3 | 234.1 / 240.2 / 320.2 | 0.01 / 0.07 / 0.03 | 2.16 / 4.30 / 2.60 | 88 / 129 / 69 | 2/3 |
+
+- Plural: 6/6 correct.
+- OUT=1 seed 197 failed because barge-in acknowledgement took 544.5 ms. The same seed passed at 189 ms with OUT=1 in cycle 789, so this looks flaky rather than deterministic. Still, OUT=1 is now 6/7 runs and OUT=0 is 6/6 here plus 3/3 in 788. OUT=1 stays opt-in.
+- Caveat: the ERLE totals include barge-in (double-talk) frames, where near-end speech dominates the mic energy. So "MDF ≈ 0 dB" is a lower bound, not the true echo-only ERLE.
+- What the data does show: the MDF filter falls back to clamping on 69–242 playback frames per run, and most of the attenuation comes from the gating/suppression stage.
+- Next: split ERLE into echo-only frames (no near-end injection active) and double-talk frames, using the probe's known injection windows.
+- Outputs: docs/voice/probe-runs/cycle790_hf3g_acc_out{0,1}_s*.out
+
