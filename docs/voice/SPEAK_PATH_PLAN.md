@@ -7628,3 +7628,13 @@ Traced 4-lane load (scripts/voice/run_cycle841.sh, N=12, 48 fresh seeds, VS_VAD_
 - Same seeds, global 0.6 (c841b): 44/48, p50 460.4, 2 false barge-ins. Seeds 2126 (lost turn 3), 1906/2316 (echo), 2146/2346 (lag) all pass with the window.
 - Tests: test_vad_boost/test_vad/test_vad_trace 11 passed; test_ws_server + test_vad_dt_gate 74 passed. dry_construct_all.py exit 0.
 - Next: confirm on fresh seeds (not the tuning seeds) before considering it as default for the 3G profile.
+
+## Cycle 843: fresh-seed check of the c842 VAD window (window ON only; control pending)
+
+- Harness finding: the first attempt was invalid. The box VM was suspended while the routine waited idle between polls, and every lane froze at the same moments (gaps of 91 s, 220 s, 91 s and 566 s, all lanes in sync). The frozen-mid-turn runs failed as "lost turn 3". Those logs are in docs/voice/probe-runs/c843_stalled/ and are excluded. The rerun was kept awake with a blocking shell wait: the largest log gap was 3.5 s.
+- Rerun (scripts/voice/run_cycle843.sh, TAG=on, fresh offsets 10010+): lanes A-C wifi->3G, lane D 3G->wifi; 12 runs each.
+  - All 48: 36/48 ok. Voice-to-voice over 96 turns: p50 536.5 ms, max 1241.8 ms, 11 over 1 s. Barge-in p50 288.6 ms, max 621.7 ms. 0 false barge-ins after turn 3. 93 boost marks. 0 lost turn 3: every failure has a turn-3 transcript.
+  - A-C (wifi->3G): 28/36, p50 476.6, max 1241.8, 8 over 1 s. D (3G->wifi): 8/12, p50 605.7, max 1098.3, 3 over 1 s.
+  - Failure mode: the turn-3 STT mishears "Americans" as "America" (the final /s/ is clipped). 12/12 failures have a turn-3 transcript.
+- Confound: box load1 peaked at 12.76 on 8 cores during the rerun (c842 peaked about 3.2), because other work was sharing the box. So the latency regression cannot be blamed on the window yet.
+- Next: TAG=off control on the same seeds (kept awake), at comparable load, before any conclusion.
