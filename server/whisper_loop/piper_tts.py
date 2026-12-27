@@ -192,6 +192,9 @@ class PiperTTS(FrameProcessor):
     async def _speak(self, text: str, gen: int, direction: FrameDirection, src_id: int | None = None):
         t0 = time.perf_counter()
         stage_mark("tts_start", src_id)
+        if os.environ.get("VS_TTS_TEXT_TRACE") == "1":  # cycle 867: bot text per clause, for echo-vs-real content analysis
+            from loguru import logger as _lg
+            _lg.debug(f"VS-TTS text src={src_id} t={t0:.3f} text={text!r}")
         it = None
         started_pushed = False
         stopped_pushed = False
