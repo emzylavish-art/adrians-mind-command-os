@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: apply-uploaded-patches-${{ github.ref }}
+  group: apply-uploaded-patches-${{ github.ref}}
   cancel-in-progress: false
 
 permissions:
@@ -27,7 +27,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: feat/chat-locked-visual-upgrade
-          token: ${{ secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.github_token}}
 
       - name: Pull verified patches from Google Drive
         run: |
@@ -40,17 +40,6 @@ jobs:
           curl -fsSL "https://drive.usercontent.google.com/download?id=1HRDdvts6LG3XOwL7F9e9aoGfPSKxLTyv&export=download&confirm=t" -o patches/02-followup.patch
           echo "df38d84f2bf867df39eebd81ca98cf56c595c1d0ebe299b4954acf50edfb936e  patches/02-followup.patch" | sha256sum -c -
           echo "Both patches downloaded and SHA-256 verified"
-
-      - name: Reassemble v6 parts if present (fallback)
-        run: |
-          set -euo pipefail
-          if ls patches/parts/v6.part*.txt >/dev/null 2>&1; then
-            echo "Reassembling v6 from parts (fallback)..."
-            cat patches/parts/v6.part*.txt > patches/01-v6.patch
-            echo "8a8799c14d6d3b0825f3387bb4d2a9ef7af8cacc5fbc1635eaa553bd98d331dd  patches/01-v6.patch" | sha256sum -c -
-            mkdir -p patches/applied
-            mv patches/parts/v6.part*.txt patches/applied/ || true
-          fi
 
       - name: Apply uploaded patches
         run: |
@@ -91,7 +80,7 @@ jobs:
 
       - name: Ensure Draft PR exists
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.github_token}}
         run: |
           set -euo pipefail
           existing=$(gh pr list --head feat/chat-locked-visual-upgrade --json number -q '.[0].number' || true)
