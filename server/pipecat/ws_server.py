@@ -1013,6 +1013,7 @@ class AcousticBargeIn(FrameProcessor):
         self._dt_consec_hits: int = 0
         self._dt_onset_grace_used: bool = False
         # Opt-in per-frame fast-dt trace (cycle 798): (perf_counter, dt_rms or -1, streak), capped.
+        self._dt_span: list[float] = [0.0, 0.0, 0.0, 0.0]  # frames, max_rms, strong frames, max streak
         self.dt_trace: list[tuple[float, float, int]] | None = (
             [] if os.environ.get("VS_ACOUSTIC_DT_TRACE", "").strip() == "1" else None
         )
@@ -1094,6 +1095,14 @@ class AcousticBargeIn(FrameProcessor):
                 dt_rms: float | None = val if (val is not None and val >= 0.0) else None
                 if dt_rms is not None:
                     self._dt_hist.append((time.perf_counter(), dt_rms))
+                if self.dt_trace is not None:  # cycle 847: per-speaking-span summary (opt-in VS_ACOUSTIC_DT_TRACE=1)
+                    sp = self._dt_span
+                    sp[0] += 1
+                    if dt_rms is not None:
+                        sp[1] = max(sp[1], dt_rms)
+                        if dt_rms >= self.fast_dt_min_rms:
+                            sp[2] += 1
+                    sp[3] = max(sp[3], self._dt_streak + (1 if (dt_rms is not None and dt_rms >= self.fast_dt_min_rms) else 0))
                 tr = self.dt_trace
                 if tr is not None and len(tr) < _DT_TRACE_MAX:
                     tr.append((time.perf_counter(), -1.0 if dt_rms is None else dt_rms, self._dt_streak))
@@ -1138,6 +1147,10 @@ class AcousticBargeIn(FrameProcessor):
                     if self._dt_streak == 0:
                         self._dt_onset_grace_used = False
         elif not self.monitor.speaking:
+            if self.dt_trace is not None and self._dt_span[0] > 0:
+                sp = self._dt_span
+                _bargein_log(f"dt_span frames={sp[0]:.0f} max_rms={sp[1]:.0f} strong={sp[2]:.0f} max_streak={sp[3]:.0f} need={self.fast_dt_frames} min_rms={self.fast_dt_min_rms:.0f}")
+                self._dt_span = [0.0, 0.0, 0.0, 0.0]
             self._dt_hist.clear()
             self._dt_streak = 0
             self._dt_misses = 0

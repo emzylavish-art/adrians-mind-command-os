@@ -7662,3 +7662,10 @@ Sequential, never concurrent, ON first this time: ON 17:20:20-17:26:31 Lagos tim
   - Isolated reruns of seed 1746 (one at a time, 3x): 3/3 ok, b2 388.4 / 404.0 / 427.9 ms, turn 3 v2v 141.7-208.2 ms. So the b2 miss looks load-dependent, not reproducible on a quiet box.
 - Versus c842 (same seeds, window opt-in): 48/48, v2v p50 404 max 567. This run is 47/48, v2v p50 444 max 680; c842's load was not recorded alongside it, so the latency difference is not attributed.
 - Next: count how often b2 misses under 4-lane load across the c841-c846 runs, and look at the dt_fast double-talk detector's thresholds for the 3G-onset turn 2.
+
+## Cycle 847 (reproduction attempt for the c846 b2 miss, with dt-span tracing)
+- Added opt-in per-speaking-span fast-dt summaries to AcousticBargeIn (server/pipecat/ws_server.py, VS_ACOUSTIC_DT_TRACE=1): when the bot stops speaking it logs "VS-BARGEIN dt_span frames, max_rms, strong, max_streak, need, min_rms". Default path unchanged; test_ws_server.py 67 passed.
+- scripts/voice/run_cycle847.sh: seed 1746 (offset 1590, the c846 fail) run 4 lanes concurrently x N=6 = 24 runs under load, network simulated, CPU models real, default-on VAD window.
+- Result: 24/24 ok, b2 365.7-475.9 ms. The c846 miss did not reproduce (with c846 isolated reruns: 0/27 misses on that seed since). Across c841-c847 logged runs: 1 b2 miss in about 500.
+- Finding: in every run the turn-2 barge-in span shows exactly 3 strong frames (dt_rms >= 3500, max 7.6k-9.3k) against need=3. Barge-in 1 also triggers on exactly 3. So dt_fast fires with zero spare strong frames; one weak or dropped frame on the 3G uplink at the onset would plausibly delay or miss it. Hypothesis only, not yet shown for the c846 miss (that run had no span trace).
+- Next: keep VS_ACOUSTIC_DT_TRACE=1 on in regression runs so the next miss is captured, and measure strong-frame margin when a single onset frame is dropped (synthetic drop at turn-2 onset).
