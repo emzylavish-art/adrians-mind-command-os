@@ -7505,3 +7505,16 @@ Simulated room and network, real CPU models (base.en). Word-run gate for short r
 - One garbled decode caught again: laneA r1, stt_0005, 3.14 s of audio, raw compression_ratio 25.4. Its stats: wall 1422 ms, process CPU 3052 ms, 224 tokens against 9 normally. The retry recovered it, so the run passed.
 - Conclusion: the slow decodes are not CPU starvation. The greedy decoder diverged into a run of byte tokens (U+FFFD) and kept generating until the length limit, which is why the decode takes 2 to 3x as long. The other slow decodes in the top 5 (723 to 828 ms) were normal 9-token outputs with somewhat higher CPU. The divergence on audio that replays cleanly offline is still unexplained.
 - Proposed mitigation for next cycle: cap max_new_tokens in proportion to the audio length (opt-in env, for example about 10 tokens per second plus 10). A runaway decode would then stop after about 40 tokens instead of 224, and the compression gate plus retry would recover the turn about 0.8 s sooner. First check that the cap truncates none of the 120 clean c830 buffers.
+
+
+## Cycle 831 (2026-12-27, root cause: base.en int8 CPU decoding is not deterministic)
+
+- Token-cap check (scripts/voice/token_cap_check.py) on the 120 live c830 buffers. The plain decodes run at 3.5 tokens per second at p50 and 5.09 at most, so a cap of 10 tokens per second plus 10 was never reached. Yet capped and uncapped decodes differed in 14 of 120 texts. That meant the decoder itself varies from run to run.
+- Control: two back-to-back identical decodes of each buffer (cap 200, never reached).
+  - int8, 2 threads (as live): 21 of 120 texts differ.
+  - int8, 1 thread: 24 and 28 of 120 differ in two runs. In the 28-mismatch run one buffer ran away to 49.7 tokens per second, which is the live garbled-decode signature reproduced offline.
+  - float32, 2 threads: 0 of 120 differ, in two runs.
+- Conclusion: the CTranslate2 int8 path gives different output from run to run on identical audio. Most differences are punctuation or plural ("America"/"Americans"), but it occasionally runs away into byte tokens (U+FFFD), which is what the live failures in c826 to c830 were. Thread count is not the cause (1 thread is also non-deterministic). float32 is deterministic.
+  - This also explains the earlier clean 10-of-10 offline replays: the divergence is rare per buffer, so 10 replays can easily miss it.
+- Cost (scripts/voice/compute_type_timing.py, 60 laneA buffers, 2 threads): int8 p50 544 ms, p90 567 ms, max 598 ms. float32 p50 686 ms, p90 718 ms, max 767 ms. So float32 adds about 140 ms per decode.
+- Next: make the STT compute type configurable (VS_WHISPER_COMPUTE_TYPE, default int8, with the cache keyed by model and type). Then run the two lanes with float32 to measure voice-to-voice, against the int8 retry path that costs about 1 to 2 s on the rare runaway.
