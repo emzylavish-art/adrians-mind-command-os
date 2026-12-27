@@ -7271,3 +7271,24 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Candidate hands-free default: VS_WHISPER_PREFIX=1 + VS_WHISPER_SPEC_MS=120 + VS_WHISPER_SPEC_PROMOTE=1 with base.en. Cycles 775–777 flagged prefix splits hurting JFK WER with tiny.en at a 200 ms hangover. Before adopting this, check WER with base.en at the 300 ms hands-free hangover across the multi-turn probes with these three envs.
 - Verification: see commit message. Local commit only (weekly usage 70.7% < 90%; not pushed).
 
+
+
+## Cycle 810: accuracy check of prefix + spec120+promote (base.en) on multiturn_3g and handoff_ambient
+
+- No code change. Envs: VS_WHISPER_PREFIX=1, VS_WHISPER_SPEC_MS=120, VS_WHISPER_SPEC_PROMOTE=1, VS_PROBE_WHISPER_MODEL=base.en, with hands-free defaults (stop 0.3). 2 runs per probe. The room and network were simulated; all models ran for real on the local CPU. Outputs: docs/voice/probe-runs/cycle810_*.out.
+- Result: ALL_OK in all 4 runs: multiturn_3g 4/4 twice, handoff_ambient 4/4 twice.
+  - Barge-in had 0 bleed everywhere.
+  - post_t3_false was 0.
+  - Echo-only had 0 interrupts, with 14–15 ambient bursts on handoff.
+- Turn-2 "Lagos":
+  - 10 of 12 barge-in scenarios contained it.
+  - multiturn_3g: 6/6. Two 3G transcripts were degraded but still contained Lagos: "What is a weather like in Lagos?" and "What is a butterfly in Lagos?".
+  - handoff wifi_to_3g and ambient: 4/4.
+  - handoff 3g_to_wifi: 0/2 ("What is a water-liking leg up?", "What is a butterfly in legos?").
+  - In cycle 808, handoff 3g_to_wifi also missed with both default tiny.en and the accurate profile, so prefix+spec is no worse on turn 2.
+- Correction to cycle 808: handoff_ambient's ok check skipping the turn-2 text is intentional. Line 773 enforces "lagos" only when the call starts on wifi. It is not a probe gap.
+- Turn-3 JFK text: mostly "my fellow America(ns)" (the known 8 kHz plural drop). One new worse variant, "And so I fell America." (handoff wifi_to_3g r1), versus "And so am I fellow America" type errors seen at baseline. n is too small to tell whether prefix splits caused it.
+- Decision: I am not changing HANDS_FREE_ECHO_DEFAULTS yet. Turn-2 accuracy holds and latency gains are large (cycle 809). The open risk is JFK WER on 3G with a prefix split.
+- Next: run a WER tally over N≥6 runs of the 3-turn handoff/multiturn turn-3 JFK text, base.en with and without prefix+spec. Adopt only if WER is not worse.
+- Verification: see commit message. Local commit only (weekly usage 70.8% < 90%; not pushed).
+
