@@ -106,3 +106,16 @@ def test_bad_env_falls_back_to_off(monkeypatch):
     for bad in ("junk", "-5", "nan", "inf"):
         mon, bi, pushed = _setup(monkeypatch, bad)
         assert bi.vad_min_dt_rms == 0.0
+
+
+def test_dt_hist_age_ms(monkeypatch):
+    async def _run():
+        mon, bi, pushed = _setup(monkeypatch)
+        assert bi.dt_hist_age_ms() is None
+        bi._dt_hist.append((10.0, 500.0))
+        assert bi.dt_hist_age_ms(now=10.25) == 250.0
+        assert bi.dt_hist_age_ms(now=9.0) == 0.0
+        bi._dt_hist.clear()
+        assert bi.dt_hist_age_ms() is None
+
+    asyncio.run(_run())

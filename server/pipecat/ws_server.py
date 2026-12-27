@@ -1024,6 +1024,13 @@ class AcousticBargeIn(FrameProcessor):
         vals = [v for (t, v) in self._dt_hist if t >= lo]
         return max(vals) if vals else None
 
+    def dt_hist_age_ms(self, now: float | None = None) -> float | None:
+        """Cycle 837: ms since the newest vs_dt_rms sample, or None when the history is empty (cleared by reset)."""
+        if not self._dt_hist:
+            return None
+        t_now = time.perf_counter() if now is None else now
+        return max(0.0, (t_now - self._dt_hist[-1][0]) * 1000.0)
+
     def reset(self) -> None:
         self._dt_streak = 0
         self._dt_misses = 0
@@ -1068,7 +1075,8 @@ class AcousticBargeIn(FrameProcessor):
                 self.bargeins += 1
                 inter = self._make_acoustic_interruption()
                 self.monitor.mark_interrupted(inter.id)
-                _bargein_log(f"emit trig=vad id={inter.id} dt_peak={'na' if peak is None else f'{peak:.0f}'}")
+                _age = self.dt_hist_age_ms()
+                _bargein_log(f"emit trig=vad id={inter.id} dt_peak={'na' if peak is None else f'{peak:.0f}'} dt_n={len(self._dt_hist)} dt_age_ms={'na' if _age is None else f'{_age:.0f}'}")
                 await self.push_frame(inter, direction)
             elif self.fast_dt_frames > 0 and isinstance(frame, InputAudioRawFrame):
                 meta = getattr(frame, "metadata", None)

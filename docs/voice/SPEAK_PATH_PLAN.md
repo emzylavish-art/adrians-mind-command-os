@@ -7572,3 +7572,13 @@ Simulated room and network, real CPU models (base.en). Word-run gate for short r
 - Result (measured, loopback with simulated network, real CPU models): 16/16 ok. Voice-to-voice over 32 turns: p50 370 ms, max 434 ms, 0 over 1 s. Barge-in from speech onset over 32 barge-ins: p50 247 ms, max 435 ms. post-turn-3 false barge-ins: 0. VAD emits: 0; dt_fast emits: 32 (every real barge-in).
 - So the leak did not reproduce in 16 isolated wifi-to-3G runs with fresh seeds; it has only appeared under the two-lane full-probe load (c833, c834). No dt_peak at a leak yet, so the gate stays off.
 - Next: repeat the isolated case under heavier concurrent load (3-4 lanes or a CPU-stress sidecar) to recreate the c833/c834 conditions and capture dt_peak at a VAD emit.
+
+
+## Cycle 837 (2026-12-27, wifi-to-3G under 4-lane load)
+- Run: scripts/voice/run_cycle837.sh, handoff_wifi_to_3g_8k only, 4 concurrent lanes x 6 runs (24 fresh seeds, offsets 2010..5060), base.en float32 default, VAD gate off. load1 1.3-2.8 on 8 cores.
+- Result (measured; loopback, simulated network, real CPU models): 19/24 ok. Voice-to-voice over 45 turns: p50 464 ms, max 668 ms, 0 over 1 s. Barge-in from speech onset over 48: p50 164 ms, max 449 ms.
+- Leak reproduced once (laneA r3, seed 2186): 1 post-turn-3 false barge-in, echo transcribed as "I'm sorry to hear.". Both VAD emits in that run logged dt_peak=na: there was no vs_dt_rms sample in the 400 ms window.
+- Consequence: the c835 gate (VS_ACOUSTIC_VAD_MIN_DT_RMS) only suppresses when peak is not None, so it would NOT have stopped this leak at any floor. The leak signature is "no near-end residual sample at all", not "low residual".
+- Code: AcousticBargeIn.dt_hist_age_ms() plus dt_n / dt_age_ms on every VAD emit log, so the next leak shows whether the dt history was empty or just stale. +1 test (test_vad_dt_gate.py 7 passed).
+- New failure seen under 4-lane load: 3 runs (B r1, B r3, C r5) never decoded turn 3 (no STT decode#3; t3 None). 1 run (D r3) misheard turn 3 ("And so might all America."). In all 4 of those runs barge-in #2 landed at about 405-408 ms from speech onset, versus about 104-215 ms in the passing runs. That is a hunch to verify: a late barge-in #2 on 3G may be swallowing the start of turn 3.
+- Next: rerun the 4-lane set with the new log to measure dt_n/dt_age at a leak. Then trace the turn-3-lost runs (b2 ~408 ms) through VS-STT and the VAD stop events.
