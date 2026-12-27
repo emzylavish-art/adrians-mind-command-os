@@ -7527,3 +7527,16 @@ Simulated room and network, real CPU models (base.en). Word-run gate for short r
 - 120 live decodes: wall p50 692 ms, p90 753 ms, max 810 ms; at most 11 tokens; 0 empty; 0 turns with every segment gated; 0 SLOW. The decode times match the float32 timing from cycle 831, which confirms float32 was in use.
 - Voice-to-voice p50 stayed at the int8 level (c830 int8: 384 ms; c832 float32: 381 ms), even though each decode got about 136 ms slower. The max rose from 505 to 572 ms. One float32 run is one sample, not proof that the int8 runaway is gone. Earlier int8 runs hit a garbled decode in about 1 of 12 runs (c827, c828, c830).
 - Next: a second float32 run of 12 to reach 24 runs with no garbled decodes. Then propose float32 as the speak-path default (in the HANDS_FREE_ECHO_DEFAULTS or the shared_box profile), with int8 kept as the opt-out.
+
+
+## Cycle 833 (2026-12-27, second float32 run: 24 runs, 0 garbled decodes)
+
+- Two-lane regression with VS_WHISPER_COMPUTE_TYPE=float32 (scripts/voice/run_cycle833.sh): 11 of 12 runs ALL_OK. Voice-to-voice over 72 turns: p50 365 ms, p90 426 ms, max 457 ms, 0 over 1 s.
+- 121 decodes: wall p50 709 ms, p90 764 ms, max 816 ms; at most 12 tokens; 0 empty, 0 with every segment gated, 0 repetition retries, 0 SLOW.
+- Float32 total over c832 and c833: 24 runs, 241 decodes, 0 garbled or runaway decodes. For comparison, int8 had a garbled decode in about 1 of 12 runs (c827, c828, c830).
+- 1 failure, not from speech-to-text: laneB r5, handoff_wifi_to_3g_8k, a false barge-in after turn 3 (post_t3_false=1).
+  - 1.37 s into the bot's turn-3 reply on 3G, the VAD path fired a barge-in (trig=vad, not dt_fast).
+  - The leaked echo, 1.54 s of audio, was transcribed as "That's possible statement." and answered.
+  - Echo-canceller stats for that case: last_lag 272 ms, 3G lag median 241 ms (range 43 to 286 ms), lag_jumps_blocked 23, level_gated 269, corr_gated 83.
+  - The previous post_t3_false in this series was c825 laneA r2. That makes 2 such failures in about 80 runs since c824.
+- Next: replay the c833 laneB r5 far-end and mic streams through echo_cancel to see why the lag tracker let echo through at about 270 ms of 3G lag. Then propose float32 as the speak-path default, now that it has 24 runs with 0 garbled decodes.
