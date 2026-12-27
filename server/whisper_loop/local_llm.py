@@ -77,7 +77,7 @@ def model_available(path: Path | str | None = None) -> bool:
 def llm_threads() -> int:
     """llama.cpp threads: VS_LLM_THREADS (1..64) if set, else 4 (the previous fixed value).
     Cycle 821: lets two pipelines on one box avoid oversubscribing the CPU."""
-    v = os.environ.get("VS_LLM_THREADS", "").strip()
+    v = (setting("VS_LLM_THREADS") or "").strip()
     if v.isascii() and v.isdigit() and 0 < int(v) <= 64:
         return int(v)
     return 4
@@ -218,6 +218,9 @@ class LocalLLM(FrameProcessor):
                 # barge-in/next-turn or back-to-back session threads otherwise race on
                 # the mutable KV cache (causing SIGABRT or silent empty replies).
                 with _lock_for(self.model_path):
+                    # Cycle 822: lock-acquired mark splits llm_start -> llm_first_tok into lock wait vs eval
+                    # (shared_box runs showed 9.2-10.0 s llm_start -> first token stalls on t2).
+                    stage_mark("llm_lock", src_id)
                     if stop.is_set():
                         return
                     llm = load_llm(self.model_path)

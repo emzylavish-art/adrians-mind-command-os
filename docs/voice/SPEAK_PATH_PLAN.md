@@ -7407,3 +7407,16 @@ Simulated room and network, real CPU models (base.en, plain). Thread oversubscri
 - Reading: oversubscription explains the intermittent dead turns and multi-second stalls. Capping trades about 40 ms median v2v (and about 140 ms median STT) for a much tighter tail (max 664 vs 4332 ms). Defaults unchanged so far.
 - Next: a "shared_box" loop profile with the caps, then run two capped pipelines together (6+ runs each) to confirm 0 failures before making it the default when more than one pipeline runs.
 
+
+## Cycle 822 (20261227T100332Z)
+Simulated room and network, real CPU models (base.en). shared_box thread-cap profile, then two capped pipelines side by side.
+- Added VS_WHISPER_LOOP_PROFILE=shared_box (VS_WHISPER_THREADS=2, VS_LLM_THREADS=2, VS_TTS_THREADS=2). The three thread readers (whisper_stt.stt_threads, local_llm.llm_threads, piper_tts.tts_threads) now read through loop_profile.setting(), so the profile applies; an explicit env var still wins and default/fast/accurate are unchanged. Tests: test_shared_box_profile.py. whisper_loop suite 256 passed.
+- Run (scripts/voice/run_cycle822.sh): two handoff_ambient lanes at once, 6 runs each, both shared_box, VS_STAGE_LOG=1 (1-min load average 1.8–4.6).
+  - 9 of 12 runs ALL_OK; 3 failed (laneA r1 two cases, laneA r6 one, laneB r5 one): 4 of 48 cases failed.
+  - v2v n=72: p50 328, p90 422, max 10010 ms; 5 over 1 s, all t2 turns of 9181–10010 ms. STT text was correct in every stalled turn except decoding noise in laneA r1.
+  - Preload ms per run: 1115–1613, one outlier 3431.
+- Stage log localizes the stall: laneB r5 ambient acoustic_bargein t2 decode 593 ms, then llm_start -> llm_first_tok 9.72 s, then first clause 205 ms and tts_first_audio 62 ms later. The stall is inside the llama.cpp step (model-lock wait or prompt eval), not STT or TTS.
+- Reading: capping threads alone does not remove the multi-second stalls when two pipelines share the box; the 4332 ms → 664 ms tail improvement from cycle 821 (one capped pipeline beside one default one) did not hold for two capped pipelines. Not made default.
+- Added stage mark llm_lock (after the model lock is taken) so the next run splits lock wait from eval.
+- Next: rerun two lanes with llm_lock marks; if it is eval, test llama.cpp n_threads_batch / smaller batch or a per-process LLM thread pin; if it is lock wait, find what holds the lock (cancelled generation still streaming).
+

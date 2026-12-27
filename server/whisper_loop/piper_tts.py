@@ -35,7 +35,7 @@ from pipecat.frames.frames import (
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
-from loop_profile import stage_mark
+from loop_profile import setting, stage_mark
 
 VOICE = Path(__file__).resolve().parents[2] / ".models" / "piper" / "en_US-lessac-low.onnx"
 _CACHE: dict[str, PiperVoice] = {}
@@ -138,7 +138,7 @@ def _lock_for(path: Path | str | None = None) -> threading.Lock:
 
 def tts_threads() -> int:
     """Piper ONNX intra-op threads: VS_TTS_THREADS (1..64) if set, else 0 = onnxruntime default."""
-    v = os.environ.get("VS_TTS_THREADS", "").strip()
+    v = (setting("VS_TTS_THREADS") or "").strip()
     if v.isascii() and v.isdigit() and 0 < int(v) <= 64:
         return int(v)
     return 0

@@ -164,7 +164,7 @@ def stt_threads() -> int:
     """CPU threads for faster-whisper: VS_WHISPER_THREADS if set, else min(4, cores).
     probe-results/whisper_stt_tail_cost.json: 8 threads had a lower median than 4 on this
     8-core shared box but much worse outliers, so 4 stays the default."""
-    v = os.environ.get("VS_WHISPER_THREADS", "").strip()
+    v = (setting("VS_WHISPER_THREADS") or "").strip()
     if v.isascii() and v.isdigit():
         n = int(v)
         if n > 0:
