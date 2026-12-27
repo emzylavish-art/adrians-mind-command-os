@@ -918,6 +918,15 @@ class BotSpeechMonitor:
 _BARGEIN_LOG = os.environ.get("VS_STAGE_LOG", "").strip() == "1"
 
 
+def _mark_vad_boost() -> None:
+    """Cycle 842: tell the opt-in post-barge-in VAD window (whisper_loop/vad_boost) a dt_fast fired."""
+    try:
+        from vad_boost import mark_bargein
+    except Exception:  # noqa: BLE001
+        return
+    mark_bargein()
+
+
 def _bargein_log(msg: str) -> None:
     """Cycle 825: barge-in trace (VS_STAGE_LOG=1) to localize turns where an interrupt did not cut playback."""
     if _BARGEIN_LOG:
@@ -1102,6 +1111,7 @@ class AcousticBargeIn(FrameProcessor):
                         inter.metadata["trigger"] = "dt_fast"
                         self.monitor.mark_interrupted(inter.id)
                         _bargein_log(f"emit trig=dt_fast id={inter.id}")
+                        _mark_vad_boost()
                         await self.push_frame(inter, direction)
                 elif dt_rms is not None and dt_rms >= 0.5 * self.fast_dt_min_rms:
                     # Brief inter-syllable dip during confirmed double-talk: hold streak rather than hard-resetting

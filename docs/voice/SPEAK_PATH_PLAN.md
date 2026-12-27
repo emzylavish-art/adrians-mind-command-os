@@ -7620,3 +7620,11 @@ Traced 4-lane load (scripts/voice/run_cycle841.sh, N=12, 48 fresh seeds, VS_VAD_
 - Lost turn 3 caught with the QUIET trace (lane C r7, seed 2126). After barge-in #2 (dt_fast), Silero kept getting frames: smoothed volume reached 0.97 during turn 3. But Silero confidence peaked at only 0.65, under the 0.7 threshold, so VAD never started and turn 3 was never sent to STT. Cause measured: low Silero confidence on post-barge-in user speech, not missing audio or a muted path.
 - A/B: the same 48 seeds with VS_VAD_CONFIDENCE=0.6 (scripts/voice/run_cycle841b.sh): 44 of 48 ok. v2v p50 460.4 ms, max 557.4 ms, 0 over 1 s. Seed 2126 passed, but 2 echo false barge-ins appeared (seeds 1906, 2316) plus 2 other failures (seeds 2146, 2346). A global 0.6 threshold is worse (44 vs 47), so the default stays 0.7.
 - Next: a targeted fix. Lower the Silero threshold (e.g. to 0.55) only for a short window (about 1.5 s) after an acoustic barge-in fires, when the user is known to be talking, and keep 0.7 elsewhere. Opt-in first, then A/B on the same seeds.
+
+## Cycle 842: opt-in post-barge-in VAD confidence window
+
+- New: server/whisper_loop/vad_boost.py (+ test_vad_boost.py, 4 tests). Opt-in via VS_VAD_BOOST_CONF (e.g. 0.55) and VS_VAD_BOOST_MS (default 1500). AcousticBargeIn dt_fast calls mark_bargein(); for the window after it, the Silero threshold drops to the boost value (never raised), then returns to 0.7. Default off; no behaviour change unless set.
+- A/B on the same 48 seeds as cycle 841b (scripts/voice/run_cycle842.sh, 4 lanes x 12, handoff_wifi_to_3g_8k, VAD trace on; simulated network, real CPU models): 48/48 ok. Voice-to-voice over 96 turns: p50 403.7 ms, max 566.5 ms, 0 over 1 s. Barge-in p50 244.6 ms, max 465.3 ms. 0 post-turn-3 false barge-ins. 96 boost marks logged (2 per run).
+- Same seeds, global 0.6 (c841b): 44/48, p50 460.4, 2 false barge-ins. Seeds 2126 (lost turn 3), 1906/2316 (echo), 2146/2346 (lag) all pass with the window.
+- Tests: test_vad_boost/test_vad/test_vad_trace 11 passed; test_ws_server + test_vad_dt_gate 74 passed. dry_construct_all.py exit 0.
+- Next: confirm on fresh seeds (not the tuning seeds) before considering it as default for the 3G profile.

@@ -455,6 +455,11 @@ def make_vad() -> FrameProcessor | None:
         if setting("VS_VAD_TRACE").strip() == "1":  # cycle 840: opt-in conf/vol trace on VAD stops
             from vad_trace import traced
             _cls = traced(SileroVADAnalyzer)
+        boost_c = _parse_finite_float(setting("VS_VAD_BOOST_CONF"), None, min_val=0.0, max_val=1.0)
+        if boost_c is not None:  # cycle 842: opt-in lower threshold only right after an acoustic barge-in
+            from vad_boost import boosted
+            boost_ms = _parse_finite_float(setting("VS_VAD_BOOST_MS", "1500"), 1500.0, min_val=0.0)
+            _cls = boosted(_cls, boost_c, (boost_ms if boost_ms is not None else 1500.0) / 1000.0)
         proc = VADProcessor(vad_analyzer=_cls(params=VADParams(**kw)))
         FALLBACKS.pop("vad", None)
         return proc
