@@ -7,6 +7,7 @@ on:
     paths:
       - 'patches/*.patch'
       - 'patches/parts/v6.part06.txt'
+      - 'patches/run-drive-pull.txt'
   workflow_dispatch:
 
 concurrency:
@@ -28,18 +29,27 @@ jobs:
           ref: feat/chat-locked-visual-upgrade
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Reassemble v6 parts if present
+      - name: Pull verified patches from Google Drive
+        run: |
+          set -euo pipefail
+          mkdir -p patches
+          echo "Downloading v6 full patch from Drive..."
+          curl -fsSL "https://drive.usercontent.google.com/download?id=1_JxMbFHBKcr5fXSrlBI6KZGfB60PMw8I&export=download&confirm=t" -o patches/01-v6.patch
+          echo "8a8799c14d6d3b0825f3387bb4d2a9ef7af8cacc5fbc1635eaa553bd98d331dd  patches/01-v6.patch" | sha256sum -c -
+          echo "Downloading follow-up 02-07 patch from Drive..."
+          curl -fsSL "https://drive.usercontent.google.com/download?id=1HRDdvts6LG3XOwL7F9e9aoGfPSKxLTyv&export=download&confirm=t" -o patches/02-followup.patch
+          echo "df38d84f2bf867df39eebd81ca98cf56c595c1d0ebe299b4954acf50edfb936e  patches/02-followup.patch" | sha256sum -c -
+          echo "Both patches downloaded and SHA-256 verified"
+
+      - name: Reassemble v6 parts if present (fallback)
         run: |
           set -euo pipefail
           if ls patches/parts/v6.part*.txt >/dev/null 2>&1; then
-            echo "Reassembling v6 from parts..."
+            echo "Reassembling v6 from parts (fallback)..."
             cat patches/parts/v6.part*.txt > patches/01-v6.patch
             echo "8a8799c14d6d3b0825f3387bb4d2a9ef7af8cacc5fbc1635eaa553bd98d331dd  patches/01-v6.patch" | sha256sum -c -
             mkdir -p patches/applied
             mv patches/parts/v6.part*.txt patches/applied/ || true
-            echo "Reassembly complete and SHA verified"
-          else
-            echo "No v6 parts found, skipping reassembly"
           fi
 
       - name: Apply uploaded patches
@@ -76,7 +86,7 @@ jobs:
             echo "No changes to commit"
             exit 0
           fi
-          git commit -m "chore(chat): apply uploaded patches (reassembled v6 + followups)"
+          git commit -m "chore(chat): apply Drive-pulled patches (v6 + followup 02-07)"
           git push origin HEAD:feat/chat-locked-visual-upgrade
 
       - name: Ensure Draft PR exists
@@ -88,7 +98,7 @@ jobs:
           if [ -z "$existing" ]; then
             gh pr create --draft \
               --title "feat(chat): locked visual upgrade v6 + reliability stack" \
-              --body "Auto-applied from patches/ on feat/chat-locked-visual-upgrade. Do not merge until reviewed." \
+              --body "Auto-applied from verified Google Drive patches on feat/chat-locked-visual-upgrade. SHA-256 checked. Do not merge until reviewed." \
               --base main \
               --head feat/chat-locked-visual-upgrade
           else
