@@ -7292,3 +7292,28 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Next: run a WER tally over N≥6 runs of the 3-turn handoff/multiturn turn-3 JFK text, base.en with and without prefix+spec. Adopt only if WER is not worse.
 - Verification: see commit message. Local commit only (weekly usage 70.8% < 90%; not pushed).
 
+
+
+## Cycle 811: WER tally for base.en with and without prefix + spec on the 3-turn probes
+
+- New tool: scripts/voice/probe_wer_tally.py. It reads the `t2_stt='…'` and `t3_stt='…'` values from multi-turn probe summary lines and computes WER against fixed references:
+  - turn 2: "what is the weather like in lagos"
+  - turn 3: "and so my fellow americans"
+  - Text is lowercased and punctuation is stripped before comparing.
+- New runs: base.en without prefix or spec ("plain"), 2 runs each of multiturn_3g and handoff_ambient. All 4 runs reported ALL_OK. The room and network were simulated; all models ran for real on the local CPU. Outputs: docs/voice/probe-runs/cycle811_*.out. The prefix_spec data is from cycle 810, and the accurate and tiny data from cycle 808.
+- Results (mean WER, exact matches):
+
+  | Config | Turn 2 (n) | Turn 2 mean WER | Turn 2 exact | Turn 3 (n) | Turn 3 mean WER | Turn 3 exact |
+  |---|---|---|---|---|---|---|
+  | plain base.en | 12 | 0.071 | 8/12 | 10 | 0.200 | 3/10 |
+  | prefix+spec base.en | 12 | 0.155 | 8/12 | 10 | 0.200 | 2/10 |
+  | accurate profile (cycle 808, 1 run each) | 6 | 0.119 | 4/6 | 5 | 0.280 | 0/5 |
+  | tiny.en default (cycle 808, 1 run each) | 6 | 0.071 | 5/6 | 5 | 0.320 | 2/5 |
+
+- Reading:
+  - Turn 3: prefix+spec does not make JFK WER worse; both configs are at 0.200. "And so I fell America." also appears in plain base.en, so cycle 810's suspicion was wrong: it is not a prefix artifact.
+  - Turn 2: prefix+spec has about double the WER. The worst cases are all 3G turn-2 utterances: "What is a water-liking leg up?" (0.71), "What is a butterfly in legos?" (0.57) and "What is a butterfly in Lagos?" (0.43). Plain base.en's worst was "That is the weather like in Lake Us." (0.43). The sample is small. Plausible cause, not traced: a prefix commit splits the short 3G turn-2 question at a loss gap.
+- Decision: hands-free defaults stay as they are. Prefix+spec does not go in as-is.
+- Next: try prefix+spec with a higher VS_WHISPER_MIN_PREFIX_MS (e.g. 800–1200 ms), so short questions are not split. Check both the 4g_louder latency win (cycle 809) and the 3G turn-2 WER.
+- Verification: see commit message. Local commit only (weekly usage 70.9% < 90%; not pushed).
+
