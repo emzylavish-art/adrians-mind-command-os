@@ -7646,3 +7646,10 @@ Traced 4-lane load (scripts/voice/run_cycle841.sh, N=12, 48 fresh seeds, VS_VAD_
 - ON: 48/48 ok. v2v n=96 p50 492.6 ms, p90 643.9, max 848.7, 0 over 1 s. Barge-in p50 283.2, max 449.8 ms. 0 lost turn 3, 0 false barge-ins.
 - Reading: the window removes the lost-turn-3 failure on fresh seeds with no false-barge-in cost, but costs about +48 ms v2v p50 (+170 ms max) in this pair; one pair, so the latency delta is not yet significant. The 12 "America(ns)" clips seen in c843 dropped to 1 at normal load, so that clipping was load-induced, not a window effect.
 - Next: repeat the sequential pair once (order swapped, ON first) to see whether the +48 ms p50 holds; if it does, try a shorter window (1.0 s) to recover latency.
+
+## Cycle 845 (order-swapped control of the post-barge-in VAD window)
+Sequential, never concurrent, ON first this time: ON 17:20:20-17:26:31 Lagos time, then OFF 17:26:37-17:32:45. Same c843 fresh seeds (offsets 10010+), 4 lanes x N=12 (A-C wifi->3G, D 3G->wifi). Network simulated, CPU models real. End-of-run load1: ON about 2.1-2.4, OFF about 3.7-3.9 on 8 cores (OFF ran slightly hotter).
+- ON: 48/48 ok. v2v n=96 p50 407.7 ms, p90 502.4, max 666.0, 0 over 1 s. Barge-in p50 285.3, max 568.1. 0 lost turn 3, 0 false barge-ins.
+- OFF: 45/48 ok. v2v n=95 p50 420.6 ms, p90 502.8, max 1108.9, 1 over 1 s. Barge-in p50 283.7, max 606.6. 1 lost turn 3, 1 false barge-in, STT clips "and so my fellow America." and "And so my".
+- Two-pair result (c844 OFF-first, c845 ON-first): ON-minus-OFF v2v p50 = +47.7 ms and -12.9 ms, mean +17.4 ms. The c844 +48 ms was mostly run-order effect. ON had 0 lost turns and 0 false barge-ins in both pairs; OFF had 1 lost turn in both.
+- Stop condition (2+ pairs, 0 lost, 0 false, p50 cost under 20 ms) is met on the mean. Next: make the window the default (VS_VAD_BOOST_CONF=0.55, 1500 ms) with VS_VAD_BOOST_OFF=1 as the opt-out.
