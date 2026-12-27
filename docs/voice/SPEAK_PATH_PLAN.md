@@ -7198,3 +7198,27 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - (4) Find the cause of the TTS first-chunk stalls.
 - Verification: see commit message. Local commit only (weekly usage 70.1% < 90%; not pushed).
 
+
+
+## Cycle 807: the accurate loop profile (prefix + spec120 promote) on the hands-free 4g_louder_reverb path
+
+- Finding: the real path never takes EARLY_START_WORDS.
+  - FasterWhisperSTT transcribes in batch and emits no InterimTranscriptionFrame. LocalLLM starts only on TranscriptionFrame. The early-start logic exists only in StubLLM (loop.py).
+  - The hands-free probe had not been using the existing latency levers. The speculative tail (VS_WHISPER_SPEC_MS) starts decoding during the VAD stop wait, and the prefix commit adds to it. Both live in VS_WHISPER_LOOP_PROFILE=accurate, which also sets base.en, CHUNK=auto and LLM_STRIP_END. HANDS_FREE_ECHO_DEFAULTS sets none of them.
+- Run: VS_WHISPER_LOOP_PROFILE=accurate, VS_STAGE_TRACE=1, base.en, stop_secs 0.3 (hands-free default), fdt3. 3 runs, 9 barge-in scenarios plus 9 echo-only. The room and network are simulated; all models are real on the local CPU. No code change. Outputs are in docs/voice/probe-runs/cycle807_*.out.
+- Correctness:
+  - ok in 18/18.
+  - "Lagos" in 9/9 turn-2 transcripts, and all 9 read exactly "What is the weather like in Lagos?".
+  - 1 interrupt per barge-in. Echo-only had 0 interrupts in 9/9.
+- Timing, median (range), n=9, compared with cycle 806 (same settings without the profile):
+  - speech end -> STT final: 472.92 ms (394.45–608.84), down from 705.85 ms, so about 233 ms faster.
+  - speech end -> client first audio: 720.58 ms (627.62–863.67), down from 1016.60 ms. 0 of 9 went over 1 s, against 5 of 9 before.
+  - The stages after STT barely changed: LLM first clause about 108–123 ms after the first token, TTS first audio about 41–135 ms.
+- Caveats:
+  - One turn-2 utterance and a simulated room.
+  - The profile turns on several levers together. I did not isolate which one made the difference.
+  - Cycles 775–777 found that prefix splits at a 200 ms hangover raised WER on JFK with tiny.en. This run used base.en at 300 ms.
+  - The defaults are unchanged.
+- Next: run the accurate profile on the other hands-free probes (multiturn 3G, phone, reverb phone, handoff ambient) to check accuracy and barge-in. If they hold, propose adding the profile's STT levers to HANDS_FREE_ECHO_DEFAULTS.
+- Verification: see commit message. Local commit only (weekly usage 70.3% < 90%; not pushed).
+
