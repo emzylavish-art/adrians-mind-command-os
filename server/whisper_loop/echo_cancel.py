@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Mapping
+import os
 import time
 
 import numpy as np
@@ -107,6 +108,14 @@ def _pcm16_bytes(raw: object) -> memoryview | None:
         return None
     return mv[:n_bytes]
 
+
+
+def _lag_trace_log(msg: str) -> None:  # cycle 863
+    try:
+        from loguru import logger
+        logger.debug(msg)
+    except Exception:
+        print(msg, flush=True)
 
 class PlaybackRef:
     def __init__(self, keep_s: float = 3.0, clock=time.perf_counter):
@@ -237,6 +246,7 @@ class EchoCancelIn(FrameProcessor):
         self.L, self.H = max(1, int(SR * _maxlag_ms / 1000)), max(1, int(SR * _hist_ms / 1000))
         self.mic_hist = np.zeros(0)
         self.corr_gated = 0; self.last_lag = None
+        self.lag_trace = os.environ.get("VS_EC_LAG_TRACE", "").strip() == "1"  # cycle 863
         # level gate (opt-in, level_k): while reference envelope is active, treat a frame as echo unless
         # its energy exceeds level_k x learned ERL x reverb-shaped energy envelope of delayed reference.
         # Direct + leaky-integrator tail tracks room decay without peak-hold overhang; ERL uses a clamped
@@ -367,6 +377,7 @@ class EchoCancelIn(FrameProcessor):
             c = abs(float(mh @ rr)) / den
             if c > best:
                 best, lag = c, k
+        _prev_lag_c863 = self.last_lag
         use_lag = lag
         if best >= 0.25:
             if self.last_lag is None:
@@ -427,6 +438,11 @@ class EchoCancelIn(FrameProcessor):
             self._lag_cand = None
             self._lag_cand_streak = 0
             use_lag = self.last_lag
+        if self.lag_trace and (self.last_lag != _prev_lag_c863 or (best >= 0.25 and use_lag != lag)):
+            # cycle 863: opt-in (VS_EC_LAG_TRACE=1) log of every committed lag change and every held/blocked estimate
+            _f = "na" if _prev_lag_c863 is None else f"{_prev_lag_c863 * 1000.0 / SR:.0f}"
+            _t = "na" if self.last_lag is None else f"{self.last_lag * 1000.0 / SR:.0f}"
+            _lag_trace_log(f"VS-ECHOLAG {'move' if self.last_lag != _prev_lag_c863 else 'hold'} from_ms={_f} to_ms={_t} est_ms={lag * 1000.0 / SR:.0f} best={best:.2f} erl={'none' if self._level_erl is None else 'set'} dt={int(bool(dt_active))} blocked={self.lag_jumps_blocked}")
         rc = r[L - use_lag + H - n:L - use_lag + H]
         m_e = float(mic @ mic)
         rc_e = float(rc @ rc)
