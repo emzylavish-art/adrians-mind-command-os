@@ -7582,3 +7582,12 @@ Simulated room and network, real CPU models (base.en). Word-run gate for short r
 - Code: AcousticBargeIn.dt_hist_age_ms() plus dt_n / dt_age_ms on every VAD emit log, so the next leak shows whether the dt history was empty or just stale. +1 test (test_vad_dt_gate.py 7 passed).
 - New failure seen under 4-lane load: 3 runs (B r1, B r3, C r5) never decoded turn 3 (no STT decode#3; t3 None). 1 run (D r3) misheard turn 3 ("And so might all America."). In all 4 of those runs barge-in #2 landed at about 405-408 ms from speech onset, versus about 104-215 ms in the passing runs. That is a hunch to verify: a late barge-in #2 on 3G may be swallowing the start of turn 3.
 - Next: rerun the 4-lane set with the new log to measure dt_n/dt_age at a leak. Then trace the turn-3-lost runs (b2 ~408 ms) through VS-STT and the VAD stop events.
+
+## Cycle 838 (2026-12-27, 15:51 Lagos time)
+
+Rerun of the cycle 837 load (wifi-to-3G case alone, 4 concurrent lanes x 6 runs) with the c837 dt_n/dt_age_ms VAD-emit logging, 24 fresh seeds (offsets 6010-9060). Script: scripts/voice/run_cycle838.sh; aggregate: scripts/voice/agg_cycle838.py. Wall 3m09s. Network simulated, CPU models real.
+
+- 23 of 24 ok. Voice-to-voice over 48 turns: p50 496.7 ms, max 1768.4 ms, 1 over 1 s (the failing run). Barge-in from speech onset over 48: p50 240.6 ms, max 450.5 ms.
+- Echo leak not reproduced: 0 post-turn-3 false barge-ins and 0 acoustic VAD emits, so dt_n/dt_age_ms could not be measured this cycle.
+- The c837 hunch (barge-in #2 near 405-408 ms causes the lost turn 3) is falsified: 22 passing runs had b2 between 386 and 450 ms.
+- The one failure (lane B r4, seed 7196, ul_drops 56) is a different mode: turn 3 was split by a VAD stop (Silero stop_secs=0.3) into "and so" and then "Bye fellow American." 0.67 s later, so the turn-3 reply came at 1768 ms. Hunch to verify: a 3G uplink drop burst made a gap of more than 300 ms mid-utterance. Candidate fix: a short continuation window (merge an STT turn that starts within ~700 ms of the previous stop before the LLM reply commits), opt-in first.

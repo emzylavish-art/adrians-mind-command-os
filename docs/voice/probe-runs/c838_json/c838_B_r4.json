@@ -1,0 +1,69 @@
+{
+  "probe": "pipecat_ws_handoff_ambient_acoustic_bargein",
+  "resampler_backend": "soxr",
+  "preload_ms": 1566.17,
+  "all_ok": false,
+  "passed": 0,
+  "total": 1,
+  "cases": [
+    {
+      "profile": "handoff_wifi_to_3g_8k",
+      "wire_sr": 8000,
+      "rt60_ms": 400.0,
+      "echo_db": -12.0,
+      "echo_delay_ms": 40.0,
+      "start_net": "wifi",
+      "handoff_net": "3g",
+      "final_net": "3g",
+      "seed": 7196,
+      "dl_drops": 2,
+      "ul_drops": 56,
+      "ambient": false,
+      "ambient_bursts": 0,
+      "turn1_stt_text": "And so am I fellow Americans!",
+      "turn1_audio_bytes": 14720,
+      "acoustic_interrupted_count": 2,
+      "lag_trace_by_net_ms": {
+        "wifi": {
+          "n": 33,
+          "median": 19.0,
+          "min": 5.0,
+          "max": 28.0
+        },
+        "3g": {
+          "n": 206,
+          "median": 222.0,
+          "min": 19.0,
+          "max": 258.0
+        }
+      },
+      "echo_cancel_stats": {
+        "frames": 1339,
+        "gated": 0,
+        "level_gated": 81,
+        "corr_gated": 20,
+        "last_lag_ms": 222.0,
+        "lag_jumps_blocked": 15
+      },
+      "name": "handoff_wifi_to_3g_8k__back_to_back_3turn",
+      "ok": false,
+      "turn1_bleed_after_ack_bytes": 0,
+      "bargein1_from_speech_onset_ms": 105.42,
+      "turn2_stt_text": "What is the weather like in Lagos?",
+      "turn2_audio_bytes": 16000,
+      "turn2_v2v_ms": 639.68,
+      "turn2_bleed_after_ack_bytes": 0,
+      "bargein2_from_speech_onset_ms": 424.44,
+      "turn3_stt_text": "and so",
+      "turn3_audio_bytes": 12800,
+      "turn3_v2v_ms": 1768.4,
+      "post_turn3_false_bargeins": 0,
+      "turn3_extra_stt_texts": [
+        "Bye fellow American."
+      ],
+      "post_turn3_echo_stt_texts": [],
+      "lag_tracks_handoff": true
+    }
+  ],
+  "scope_note": "Loopback 127.0.0.1 WebSocket with real local CPU models (faster-whisper tiny.en, llama.cpp Qwen2.5-0.5B, Piper en_US-lessac-low, Silero VAD), simulated synthetic RIR echo coupling, deterministically simulated Wi-Fi/3G delay/jitter/packet-drop handoff and synthetic ambient noise; not a real room, speaker, microphone, or radio link."
+}
