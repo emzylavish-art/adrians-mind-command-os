@@ -16,6 +16,7 @@ import { createAgentReadOnlyTools, selectRelevantConnectedTools, shouldUseConnec
 import { createAgentGithubReadTools } from "./agent-github-read.server.ts";
 import { emptyWorkspace } from "./workspace.ts";
 import { consultationResponse, providerResponse } from "./provider-response.ts";
+import { SSE_HEADERS } from "./stream.ts";
 import { isOpenRouterFreeModel } from "./provider-catalog.ts";
 import { sharedProviderCircuits } from "./integration-resilience.ts";
 import { validatePrimaryConfiguration } from "./turn-primary-selection.ts";
@@ -209,7 +210,7 @@ export async function prepareMindTurnWithHelp(userId: string, data: TurnBody, co
   const controls = parseModelControls(data.modelControls);
   if (!controls.ok) return controls;
   const tier = resolveModelTier(data.modelTier, text || "image", process.env, { previousTier: ["Fast", "Expert", "Heavy", "Build"].includes(String(data.previousTier)) ? data.previousTier as Exclude<import("./model-tiers").ModelTier, "Auto"> : undefined, controls: controls.controls });
-  const catalogs = await listEnvironmentModelCatalogs(userId).catch(() => null);
+  const catalogs = await listEnvironmentModelCatalogs(userId).catch((error) => { warnOptionalRead("environment-model-catalogs", error); return null; });
   if (!catalogs) return { ok: false as const, error: "Current model catalogue evidence could not be read. Nothing was sent." };
   const catalog = catalogForProvider(catalogs, "grok");
   if (data.requestedModel != null && !isAvailableGrokSelection(data.requestedModel, process.env, catalog)) return { ok: false as const, error: "The selected Grok model is unavailable in the current catalogue. Your selection was preserved; nothing was substituted." };
@@ -299,8 +300,16 @@ function logicSse(input: {
   };
   const body = `event: delta\ndata: ${JSON.stringify({ text: input.text })}\n\nevent: done\ndata: ${JSON.stringify(done)}\n\n`;
   return new Response(body, {
-    headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" },
+    headers: { ...SSE_HEADERS },
   });
+}
+
+/** Log a non-secret warning when an optional Chat tool or catalog read degrades gracefully. */
+function warnOptionalRead(label: string, error: unknown): void {
+  const name = error instanceof Error && error.name ? error.name : "Error";
+  const raw = error instanceof Error ? error.message : "";
+  const safe = raw.replace(/\b(?:Bearer|sk-|xai-|AIza|ghp_|gho_)\S+/gi, "[redacted]").replace(/[\r\n]+/g, " ").slice(0, 160);
+  console.warn(`[chat-turn] optional read failed (${label}): ${name}${safe ? `: ${safe}` : ""}`);
 }
 
 async function handleLogicTurn(userId: string, data: TurnBody, route: LogicRouteId, preflight: () => Promise<Response | null>, markDispatched: () => void, settle: (result: DispatchOutcome) => Promise<void>): Promise<Response> {
@@ -512,7 +521,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
     const result=await readAuthorizedNativeConnector(userId,nativeRead,scope.workspaceId,request.signal,()=>{if(!anyDispatched)markDispatched();});
     if(!result.ok)return json({ok:false,provider:label,error:result.text},409);
     const done={text:result.text,provider:label,model:label+" API",usage:null,usedIds:[],requestId:null};
-    return new Response("event: delta\ndata: "+JSON.stringify({text:result.text})+"\n\nevent: done\ndata: "+JSON.stringify(done)+"\n\n",{headers:{"content-type":"text/event-stream","cache-control":"no-store","x-content-type-options":"nosniff"}});
+    return new Response("event: delta\ndata: "+JSON.stringify({text:result.text})+"\n\nevent: done\ndata: "+JSON.stringify(done)+"\n\n",{headers:{...SSE_HEADERS}});
   }
   const savedRead=typeof body.text==="string"&&!sanitizeAttachments(body.images).length?savedReadIntent(body.text):null;
   if(savedRead){
@@ -523,7 +532,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
     const result=await runAuthorizedSavedRead(userId,savedRead,request.signal,()=>{if(!anyDispatched)markDispatched();});
     if(!result.ok)return json({ok:false,provider:result.label,error:result.text},409);
     const done={text:result.text,provider:result.label,model:"Saved connector",usage:null,usedIds:[],requestId:null};
-    return new Response("event: delta\ndata: "+JSON.stringify({text:result.text})+"\n\nevent: done\ndata: "+JSON.stringify(done)+"\n\n",{headers:{"content-type":"text/event-stream","cache-control":"no-store","x-content-type-options":"nosniff"}});
+    return new Response("event: delta\ndata: "+JSON.stringify({text:result.text})+"\n\nevent: done\ndata: "+JSON.stringify(done)+"\n\n",{headers:{...SSE_HEADERS}});
   }
   const localOwner = userId === DEV_USER_ID && isLoopbackPreview() && !process.env.VERCEL && !process.env.VERCEL_ENV;
   const { githubAction, recordGithubTokenRefusal, runGithubAction } = await import("./github-turn.ts");
@@ -539,7 +548,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
       markDispatched();
       const result = await runGithubAction(action, grant.token, request.signal);
       const done = { ...result, model: "GitHub API", provider: "GitHub", usage: null, usedIds: [] };
-      return new Response("event: delta\ndata: " + JSON.stringify({text: result.text}) + "\n\nevent: done\ndata: " + JSON.stringify(done) + "\n\n", { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+      return new Response("event: delta\ndata: " + JSON.stringify({text: result.text}) + "\n\nevent: done\ndata: " + JSON.stringify(done) + "\n\n", { headers: { ...SSE_HEADERS } });
     } catch (error) {
       await recordGithubTokenRefusal(userId, error).catch(() => undefined);
       const detail = error instanceof Error && /^(GitHub|Reconnect GitHub)/.test(error.message) ? error.message : "GitHub's response could not be verified.";
@@ -566,7 +575,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
       markDispatched();
       const done = { text: local, model: "adrian-local", provider: "Adrian", usage: null, usedIds: [], requestId: null };
       const stream = `event: delta\ndata: ${JSON.stringify({ text: local })}\n\nevent: done\ndata: ${JSON.stringify(done)}\n\n`;
-      return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+      return new Response(stream, { headers: { ...SSE_HEADERS } });
     }
   }
   // Never trust instruction text from the browser. Resolve the exact current revision
@@ -625,7 +634,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
   if (!controls.ok) return json({ ok: false, error: controls.error }, 400);
   const environment = envCheck();
   if (!environment.ok) return json({ ok: false, error: environment.error }, 503);
-  const environmentCatalogs = await listEnvironmentModelCatalogs(userId).catch(() => null);
+  const environmentCatalogs = await listEnvironmentModelCatalogs(userId).catch((error) => { warnOptionalRead("environment-model-catalogs", error); return null; });
   if (!environmentCatalogs) return json({ ok: false, error: "Current model catalogue evidence could not be read. No helper was called.", ...(!anyDispatched ? { dispatched: false } : {}) }, 503);
   let selectedCapabilities: ModelCapabilities | undefined;
   let customSelection: { model: string; imageInput: boolean } | undefined;
@@ -787,7 +796,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
             const { databaseConfigured } = await import("./mcp/registry-store.ts");
             const db = databaseConfigured() ? await (await import("../db.ts")).getSql() : null;
             const remote = await createAgentReadOnlyTools(userId, db);
-            const github = /\b(github|repo|repository)\b/i.test(text) ? await createAgentGithubReadTools(userId).catch(() => []) : [];
+            const github = /\b(github|repo|repository)\b/i.test(text) ? await createAgentGithubReadTools(userId).catch((error) => { warnOptionalRead("github-read-tools", error); return []; }) : [];
             extraTools = selectRelevantConnectedTools([...remote, ...github], text);
           } catch {
             // If the registry cannot be read, expose no remote tools and retain ordinary chat.
@@ -795,7 +804,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
           if (extraTools.length > 0) {
             if (toolReady.openRouterFree) {
               const { readFinancialSnapshot, refreshVerifiedFreePricing } = await import("./financial-policy.server.ts");
-              const snapshot = await readFinancialSnapshot(userId).catch(() => null);
+              const snapshot = await readFinancialSnapshot(userId).catch((error) => { warnOptionalRead("financial-snapshot", error); return null; });
               const fresh = snapshot?.verifiedFreeModels.some(row =>
                 row.provider === "openrouter" && row.model === chosen.model && Date.parse(row.expiresAt) > Date.now());
               if (!fresh) {
@@ -946,12 +955,12 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
             if (isOpenRouterFreeModel(primary.model)) {
               try {
                 const { readFinancialSnapshot, refreshVerifiedFreePricing } = await import("./financial-policy.server.ts");
-                let snapshot = await readFinancialSnapshot(userId).catch(() => null);
+                let snapshot = await readFinancialSnapshot(userId).catch((error) => { warnOptionalRead("financial-snapshot", error); return null; });
                 let verified = snapshot?.verifiedFreeModels.some(row =>
                   row.provider === "openrouter" && row.model === primary.model && Date.parse(row.expiresAt) > Date.now()) === true;
                 if (!verified) {
                   const refreshed = await refreshVerifiedFreePricing(userId);
-                  snapshot = await readFinancialSnapshot(userId).catch(() => null);
+                  snapshot = await readFinancialSnapshot(userId).catch((error) => { warnOptionalRead("financial-snapshot", error); return null; });
                   verified = refreshed.ok && snapshot?.verifiedFreeModels.some(row =>
                     row.provider === "openrouter" && row.model === primary.model && Date.parse(row.expiresAt) > Date.now()) === true;
                 }
@@ -1411,12 +1420,12 @@ async function validateHelperConfiguration(userId: string, id: string, text: str
   if (id === "nemotron" || (id === "openrouter" && isOpenRouterFreeModel(selected.model))) {
     try {
       const { readFinancialSnapshot, refreshVerifiedFreePricing } = await import("./financial-policy.server.ts");
-      let snapshot = await readFinancialSnapshot(userId).catch(() => null);
+      let snapshot = await readFinancialSnapshot(userId).catch((error) => { warnOptionalRead("financial-snapshot", error); return null; });
       let verified = snapshot?.verifiedFreeModels.some(row =>
         row.provider === "openrouter" && row.model === selected.model && Date.parse(row.expiresAt) > Date.now()) === true;
       if (!verified) {
         const refreshed = await refreshVerifiedFreePricing(userId);
-        snapshot = await readFinancialSnapshot(userId).catch(() => null);
+        snapshot = await readFinancialSnapshot(userId).catch((error) => { warnOptionalRead("financial-snapshot", error); return null; });
         verified = refreshed.ok && snapshot?.verifiedFreeModels.some(row =>
           row.provider === "openrouter" && row.model === selected.model && Date.parse(row.expiresAt) > Date.now()) === true;
       }
@@ -1488,10 +1497,35 @@ async function askConnectedModule(userId: string, id: string, requestText: strin
         }),
       });
       if (!res.ok) return { ok: false, text: "", error: `Helper provider rejected this request (HTTP ${res.status}).` };
-      const parsed = readModelPayload(await res.text());
+      let raw = "";
+      if (res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let bytes = 0;
+        const maxBytes = 500_000;
+        try {
+          while (true) {
+            const next = await reader.read();
+            if (next.done) break;
+            bytes += next.value.byteLength;
+            if (bytes > maxBytes) {
+              void reader.cancel().catch(() => undefined);
+              return { ok: false, text: "", error: "Helper provider response exceeded size limit." };
+            }
+            raw += decoder.decode(next.value, { stream: true });
+          }
+          raw += decoder.decode();
+        } finally {
+          reader.releaseLock();
+        }
+      } else {
+        raw = await res.text();
+        if (raw.length > 500_000) return { ok: false, text: "", error: "Helper provider response exceeded size limit." };
+      }
+      const parsed = readModelPayload(raw);
       return { ok: Boolean(parsed.text), text: parsed.text, model: parsed.model, provider: "xai", usage: parsed.usage, requestId: res.headers.get("x-request-id") };
     } catch {
-      return { ok: false, text: "" };
+      return { ok: false, text: "", error: "Helper provider request failed before completion." };
     }
   }
   if (id === "nemotron" || id === "ollama" || id === "openrouter") {

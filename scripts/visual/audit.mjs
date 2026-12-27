@@ -168,7 +168,7 @@ async function auditState(page, viewportName, theme, label, report, fixtureName,
   const beforeAccessibility = await page.evaluate(buildStyleSnapshot);
   let axeTimer;
   const accessibility = await Promise.race([
-    new AxeBuilder({ page }).analyze(),
+    new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze(),
     new Promise((_, reject) => {
       axeTimer = setTimeout(() => reject(new Error(`TimeoutError: axe analyze exceeded 45s on ${viewportName}/${theme}/${label}`)), 45_000);
     }),
@@ -181,8 +181,8 @@ async function auditState(page, viewportName, theme, label, report, fixtureName,
     failedRequests: evidence.failedRequests.splice(0, 10),
     badResponses: evidence.badResponses.splice(0, 10),
   } : undefined;
-  const shot = fixtureName ? `${viewportName}-fixture-${slug(fixtureName)}.png` : `${viewportName}-${theme}-${slug(label)}.png`;
-  await page.screenshot({ path: resolve(artifactDir, shot), fullPage: false });
+  const shot = fixtureName ? (theme === "dark" ? `${viewportName}-fixture-${slug(fixtureName)}.png` : `${viewportName}-${theme}-fixture-${slug(fixtureName)}.png`) : `${viewportName}-${theme}-${slug(label)}.png`;
+  await page.screenshot({ path: resolve(artifactDir, shot), fullPage: false, mask: [page.locator('time, [data-testid="message-timestamp"]')] });
   report.states.push({
     viewport: viewportName,
     theme,
@@ -358,28 +358,30 @@ try {
     await context.close();
     }
     for (const fixtureName of requestedFixtures) {
-      const fixtureContext = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, isMobile: viewport.isMobile, serviceWorkers: "block" });
-      const fixture = VISUAL_FIXTURES[fixtureName];
-      const transport = await installVisualFixture(fixtureContext, baseUrl, fixtureName);
-      const page = await fixtureContext.newPage();
-      observeBrowser(page);
-      const browserErrors = [];
-      page.on("pageerror", (error) => browserErrors.push(error.stack || error.message));
-      page.on("console", (message) => { if (message.type() === "error") browserErrors.push(message.text()); });
-      try {
-        await page.addInitScript(() => window.localStorage.setItem("amcos.theme.v1", "dark"));
-        await page.goto(new URL(fixture.path, baseUrl).href, { waitUntil: "domcontentloaded" });
-        if (fixture.action) await fixture.action(page);
-        await page.getByText(fixture.expectedText, { exact: false }).filter({ visible: true }).first().waitFor({ state: "visible", timeout: 15_000 });
-        await auditState(page, viewport.name, "dark", fixture.destination, report, fixtureName);
-        const captured = report.states.at(-1);
-        captured.fixture = { id: fixtureName, synthetic: true, transport: transport.summary() };
-      } catch (error) {
-        const shot = `${viewport.name}-fixture-${slug(fixtureName)}-failed.png`;
-        await page.screenshot({ path: resolve(artifactDir, shot), fullPage: false }).catch(() => {});
-        report.failures.push({ viewport: viewport.name, theme: "dark", label: fixtureName, screenshot: shot, browserErrors: browserErrors.slice(0, 10), error: error instanceof Error ? error.message : String(error) });
+      for (const theme of ["dark", "light"]) {
+        const fixtureContext = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, isMobile: viewport.isMobile, serviceWorkers: "block" });
+        const fixture = VISUAL_FIXTURES[fixtureName];
+        const transport = await installVisualFixture(fixtureContext, baseUrl, fixtureName);
+        const page = await fixtureContext.newPage();
+        observeBrowser(page);
+        const browserErrors = [];
+        page.on("pageerror", (error) => browserErrors.push(error.stack || error.message));
+        page.on("console", (message) => { if (message.type() === "error") browserErrors.push(message.text()); });
+        try {
+          await page.addInitScript((selectedTheme) => window.localStorage.setItem("amcos.theme.v1", selectedTheme), theme);
+          await page.goto(new URL(fixture.path, baseUrl).href, { waitUntil: "domcontentloaded" });
+          if (fixture.action) await fixture.action(page);
+          await page.getByText(fixture.expectedText, { exact: false }).filter({ visible: true }).first().waitFor({ state: "visible", timeout: 15_000 });
+          await auditState(page, viewport.name, theme, fixture.destination, report, fixtureName);
+          const captured = report.states.at(-1);
+          captured.fixture = { id: fixtureName, synthetic: true, transport: transport.summary() };
+        } catch (error) {
+          const shot = theme === "dark" ? `${viewport.name}-fixture-${slug(fixtureName)}-failed.png` : `${viewport.name}-${theme}-fixture-${slug(fixtureName)}-failed.png`;
+          await page.screenshot({ path: resolve(artifactDir, shot), fullPage: false }).catch(() => {});
+          report.failures.push({ viewport: viewport.name, theme, label: fixtureName, screenshot: shot, browserErrors: browserErrors.slice(0, 10), error: error instanceof Error ? error.message : String(error) });
+        }
+        finally { await fixtureContext.close(); }
       }
-      finally { await fixtureContext.close(); }
     }
   }
 } catch (error) {

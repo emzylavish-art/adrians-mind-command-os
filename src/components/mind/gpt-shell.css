@@ -53,7 +53,9 @@ html[data-theme="light"] .gpt-rail nav a.nav-item {
 }
 
 .gpt-rail nav {
-  overflow: hidden !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  overscroll-behavior: contain;
 }
 
 /* Keep the blue Chat launcher readable against its saturated background. */
@@ -204,6 +206,7 @@ html[data-theme="light"] .gpt-rail nav a.nav-item {
 }
 
 .gpt-home {
+  min-height: calc(100vh - 4.25rem);
   min-height: calc(100dvh - 4.25rem);
   background: #000;
 }
@@ -235,7 +238,7 @@ html[data-theme="light"] .gpt-rail nav a.nav-item {
 .gpt-home .gpt-starters { order: 3; }
 .gpt-home [data-composer="floating"] { order: 4; margin-top: auto; }
 
-.gpt-home > :not(.gpt-starters):not(.masthead):not([data-composer="floating"]) {
+.gpt-home > :not(.gpt-starters):not(.masthead):not([data-composer="floating"]):not([data-testid="first-steps"]) {
   display: none !important;
 }
 
@@ -323,9 +326,10 @@ html[data-theme="light"] .gpt-rail nav a.nav-item {
 .gpt-home .composer-toolbar > button:first-child,
 .gpt-home .composer-send,
 .gpt-home .gpt-voice {
-  width: 2.6rem;
-  height: 2.6rem;
-  min-height: 2.6rem;
+  width: 2.75rem;
+  height: 2.75rem;
+  min-width: 44px;
+  min-height: 44px;
   justify-content: center;
   border: 0 !important;
   border-radius: 999px !important;
@@ -1828,7 +1832,55 @@ img.service-mark.on-tile {
 }
 
 .main-stage .gpt-home form button.composer-send {
-  display: none !important;
+  position: relative;
+  isolation: isolate;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  order: 3;
+  flex-shrink: 0;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 999px !important;
+  background: #8b5cf6 !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 18px rgba(139, 92, 246, 0.65), 0 0 6px rgba(34, 211, 238, 0.35);
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.main-stage .gpt-home form button.composer-send:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.main-stage .gpt-home form button.composer-send svg {
+  color: #ffffff !important;
+  stroke: currentColor !important;
+  fill: none;
+}
+
+.main-stage .gpt-home form button.composer-send:focus-visible {
+  outline: 2px solid #22d3ee !important;
+  outline-offset: 2px;
+}
+
+html[data-theme="light"] .main-stage .gpt-home form button.composer-send:focus-visible,
+html[data-adrian-theme="daylight"] .main-stage .gpt-home form button.composer-send:focus-visible {
+  outline: 2px solid #4f46e5 !important;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .main-stage .gpt-home form button.composer-send {
+    transition: none !important;
+  }
+  .main-stage .gpt-home form button.composer-send:active:not(:disabled) {
+    transform: none !important;
+  }
+}
+
+.main-stage .gpt-home form button.composer-send:disabled {
+  opacity: 0.48;
+  box-shadow: none;
 }
 
 .main-stage .gpt-home .composer-toolbar.flex.flex-wrap.gap-2 > button {

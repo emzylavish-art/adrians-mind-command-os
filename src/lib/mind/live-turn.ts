@@ -183,8 +183,13 @@ export async function consumeMindTurn(input: {
       };
     }
     if (input.signal.aborted) return stop();
-    if (step.done) break;
-    carry += decoder.decode(step.value, { stream: true });
+    if (step.done) {
+      carry += decoder.decode();
+      if (!carry.trim()) break;
+      carry += "\n\n";
+    } else {
+      carry += decoder.decode(step.value, { stream: true });
+    }
     const pulled = pullMindEvents(carry);
     carry = pulled.rest;
     for (const event of pulled.events) {
@@ -229,6 +234,7 @@ export async function consumeMindTurn(input: {
         return finished;
       }
     }
+    if (step.done) break;
   }
   return { ok: false, error: "The model connection closed before the reply finished. The provider may have processed this request.", code: "stream_incomplete", deliveryUncertain: true, ...evidence };
 }

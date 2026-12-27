@@ -182,7 +182,9 @@ export function parseMarkdownBlocks(source: string): BlockNode[] {
       i += 2;
       const rows: InlineNode[][][] = [];
       while (i < lines.length && (lines[i] ?? "").includes("|") && (lines[i] ?? "").trim()) {
-        rows.push(splitTableRow(lines[i] ?? "").map((c) => parseInlines(c)));
+        const cells = splitTableRow(lines[i] ?? "").map((c) => parseInlines(c));
+        while (cells.length < headers.length) cells.push([]);
+        rows.push(cells);
         i += 1;
       }
       blocks.push({ type: "table", headers, rows });

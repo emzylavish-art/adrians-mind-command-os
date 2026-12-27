@@ -41,7 +41,12 @@ async function centerIsReachable(locator) {
   });
 }
 
-const viewports = process.env.FIXTURE_QUICK === "true" ? [[390, 844, 100]] : [[390, 844, 100], [844, 390, 100], [320, 500, 100], [1024, 768, 200]];
+const BREAKPOINT_SWEEP_VIEWPORTS = [[639, 844, 100], [640, 844, 100], [641, 844, 100], [767, 844, 100], [768, 844, 100], [769, 844, 100], [1023, 844, 100], [1024, 844, 100], [1025, 844, 100]];
+const viewports = process.env.FIXTURE_QUICK === "true"
+  ? [[390, 844, 100]]
+  : process.env.FIXTURE_BREAKPOINT_SWEEP === "true"
+    ? [...BREAKPOINT_SWEEP_VIEWPORTS]
+    : [[390, 844, 100], [844, 390, 100], [320, 500, 100], [1024, 768, 200]];
 for (const [width, height, rootPercent] of viewports) {
   const browser = await ({ chromium, webkit })[engine].launch({ executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined, ...(engine === "chromium" ? { args: ["--disable-gpu", "--disable-dev-shm-usage"] } : {}) });
   report.browserVersion = browser.version();
@@ -248,6 +253,8 @@ for (const [width, height, rootPercent] of viewports) {
           await composer.getByRole("list", { name: "Attached images" }).waitFor();
           await message.fill(Array(15).fill("Multiline draft").join("\n"));
         }
+        const docOverflowPx = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth));
+        assert(docOverflowPx <= 1, `Horizontal overflow (${docOverflowPx}px) at ${width}x${height} / ${count} turns.`);
         assert(await centerIsReachable(composer.getByRole("button", { name: "Send", exact: true })), `Send clipped on ${width}×${height} / ${count} turns.`);
         await page.screenshot({ path: resolve(artifactDir, `${label}-${count}-turns.png`) });
         const metrics = await page.evaluate(async () => {

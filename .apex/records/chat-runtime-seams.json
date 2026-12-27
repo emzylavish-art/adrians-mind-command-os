@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "objective": "Close Chat (/) runtime seam bugs in command-app.tsx: double-submit guard around operator.executeComposer, pendingImagesRef reset in runPlanner, 5th-image drop feedback, and pure React state updaters in applyCloudAttach.",
+  "constraints": "STRICT SCOPE: Chat (/) only. Do NOT touch src/lib/mind/workspace.ts (owned by PR #352), Speak, Dashboard, Build, Research, PR #348, or PR #352. Never push directly to main. Never expose secrets.",
+  "sourceOfTruth": "main @ d791c9a65aa3c76e835c3bad0fdc485ba4c37888",
+  "scope": "sendCommand, runPlanner, applyCloudAttach, and LiveVoiceBar onChatAttachImage inside src/components/mind/command-app.tsx.",
+  "acceptanceCriteria": [
+    "sendCommand guards operator.executeComposer with turnInFlight.current inside a try/finally so rapid double-submits cannot trigger duplicate tool calls.",
+    "runPlanner resets pendingImagesRef.current = [] alongside setPendingImages([]) when !replay.",
+    "Dropping a 5th image in runPlanner (retry restore or generated agent images), applyCloudAttach, or LiveVoiceBar onChatAttachImage emits a clear setError(...) message and keeps pendingImagesRef synchronized.",
+    "applyCloudAttach performs no setError/setNotice calls inside a React setState updater.",
+    "APEX record declares exact 1:1 bidirectional parity for src/components/mind/command-app.tsx."
+  ],
+  "implementation": {
+    "summary": "Added turnInFlight.current guard and try/finally around operator.executeComposer in sendCommand; reset pendingImagesRef.current alongside setPendingImages([]) in runPlanner when !replay; replaced silent 5th-image drops with explicit setError messages in runPlanner, applyCloudAttach, and LiveVoiceBar onChatAttachImage while moving setError/setNotice out of applyCloudAttach's React state updater.",
+    "files": [
+      "src/components/mind/command-app.tsx"
+    ]
+  },
+  "verification": [
+    "node scripts/apex-guard.mjs --staged verified exact 1:1 bidirectional parity standalone and across all 6 stacked Chat (/) records.",
+    "node --test passed 41/41 runnable zero-dependency suites on Node v18.20.4.",
+    "Secret and debug scan across staged diff returned 0 hits.",
+    "git apply --check and git apply --check --reverse verified against main @ d791c9a65aa3c76e835c3bad0fdc485ba4c37888 and stacked cleanly as patch #6.",
+    "Sandbox runs Node v18.20.4 without node_modules; npm run typecheck and npm run build (requires Node >=20.19.0) must be run locally or in CI."
+  ],
+  "risks": "Zero hunk overlap with patches #1-#5 or src/lib/mind/workspace.ts (PR #352). In React StrictMode, moving setError/setNotice outside the updater eliminates double-invocation side effects."
+}

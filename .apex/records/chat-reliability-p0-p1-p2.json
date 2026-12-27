@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "objective": "Harden Chat (/) SSE streaming reliability, EOF flushing, bounded error handling, abort propagation, and Playwright WCAG/overflow/error-mock QA gates.",
+  "constraints": "STRICT SCOPE: Chat (/) only. Do not modify Speak, Dashboard (?section=dashboard), Build, Research, PR #348, or PR #352. Never push directly to main. Never expose secrets, keys, or tokens.",
+  "sourceOfTruth": "main @ d791c9a65aa3c76e835c3bad0fdc485ba4c37888",
+  "scope": "Chat (/) SSE streaming helpers, provider call/stream abort & token defaults, Playwright visual/a11y/layout fixture scripts, and candidate-browser CI accessibility gate.",
+  "acceptanceCriteria": [
+    "All Chat (/) SSE streaming routes send X-Accel-Buffering: no and cache-control: no-cache, no-store, no-transform while preserving no-store and nosniff contracts.",
+    "Active SSE streams emit periodic : ping\\n\\n keep-alive comments cleared cleanly on finish, abort, or cancel.",
+    "Browser and relay SSE readers flush trailing TextDecoder bytes on EOF before completing or reporting incomplete streams.",
+    "Upstream 5xx HTTP status codes are preserved, OpenAI/Gemini/OpenRouter payloads apply default max token caps, Ollama streaming honors AbortSignal, and askConnectedModule bounds response reads to 500 KB.",
+    "CI browser-accessibility runs in release mode with WCAG 2 A/AA tags, dark+light fixture audits, dynamic timestamp masks, explicit scrollWidth <= clientWidth overflow assertions, opt-in -1px/+1px breakpoint sweeps, and the chat-stream-error route mock."
+  ],
+  "implementation": {
+    "summary": "Added shared SSE_HEADERS and SSE_PING_INTERVAL_MS keep-alive pings across relay, provider-response, and turn.server SSE routes; flushed TextDecoder on EOF in live-turn and relay; preserved 5xx status codes and added default 500-token caps in provider-call; bounded askConnectedModule grok response reads to 500 KB with honest error messages; wired AbortSignal into consumeOllamaStream; expanded Playwright audit/fixture/layout checks for dark+light WCAG A/AA, timestamp masking, workerId metadata, overflow assertions, opt-in -1px/+1px breakpoint sweeps, and chat-stream-error route mocking; flipped candidate-browser accessibility CI mode to release.",
+    "files": [
+      ".github/workflows/candidate-browser.yml",
+      "scripts/visual/audit.mjs",
+      "scripts/visual/chat-layout.mjs",
+      "scripts/visual/fixture-states.mjs",
+      "src/lib/mind/live-turn.ts",
+      "src/lib/mind/provider-call-stream.ts",
+      "src/lib/mind/provider-call.ts",
+      "src/lib/mind/provider-response.ts",
+      "src/lib/mind/relay.ts",
+      "src/lib/mind/stream.ts",
+      "src/lib/mind/turn.server.ts"
+    ]
+  },
+  "verification": [
+    "node --check passed on scripts/visual/audit.mjs, scripts/visual/fixture-states.mjs, and scripts/visual/chat-layout.mjs.",
+    "node --test passed 19/19 across scripts/visual/policy.test.mjs, scripts/visual/fixture-states.test.mjs, and scripts/visual/accessibility-guardrails.test.mjs.",
+    "Secret and debug scan across git diff returned 0 hits.",
+    "node scripts/apex-guard.mjs --staged verified 1:1 bidirectional parity for all changed engineering files.",
+    "git apply --check and git apply --check --reverse verified against main @ d791c9a65aa3c76e835c3bad0fdc485ba4c37888.",
+    "Sandbox runs Node v18.20.4 without node_modules; npm run typecheck and npm run build (requires Node >=20.19.0) must be run locally or in CI."
+  ],
+  "risks": "Flipping browser-accessibility CI mode to release will fail existing PRs if pre-existing critical/serious WCAG or overflow violations exist on Chat (/) or other audited fixtures. Visual screenshot diffs for new light-theme fixture runs and opt-in FIXTURE_BREAKPOINT_SWEEP=true sweeps should be inspected on Node >=20.19.0 with Playwright installed."
+}

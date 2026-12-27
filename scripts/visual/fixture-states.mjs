@@ -60,6 +60,7 @@ export const VISUAL_FIXTURES = {
     await page.getByRole("button", { name: "Save request policy", exact: true }).click();
   } },
   "chat-interrupted": { path: "/?section=chat&chat=fixture-chat", destination: "Chat fixture", expectedText: "Synthetic interrupted reply; completion is unverified.", workspace: () => ({ ...blank(), chats: [{ id: "fixture-chat", title: "Synthetic interrupted conversation", memory: "off", temporary: false, autonomy: "ask", projectId: null, retrievalLog: [], messages: [{ id: "fixture-message", role: "assistant", content: "Synthetic interrupted reply; completion is unverified.", at, delivery: "stopped", provider: "fixture", model: "not-a-live-model" }] }] }) },
+  "chat-stream-error": { path: "/?section=chat&chat=fixture-error-chat", destination: "Chat stream error", expectedText: "Rate limited by fixture provider (HTTP 429).", workspace: () => ({ ...blank(), chats: [{ id: "fixture-error-chat", title: "Synthetic stream error conversation", memory: "off", temporary: false, autonomy: "ask", projectId: null, retrievalLog: [], messages: [{ id: "fixture-error-msg", role: "assistant", content: "Rate limited by fixture provider (HTTP 429).", at, delivery: "error", provider: "fixture", model: "not-a-live-model" }] }] }) },
   "agent-blocked": { path: "/?section=runs", destination: "Runs", expectedText: "Synthetic blocked task", workspace: () => {
     const agent = { id: "fixture-agent", name: "Synthetic agent", description: "Fixture only", role: "fixture", instructions: "Never invoke services", version: 1, tools: [], projectId: null, memory: "off", maxSteps: 1, approval: "ask", archived: false, createdAt: at, updatedAt: at };
     return { ...blank(), agents: [agent], runs: [{ id: "fixture-run", agentId: agent.id, parentId: null, depth: 0, goal: "Synthetic blocked task", state: "waiting_approval", step: 0, maxSteps: 1, workerId: null, leaseUntil: null, approvedActions: [], plan: [], result: "", error: "Fixture approval required", createdAt: at, updatedAt: at }] };
@@ -91,6 +92,10 @@ export function fixtureResponse(name, method, pathname, body = {}, providerModel
   if (method === "GET" && pathname === "/api/mind/build/capabilities") return json({ ok: true, capabilities: [], runtimes: [accountRuntime] });
   if (method === "GET" && pathname === "/api/mind/pc/status") return json({ ok: true, agents: [], onlineAgentIds: [], detail: "Synthetic offline devices." });
   if (method === "GET" && pathname === "/api/mind/providers") return json({ ok: true, providers: [] });
+  if (name === "chat-stream-error" && pathname === "/api/mind/turn") {
+    if (method === "GET") return json({ operationId: "1735200000000-00000000-0000-4000-8000-000000000000", timeoutMs: 30000 });
+    if (method === "POST") return { status: 429, contentType: "application/json", body: JSON.stringify({ ok: false, error: "Rate limited by fixture provider (HTTP 429).", code: "rate_limited" }), headers: { "X-Mind-Workspace": "hosted", "cache-control": "no-store", "retry-after": "2" } };
+  }
   if (pathname === "/api/mind/dispatch-policy") {
     if (method === "GET") return json({ ok: true, policy: { paused: false, dailyLimit: 1000, usedToday: 0, revision: 1 } });
     if (method === "POST") return json({ ok: false, error: "Fixture persistence failure: previous account policy preserved." }, 503);
@@ -133,7 +138,7 @@ export async function installVisualFixture(context, baseUrl, name, options = {})
     return route.continue();
   });
   await context.routeWebSocket("**/*", (socket) => { counts.blocked++; socket.close(); });
-  await context.addInitScript(({ workspace, fixtureId, preserveOnReload, origin }) => {
+  await context.addInitScript(({ workspace, fixtureId, workerId, preserveOnReload, origin }) => {
     if (location.origin !== origin) return;
     if (!preserveOnReload || sessionStorage.getItem("mind.fixture.initialized") !== fixtureId) {
       localStorage.clear();
@@ -142,8 +147,12 @@ export async function installVisualFixture(context, baseUrl, name, options = {})
       localStorage.setItem("amcos.workspace.v1.u.fixture-owner", JSON.stringify(workspace));
       sessionStorage.setItem("mind.fixture.initialized", fixtureId);
     }
-    const markFixture = () => { if (document.documentElement) document.documentElement.dataset.visualFixture = fixtureId; };
+    const markFixture = () => {
+      if (!document.documentElement) return;
+      document.documentElement.dataset.visualFixture = fixtureId;
+      if (workerId) document.documentElement.dataset.visualWorker = workerId;
+    };
     markFixture(); document.addEventListener("DOMContentLoaded", markFixture, { once: true });
-  }, { workspace: options.workspace || (fixture.workspace ? fixture.workspace() : blank()), fixtureId: name, preserveOnReload: options.preserveOnReload === true, origin: new URL(baseUrl).origin });
-  return { summary: () => ({ ...counts, mode: "intercepted synthetic responses", physicalDevice: false }) };
+  }, { workspace: options.workspace || (fixture.workspace ? fixture.workspace() : blank()), fixtureId: name, workerId: typeof options.workerId === "string" ? options.workerId : "", preserveOnReload: options.preserveOnReload === true, origin: new URL(baseUrl).origin });
+  return { summary: () => ({ ...counts, workerId: typeof options.workerId === "string" ? options.workerId : null, mode: "intercepted synthetic responses", physicalDevice: false }) };
 }

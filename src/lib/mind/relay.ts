@@ -1,4 +1,4 @@
-import { createSseFeed, pushSse, reportedModel, type ModelUsage } from "./stream.ts";
+import { SSE_HEADERS, SSE_PING_INTERVAL_MS, createSseFeed, pushSse, reportedModel, type ModelUsage } from "./stream.ts";
 import { withFailureEnvelope } from "./failure-envelope.ts";
 import { CHAT_DISCONNECT_REPLY, CHAT_TIMEOUT_REPLY, chatTurnTimeoutMs } from "./turn-timeouts.ts";
 export { CHAT_DISCONNECT_REPLY };
@@ -98,6 +98,13 @@ export function relayModelStream(input: {
   // Later local bookkeeping throws (stream enqueue/close/serialisation) must
   // never overwrite that recorded outcome.
   let breakerSettled = false;
+  let pingTimer: ReturnType<typeof setInterval> | undefined;
+  const stopPing = () => {
+    if (pingTimer !== undefined) {
+      clearInterval(pingTimer);
+      pingTimer = undefined;
+    }
+  };
   const settle = async (ok: boolean) => {
     if (settled) return;
     settled = true;
@@ -106,6 +113,10 @@ export function relayModelStream(input: {
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
+      pingTimer = setInterval(() => {
+        if (closed) { stopPing(); return; }
+        try { controller.enqueue(encoder.encode(": ping\n\n")); } catch { stopPing(); }
+      }, SSE_PING_INTERVAL_MS);
       const send = (event: string, data: unknown) => {
         if (closed) return;
         const payload = (event === "error" || event === "canceled") && data && typeof data === "object" ? withFailureEnvelope({ ...data, ...(input.meta?.helperReceipts ? { helperReceipts: input.meta.helperReceipts } : {}) }, {
@@ -116,6 +127,7 @@ export function relayModelStream(input: {
         controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`));
       };
       const finish = async (ok = false) => {
+        stopPing();
         await settle(ok);
         if (closed) return;
         closed = true;
@@ -284,7 +296,7 @@ export function relayModelStream(input: {
           await stopped();
           return;
         }
-        const tail = pushSse(feed, "\n");
+        const tail = pushSse(feed, decoder.decode() + "\n");
         if (tail.bad || !feed.text.trim()) {
           if (input.circuits && input.circuitKey) { breakerSettled = true; input.circuits.success(input.circuitKey); }
           send("error", {
@@ -321,6 +333,7 @@ export function relayModelStream(input: {
       }
     },
     async cancel() {
+      stopPing();
       linked.abort();
       try {
         await reader?.cancel();
@@ -334,10 +347,6 @@ export function relayModelStream(input: {
   });
 
   return new Response(stream, {
-    headers: {
-      "content-type": "text/event-stream",
-      "cache-control": "no-store",
-      "x-content-type-options": "nosniff",
-    },
+    headers: { ...SSE_HEADERS },
   });
 }

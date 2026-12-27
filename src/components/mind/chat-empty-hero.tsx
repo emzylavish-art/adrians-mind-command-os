@@ -1,49 +1,218 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { Cpu, LayoutDashboard, Search, Sparkles, Zap } from "lucide-react";
+import { motion, useReducedMotion, type Variants } from "motion/react";
+import { Cpu, LayoutDashboard, Search, Sparkles } from "lucide-react";
 import { openOsCommandPalette } from "./os-shell-events";
 
-/** Flagship aerospace empty chat surface (presentational, backward-compatible). */
+const LOCKED_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+
+const actionsContainerVariants: Variants = {
+  hidden: { opacity: 0 },
+  visible: {
+    opacity: 1,
+    transition: {
+      delayChildren: 1.75,
+      staggerChildren: 0.05,
+    },
+  },
+};
+
+const actionItemVariants: Variants = {
+  hidden: { opacity: 0, y: 10, scale: 0.96 },
+  visible: {
+    opacity: 1,
+    y: 0,
+    scale: 1,
+    transition: {
+      duration: 0.45,
+      ease: LOCKED_EASE,
+    },
+  },
+};
+
+/**
+ * Locked Chat (/) empty-state hero with discrete 00:01 -> 00:02 -> 00:03
+ * staged entrance, staggered quick-action cards, tactile scale(0.97) press,
+ * and synchronized 6s breathing loop (prefers-reduced-motion safe).
+ * Every public/assets/*.webp reference falls back cleanly to pure CSS radial glow.
+ */
 export function ChatEmptyHero(props: { title: string; subtitle?: string; children?: ReactNode }) {
+  const prefersReduced = useReducedMotion();
+  const reduced = Boolean(prefersReduced);
+  const [backdropFailed, setBackdropFailed] = useState(false);
+  const [brainFailed, setBrainFailed] = useState(false);
+  const [tileFailed, setTileFailed] = useState(false);
+  const [sparkleFailed, setSparkleFailed] = useState(false);
+
+  const stageDelay = (seconds: number) => (reduced ? 0 : seconds);
+  const stageDuration = (seconds: number) => (reduced ? 0 : seconds);
+
   return (
-    <div className="os-chat-hero" data-testid="chat-empty">
-      <svg className="chat-constellation" viewBox="0 0 600 200" aria-hidden="true" focusable="false">
-        <g fill="none" stroke="currentColor" transform="rotate(-11 300 100)">
-          <ellipse cx="300" cy="100" rx="246" ry="53" strokeOpacity=".66" />
-          <ellipse cx="300" cy="100" rx="175" ry="39" strokeOpacity=".34" />
-          <ellipse cx="300" cy="100" rx="217" ry="67" strokeOpacity=".16" />
-          {Array.from({ length: 180 }, (_, i) => (
-            <circle key={i} cx={44 + (i * 131) % 512} cy={24 + ((i * i * 73 + 7 * i) % 151)}
-              r={i % 6 ? 0.65 : 1.15} fill="currentColor" opacity={0.2 + (i % 8) / 12} stroke="none" />
-          ))}
-        </g>
-        <path fill="currentColor" d="M105 141q1 10 10 11-9 1-10 11-1-10-10-11 9-1 10-11M508 31q1 10 10 11-9 1-10 11-1-10-10-11 9-1 10-11" />
-      </svg>
-      <span className="os-chat-hero-orb" aria-hidden="true">
-        <Zap className="size-7" />
-      </span>
-      <p className={props.subtitle ? "os-chat-hero-title" : "sr-only"}>{props.title}</p>
-      <p className={props.subtitle ? "text-sm text-muted max-w-md" : "chat-welcome"}>{props.subtitle ?? "How can I help you today?"}</p>
-      <div className="os-hero-links" role="group" aria-label="Quick OS navigation">
-        <Link to="/dashboard" className="os-hero-pill">
-          <LayoutDashboard size={12} aria-hidden="true" />
-          Command Nexus
-        </Link>
-        <Link to="/frontier" className="os-hero-pill">
-          <Sparkles size={12} aria-hidden="true" />
-          Frontier Spine
-        </Link>
-        <Link to="/memory" className="os-hero-pill">
-          <Cpu size={12} aria-hidden="true" />
-          Memory
-        </Link>
-        <button type="button" className="os-hero-pill" onClick={openOsCommandPalette}>
-          <Search size={12} aria-hidden="true" />
-          Omnibar ⌘K
-        </button>
-      </div>
-      <p className="text-[11px] text-muted opacity-80">Nothing is sent until you press Send.</p>
-      {props.children}
+    <div className="os-chat-hero chat-locked-hero" data-testid="chat-empty">
+      {/* Backdrop layer (chat-hero-backdrop.webp -> CSS radial glow fallback) */}
+      {backdropFailed ? (
+        <div className="chat-locked-hero__backdrop-fallback" aria-hidden="true" />
+      ) : (
+        <img
+          src="/assets/chat-hero-backdrop.webp"
+          alt=""
+          className="chat-locked-hero__backdrop"
+          aria-hidden="true"
+          onError={() => setBackdropFailed(true)}
+        />
+      )}
+
+      {/* 00:01 Void + faint centered neural brain -> 00:02 bloom -> 6s synchronized breathe */}
+      <motion.div
+        className="chat-locked-hero__brain"
+        aria-hidden="true"
+        initial={reduced ? { opacity: 0.48, scale: 1 } : { opacity: 0.18, scale: 0.92 }}
+        animate={
+          reduced
+            ? { opacity: 0.48, scale: 1 }
+            : {
+                opacity: [0.22, 0.56, 0.44, 0.56],
+                scale: [0.94, 1.03, 0.99, 1.03],
+              }
+        }
+        transition={
+          reduced
+            ? { duration: 0 }
+            : {
+                duration: 6,
+                repeat: Infinity,
+                ease: "easeInOut",
+                times: [0, 0.34, 0.67, 1],
+              }
+        }
+      >
+        {brainFailed ? (
+          <div className="chat-locked-hero__brain-fallback" />
+        ) : (
+          <img
+            src="/assets/neural-brain.webp"
+            alt=""
+            className="chat-locked-hero__brain-img"
+            onError={() => setBrainFailed(true)}
+          />
+        )}
+      </motion.div>
+
+      {/* 00:02 Header lock + crystal A tile + unclipped sparkle accent */}
+      <motion.div
+        className="chat-locked-hero__header"
+        initial={reduced ? false : { opacity: 0, y: 12, scale: 0.96 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: stageDuration(0.72), delay: stageDelay(0.9), ease: LOCKED_EASE }}
+      >
+        <div className="chat-locked-hero__mode-pill" aria-hidden="true">
+          <span>Chat</span>
+          <span className="opacity-45">|</span>
+          <span className="opacity-65">Work</span>
+        </div>
+
+        <motion.div
+          className="chat-locked-hero__tile"
+          aria-hidden="true"
+          animate={reduced ? undefined : { scale: [1, 1.025, 1] }}
+          transition={
+            reduced
+              ? { duration: 0 }
+              : { duration: 6, repeat: Infinity, ease: "easeInOut" }
+          }
+        >
+          {tileFailed ? (
+            <span className="chat-locked-hero__tile-glyph">A</span>
+          ) : (
+            <img
+              src="/assets/adrian-a-crystal.webp"
+              alt=""
+              onError={() => setTileFailed(true)}
+            />
+          )}
+          <span className="chat-locked-hero__sparkle">
+            {sparkleFailed ? (
+              <span className="chat-locked-hero__sparkle-fallback block" />
+            ) : (
+              <img
+                src="/assets/adrian-sparkle.webp"
+                alt=""
+                onError={() => setSparkleFailed(true)}
+              />
+            )}
+          </span>
+        </motion.div>
+      </motion.div>
+
+      {/* 00:03 Greeting + staggered 4 quick-action glass cards (4-across desktop / 2x2 <=430px) */}
+      <motion.div
+        className="relative z-10 flex w-full min-w-0 flex-col items-center gap-4"
+        initial={reduced ? false : { opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: stageDuration(0.65), delay: stageDelay(1.7), ease: LOCKED_EASE }}
+      >
+        <p className={props.subtitle ? "os-chat-hero-title" : "sr-only"}>{props.title}</p>
+        <h2 className="chat-locked-hero__greeting">
+          {props.subtitle ?? "Good night, Adrian"}
+        </h2>
+
+        <motion.div
+          className="os-hero-links chat-locked-hero__actions"
+          role="group"
+          aria-label="Quick OS navigation"
+          variants={reduced ? undefined : actionsContainerVariants}
+          initial={reduced ? false : "hidden"}
+          animate="visible"
+        >
+          <motion.div
+            className="min-w-0"
+            variants={reduced ? undefined : actionItemVariants}
+            whileTap={reduced ? undefined : { scale: 0.97 }}
+          >
+            <Link to="/dashboard" className="os-hero-pill chat-locked-hero__card w-full">
+              <LayoutDashboard size={15} aria-hidden="true" />
+              <span>Command Nexus</span>
+            </Link>
+          </motion.div>
+          <motion.div
+            className="min-w-0"
+            variants={reduced ? undefined : actionItemVariants}
+            whileTap={reduced ? undefined : { scale: 0.97 }}
+          >
+            <Link to="/frontier" className="os-hero-pill chat-locked-hero__card w-full">
+              <Sparkles size={15} aria-hidden="true" />
+              <span>Frontier Spine</span>
+            </Link>
+          </motion.div>
+          <motion.div
+            className="min-w-0"
+            variants={reduced ? undefined : actionItemVariants}
+            whileTap={reduced ? undefined : { scale: 0.97 }}
+          >
+            <Link to="/memory" className="os-hero-pill chat-locked-hero__card w-full">
+              <Cpu size={15} aria-hidden="true" />
+              <span>Memory</span>
+            </Link>
+          </motion.div>
+          <motion.div
+            className="min-w-0"
+            variants={reduced ? undefined : actionItemVariants}
+            whileTap={reduced ? undefined : { scale: 0.97 }}
+          >
+            <button
+              type="button"
+              className="os-hero-pill chat-locked-hero__card w-full"
+              onClick={openOsCommandPalette}
+            >
+              <Search size={15} aria-hidden="true" />
+              <span>Omnibar ⌘K</span>
+            </button>
+          </motion.div>
+        </motion.div>
+
+        <p className="text-[11px] text-muted opacity-80">Nothing is sent until you press Send.</p>
+        {props.children}
+      </motion.div>
     </div>
   );
 }
