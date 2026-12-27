@@ -261,6 +261,17 @@ def _wire_stream_resample_enabled() -> bool:
     return os.environ.get("VS_WIRE_STREAM_RESAMPLE", "").strip() != "0"
 
 
+def _wire_stream_resample_out_enabled() -> bool:
+    # Outbound (TTS -> wire, wire -> echo reference) stateful resampling; opt-in (cycle 789).
+    return os.environ.get("VS_WIRE_STREAM_RESAMPLE_OUT", "").strip() == "1"
+
+
+def _stream_get(cur: "StreamResamplerPCM16 | None", src: int, dst: int) -> "StreamResamplerPCM16":
+    if cur is None or cur.src_sr != src or cur.dst_sr != dst:
+        return StreamResamplerPCM16(src, dst)
+    return cur
+
+
 class RawPcmSpeakSerializer(FrameSerializer):
     """Zero-copy raw PCM16 binary + JSON control FrameSerializer for duplex WebSocket audio."""
 
@@ -296,6 +307,21 @@ class RawPcmSpeakSerializer(FrameSerializer):
         self._pending_mode: str | None = None
         self._session_epoch: int = 0
         self._in_stream: StreamResamplerPCM16 | None = None
+        self._out_stream: StreamResamplerPCM16 | None = None
+        self._ref_stream: StreamResamplerPCM16 | None = None
+
+    def _outbound_resample(self, raw: bytes, src: int, dst: int, which: str) -> bytes:
+        if not _wire_stream_resample_out_enabled():
+            return resample_pcm16_mono(raw, src, dst)
+        if which == "ref":
+            st = self._ref_stream = _stream_get(self._ref_stream, src, dst)
+        else:
+            st = self._out_stream = _stream_get(self._out_stream, src, dst)
+        return st.process(raw)
+
+    def _reset_outbound_streams(self) -> None:
+        self._out_stream = None
+        self._ref_stream = None
 
     def _inbound_resample(self, raw: bytes, in_sr: int, out_sr: int) -> bytes:
         if not _wire_stream_resample_enabled():
@@ -307,6 +333,7 @@ class RawPcmSpeakSerializer(FrameSerializer):
 
     def reset_session(self) -> None:
         self._in_stream = None
+        self._reset_outbound_streams()
         self._session_epoch += 1
         self._pending_bargein_ids.clear()
         self._pending_mode = None
@@ -346,7 +373,7 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 and frame_sr != out_sr
                 and ch == 1
             ):
-                wire_raw = resample_pcm16_mono(raw, frame_sr, out_sr)
+                wire_raw = self._outbound_resample(raw, frame_sr, out_sr, "wire")
                 if not wire_raw:
                     return None
             on_audio_out = self.on_audio_out
@@ -356,8 +383,8 @@ class RawPcmSpeakSerializer(FrameSerializer):
                         # Feed EchoCancelIn's PlaybackRef the bandlimited wire-equivalent waveform
                         # (matching deserialize's wire->pipeline resample) so narrowband 8 kHz echo
                         # cancellation is not biased by out-of-band >4 kHz energy never sent on wire.
-                        ref_raw = resample_pcm16_mono(
-                            wire_raw, out_sr, self.pipeline_sample_rate
+                        ref_raw = self._outbound_resample(
+                            wire_raw, out_sr, self.pipeline_sample_rate, "ref"
                         )
                         if ref_raw:
                             on_audio_out(ref_raw, self.pipeline_sample_rate)
@@ -367,6 +394,7 @@ class RawPcmSpeakSerializer(FrameSerializer):
                     pass
             return wire_raw
         if isinstance(frame, InterruptionFrame):
+            self._reset_outbound_streams()  # drop pre-interrupt TTS filter history
             on_interruption = self.on_interruption
             if callable(on_interruption):
                 try:

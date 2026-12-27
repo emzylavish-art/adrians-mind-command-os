@@ -75,3 +75,22 @@ def test_serializer_stream_default_on_and_opt_out(monkeypatch):
 def test_rejects_bad_rates():
     with pytest.raises(ValueError):
         w.StreamResamplerPCM16(0, 16000)
+
+
+def test_outbound_stream_opt_in_and_reset_on_interrupt(monkeypatch):
+    import asyncio
+    from pipecat.frames.frames import InterruptionFrame, OutputAudioRawFrame
+    ser = w.RawPcmSpeakSerializer(input_sample_rate=8000, pipeline_sample_rate=16000, output_sample_rate=8000)
+    refs = []
+    ser.on_audio_out = lambda b, sr: refs.append((len(b), sr))
+    pcm = _tone(16000, 0.04).tobytes()
+    monkeypatch.delenv("VS_WIRE_STREAM_RESAMPLE_OUT", raising=False)
+    out = asyncio.run(ser.serialize(OutputAudioRawFrame(audio=pcm, sample_rate=16000, num_channels=1)))
+    assert len(out) == len(pcm) // 2 and ser._out_stream is None
+    monkeypatch.setenv("VS_WIRE_STREAM_RESAMPLE_OUT", "1")
+    out = asyncio.run(ser.serialize(OutputAudioRawFrame(audio=pcm, sample_rate=16000, num_channels=1)))
+    assert len(out) == len(pcm) // 2
+    assert ser._out_stream is not None and ser._ref_stream is not None
+    assert refs[-1] == (len(pcm), 16000)
+    asyncio.run(ser.serialize(InterruptionFrame()))
+    assert ser._out_stream is None and ser._ref_stream is None

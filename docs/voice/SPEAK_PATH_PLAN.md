@@ -6845,3 +6845,17 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - 3G accurate plural tally: stream resampler 5/7; per-chunk 0/26 (23 from cycles 781–786 + 3 here).
 - Tests: server/pipecat 92 pass, probes 144 pass; dry-construct rc=0.
 
+
+
+## Cycle 789 — outbound stateful resampling (opt-in)
+
+- ws_server.py: RawPcmSpeakSerializer now routes the outbound TTS→wire resample and the wire→echo-reference resample through StreamResamplerPCM16 when VS_WIRE_STREAM_RESAMPLE_OUT=1 (default off). Separate `_out_stream`/`_ref_stream`, rebuilt on rate change, dropped on InterruptionFrame and reset_session.
+- Test: test_outbound_stream_opt_in_and_reset_on_interrupt (server/pipecat/test_stream_resampler.py, 6/6 pass).
+- 3G accurate hands-free, OUT=1 (inbound stream on), seeds 194/197/198/199: all pass; trig 1, post-t2 interrupts 0, post-interrupt frames 0.
+  - ack ms 154.8 / 189.3 / 171.5 / 169.8 (cycle 788 OUT=0 197–199: 153.8 / 227.1 / 171.4)
+  - t1 final→audio ms 415.8 / 306.7 / 342.1 / 356.4 (788: — / 337.3 / 314.9 / 359.6)
+  - t2 final→audio ms 416.0 / 267.9 / 261.4 / 249.3 (788: — / 255.5 / 262.5 / 277.2)
+  - plural: 3/4 (seed 194 still "America!", same as both resamplers in 788).
+- Verdict: neutral on barge-in and latency at n=3–4, no regression. An echo-canceller residual metric isn't exposed by the probe yet, so the AEC effect isn't measured. Keep it opt-in until it is.
+- Outputs: docs/voice/probe-runs/cycle789_hf3g_acc_out1_s*.out
+
