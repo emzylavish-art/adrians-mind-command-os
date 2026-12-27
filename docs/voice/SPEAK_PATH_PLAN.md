@@ -7518,3 +7518,12 @@ Simulated room and network, real CPU models (base.en). Word-run gate for short r
   - This also explains the earlier clean 10-of-10 offline replays: the divergence is rare per buffer, so 10 replays can easily miss it.
 - Cost (scripts/voice/compute_type_timing.py, 60 laneA buffers, 2 threads): int8 p50 544 ms, p90 567 ms, max 598 ms. float32 p50 686 ms, p90 718 ms, max 767 ms. So float32 adds about 140 ms per decode.
 - Next: make the STT compute type configurable (VS_WHISPER_COMPUTE_TYPE, default int8, with the cache keyed by model and type). Then run the two lanes with float32 to measure voice-to-voice, against the int8 retry path that costs about 1 to 2 s on the rare runaway.
+
+
+## Cycle 832 (2026-12-27, VS_WHISPER_COMPUTE_TYPE and a float32 two-lane run)
+
+- New setting VS_WHISPER_COMPUTE_TYPE (int8 by default; float32, int8_float32 and int16 also accepted; unknown values fall back to int8). load_model keys its cache by model plus type, and int8 keeps the old "<model>" key. Tests: server/whisper_loop/test_compute_type.py (2). whisper_loop suite 268 passed, Pipecat suite 98 passed, dry_construct_all.py exit 0.
+- Two-lane regression with VS_WHISPER_COMPUTE_TYPE=float32 (scripts/voice/run_cycle832.sh): 12 of 12 runs ALL_OK. Voice-to-voice over 72 turns: p50 381 ms, p90 443 ms, max 572 ms, 0 over 1 s.
+- 120 live decodes: wall p50 692 ms, p90 753 ms, max 810 ms; at most 11 tokens; 0 empty; 0 turns with every segment gated; 0 SLOW. The decode times match the float32 timing from cycle 831, which confirms float32 was in use.
+- Voice-to-voice p50 stayed at the int8 level (c830 int8: 384 ms; c832 float32: 381 ms), even though each decode got about 136 ms slower. The max rose from 505 to 572 ms. One float32 run is one sample, not proof that the int8 runaway is gone. Earlier int8 runs hit a garbled decode in about 1 of 12 runs (c827, c828, c830).
+- Next: a second float32 run of 12 to reach 24 runs with no garbled decodes. Then propose float32 as the speak-path default (in the HANDS_FREE_ECHO_DEFAULTS or the shared_box profile), with int8 kept as the opt-out.

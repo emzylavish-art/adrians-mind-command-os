@@ -172,14 +172,29 @@ def stt_threads() -> int:
     return min(4, os.cpu_count() or 1)
 
 
+_COMPUTE_TYPES = ("int8", "float32", "int8_float32", "int16")
+
+
+def stt_compute_type() -> str:
+    """VS_WHISPER_COMPUTE_TYPE (default int8). Cycle 831: CTranslate2 int8 on CPU is not run-to-run
+    deterministic (21-28/120 back-to-back text mismatches, rare byte-token runaways); float32 was 0/120
+    at ~+140 ms p50 per base.en decode. Unknown values fall back to int8."""
+    v = os.environ.get("VS_WHISPER_COMPUTE_TYPE", "").strip().lower()
+    return v if v in _COMPUTE_TYPES else "int8"
+
+
 def load_model(name: str = "tiny.en") -> WhisperModel:
     clean = _validate_model_name(name)
     with _CACHE_LOCK:
-        if clean not in _CACHE:
-            _CACHE[clean] = WhisperModel(clean, device="cpu", compute_type="int8",
-                                         cpu_threads=stt_threads(),
-                                         download_root=str(_MODELS))
-        return _CACHE[clean]
+        ct = stt_compute_type()
+        # Cycle 832: the cache key carries the compute type for non-default types only, so the
+        # long-standing "<model>" key (int8) is unchanged for existing callers and tests.
+        key = clean if ct == "int8" else f"{clean}@{ct}"
+        if key not in _CACHE:
+            _CACHE[key] = WhisperModel(clean, device="cpu", compute_type=ct,
+                                       cpu_threads=stt_threads(),
+                                       download_root=str(_MODELS))
+        return _CACHE[key]
 
 
 def warmup_model(name: str = "tiny.en") -> float:
