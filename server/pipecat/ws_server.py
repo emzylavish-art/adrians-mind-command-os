@@ -34,6 +34,7 @@ import time
 
 from loguru import logger
 from pathlib import Path
+from collections import deque
 from collections.abc import Mapping, MutableMapping, Sequence
 from types import MappingProxyType
 from typing import Any, Callable, List
@@ -152,6 +153,17 @@ def _parse_nonneg_int_env(name: str, default: int) -> int:
     except ValueError:
         return default
     return v if 0 <= v <= sys.maxsize else default
+
+
+def _parse_nonneg_float_env_c835(name: str, default: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        val = float(raw)
+    except ValueError:
+        return default
+    return val if (math.isfinite(val) and val >= 0.0) else default
 
 
 def _parse_pos_finite_float_env(name: str, default: float) -> float:
@@ -995,6 +1007,22 @@ class AcousticBargeIn(FrameProcessor):
         self.dt_trace: list[tuple[float, float, int]] | None = (
             [] if os.environ.get("VS_ACOUSTIC_DT_TRACE", "").strip() == "1" else None
         )
+        # Cycle 835: recent double-talk RMS history so a VAD-triggered barge-in during bot speech can be
+        # logged with (and optionally gated on) near-end residual energy after echo cancellation.
+        self._dt_hist: deque[tuple[float, float]] = deque(maxlen=200)
+        self.vad_dt_window_s: float = _parse_pos_finite_float_env("VS_ACOUSTIC_VAD_DT_WINDOW_MS", 400.0) / 1000.0
+        self.vad_min_dt_rms: float = float(_parse_nonneg_float_env_c835("VS_ACOUSTIC_VAD_MIN_DT_RMS", 0.0))
+        self.vad_suppressed: int = 0
+        self.vad_dt_peaks: list[float | None] = []
+
+    def recent_dt_peak(self, now: float | None = None) -> float | None:
+        """Max vs_dt_rms seen in the last vad_dt_window_s, or None when no samples are available."""
+        if not self._dt_hist:
+            return None
+        t_now = time.perf_counter() if now is None else now
+        lo = t_now - self.vad_dt_window_s
+        vals = [v for (t, v) in self._dt_hist if t >= lo]
+        return max(vals) if vals else None
 
     def reset(self) -> None:
         self._dt_streak = 0
@@ -1023,6 +1051,16 @@ class AcousticBargeIn(FrameProcessor):
             return
         if direction == FrameDirection.DOWNSTREAM and self.monitor.speaking:
             if isinstance(frame, VADUserStartedSpeakingFrame):
+                peak = self.recent_dt_peak()
+                if len(self.vad_dt_peaks) < 256:
+                    self.vad_dt_peaks.append(peak)
+                if self.vad_min_dt_rms > 0.0 and peak is not None and peak < self.vad_min_dt_rms:
+                    # Opt-in (default off): VAD fired during bot speech with no near-end residual energy,
+                    # which matches the 3G post-turn-3 echo-leak signature (c825/c833/c834). Do not cut the bot.
+                    self.vad_suppressed += 1
+                    _bargein_log(f"vad_suppressed dt_peak={peak:.0f} min={self.vad_min_dt_rms:.0f}")
+                    await self.push_frame(frame, direction)
+                    return
                 self._dt_streak = 0
                 self._dt_misses = 0
                 self._dt_consec_hits = 0
@@ -1030,13 +1068,15 @@ class AcousticBargeIn(FrameProcessor):
                 self.bargeins += 1
                 inter = self._make_acoustic_interruption()
                 self.monitor.mark_interrupted(inter.id)
-                _bargein_log(f"emit trig=vad id={inter.id}")
+                _bargein_log(f"emit trig=vad id={inter.id} dt_peak={'na' if peak is None else f'{peak:.0f}'}")
                 await self.push_frame(inter, direction)
             elif self.fast_dt_frames > 0 and isinstance(frame, InputAudioRawFrame):
                 meta = getattr(frame, "metadata", None)
                 raw_rms = meta.get("vs_dt_rms") if isinstance(meta, Mapping) else None
                 val = _to_finite_float(raw_rms)
                 dt_rms: float | None = val if (val is not None and val >= 0.0) else None
+                if dt_rms is not None:
+                    self._dt_hist.append((time.perf_counter(), dt_rms))
                 tr = self.dt_trace
                 if tr is not None and len(tr) < _DT_TRACE_MAX:
                     tr.append((time.perf_counter(), -1.0 if dt_rms is None else dt_rms, self._dt_streak))
@@ -1080,6 +1120,7 @@ class AcousticBargeIn(FrameProcessor):
                     if self._dt_streak == 0:
                         self._dt_onset_grace_used = False
         elif not self.monitor.speaking:
+            self._dt_hist.clear()
             self._dt_streak = 0
             self._dt_misses = 0
             self._dt_consec_hits = 0

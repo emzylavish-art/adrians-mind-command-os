@@ -7553,3 +7553,14 @@ Simulated room and network, real CPU models (base.en). Word-run gate for short r
   - Echo-canceller stats for that case: last_lag 241 ms, lag_jumps_blocked 14, level_gated 72, corr_gated 34.
 - Since c824 there are now 3 post-turn-3 false barge-ins (c825, c833, c834). The last two came in consecutive cycles, both in the wifi-to-3G case and both through the VAD path. Speech-to-text failures are gone under float32 (36 runs, 0 garbled), so this echo leak is now the leading failure.
 - Next: find why the VAD barge-in path lets 3G echo (about 240 to 270 ms lag) through after turn 3. Compare the gating on the dt_fast path with the VAD path in ws_server's barge-in logic, and replay the case at fixed seed 156 several times.
+
+
+## Cycle 835 (2026-12-27): instrumenting the VAD barge-in path
+
+- Finding: in AcousticBargeIn.process_frame (ws_server), a VADUserStartedSpeakingFrame that arrives while the bot is speaking emits an interruption with no echo or near-end check. The dt_fast path, by contrast, needs consecutive vs_dt_rms frames at or above 3500. In c833 and c834, all 6 barge-in emits per run were dt_fast in every passing run. The only trig=vad emits were the two false post-turn-3 cuts (c833 laneB r5, c834 laneB r2). In c834 the bot's turn-3 audio had started about 1.0 s earlier (TTSStopped then restarted for the next sentence at 27.878), and VAD fired at 28.415.
+- Change: AcousticBargeIn now keeps a 200-entry history of vs_dt_rms samples, cleared when the bot is not speaking. recent_dt_peak() returns the peak over VS_ACOUSTIC_VAD_DT_WINDOW_MS (default 400). Every VAD emit now logs `emit trig=vad id=.. dt_peak=..` and appends to vad_dt_peaks.
+- Opt-in gate VS_ACOUSTIC_VAD_MIN_DT_RMS, default 0 (off): if it is set and the recent peak is below it, the VAD interruption is suppressed (`vad_suppressed`). The VAD frame still goes downstream. The gate never suppresses when there are no samples. Bad values fall back to off.
+- Tests: server/pipecat/test_vad_dt_gate.py, 6 passing. Pipecat suite 104 passed, whisper_loop suite 268 passed, dry_construct_all.py exit 0.
+- Regression with defaults (gate off; scripts/voice/run_cycle835.sh, N=10 per lane): 20 of 20 ALL_OK. Voice-to-voice over 120 turns: p50 380 ms, p90 446 ms, max 624 ms, 0 over 1 s. 120 dt_fast emits, 0 VAD emits. 200 decodes: wall p50 693 ms, 0 empty, 0 garbled.
+- No VAD false cut showed up this cycle, so there is no dt_peak measurement of the leak yet. The gate stays off until one is recorded.
+- Next: keep the logging on in the regression runs to capture dt_peak at the next VAD emit. Separately, run the wifi-to-3G case alone many times (it is the only case that has leaked), then pick a floor for VS_ACOUSTIC_VAD_MIN_DT_RMS that sits between the measured leak peak and soft real speech.

@@ -1,0 +1,108 @@
+"""Cycle 835: VAD-triggered barge-in logs recent dt peak and can be gated on near-end residual energy (opt-in)."""
+
+import asyncio
+
+
+def _setup(monkeypatch, min_rms=None):
+    from pipecat.processors.frame_processor import FrameDirection
+    from ws_server import AcousticBargeIn, BotSpeechMonitor
+
+    monkeypatch.delenv("VS_ACOUSTIC_VAD_MIN_DT_RMS", raising=False)
+    if min_rms is not None:
+        monkeypatch.setenv("VS_ACOUSTIC_VAD_MIN_DT_RMS", str(min_rms))
+    mon = BotSpeechMonitor()
+    mon.speaking = True
+    bi = AcousticBargeIn(mon, fast_dt_frames=3, fast_dt_min_rms=3500.0)
+    pushed = []
+
+    async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+        pushed.append(frame)
+
+    bi.push_frame = _capture  # type: ignore[method-assign]
+    return mon, bi, pushed
+
+
+async def _feed(bi, rms_values):
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    for rms in rms_values:
+        f = InputAudioRawFrame(audio=b"\x00\x00" * 320, sample_rate=16000, num_channels=1)
+        f.metadata["vs_dt_rms"] = rms
+        await bi.process_frame(f, FrameDirection.DOWNSTREAM)
+
+
+async def _vad(bi):
+    from pipecat.frames.frames import VADUserStartedSpeakingFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    await bi.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+
+
+def test_default_off_vad_still_interrupts_and_records_peak(monkeypatch):
+    from pipecat.frames.frames import InterruptionFrame, VADUserStartedSpeakingFrame
+
+    async def _run():
+        mon, bi, pushed = _setup(monkeypatch)
+        assert bi.vad_min_dt_rms == 0.0
+        await _feed(bi, [100.0, 300.0, 200.0])
+        await _vad(bi)
+        assert bi.bargeins == 1 and bi.vad_suppressed == 0
+        assert mon.speaking is False
+        assert any(isinstance(f, InterruptionFrame) for f in pushed)
+        assert any(isinstance(f, VADUserStartedSpeakingFrame) for f in pushed)
+        assert bi.vad_dt_peaks == [300.0]
+
+    asyncio.run(_run())
+
+
+def test_gate_suppresses_low_residual_vad(monkeypatch):
+    from pipecat.frames.frames import InterruptionFrame, VADUserStartedSpeakingFrame
+
+    async def _run():
+        mon, bi, pushed = _setup(monkeypatch, 800)
+        await _feed(bi, [100.0, 300.0, 200.0])
+        await _vad(bi)
+        assert bi.bargeins == 0 and bi.vad_suppressed == 1
+        assert mon.speaking is True
+        assert not any(isinstance(f, InterruptionFrame) for f in pushed)
+        assert any(isinstance(f, VADUserStartedSpeakingFrame) for f in pushed)
+
+    asyncio.run(_run())
+
+
+def test_gate_allows_soft_speech_with_residual(monkeypatch):
+    async def _run():
+        mon, bi, pushed = _setup(monkeypatch, 800)
+        await _feed(bi, [500.0, 1500.0, 900.0])  # below fast-dt 3500, above gate floor
+        await _vad(bi)
+        assert bi.bargeins == 1 and bi.vad_suppressed == 0 and mon.speaking is False
+
+    asyncio.run(_run())
+
+
+def test_gate_never_suppresses_without_samples(monkeypatch):
+    async def _run():
+        mon, bi, pushed = _setup(monkeypatch, 800)
+        await _vad(bi)
+        assert bi.recent_dt_peak() is None
+        assert bi.bargeins == 1 and bi.vad_suppressed == 0
+
+    asyncio.run(_run())
+
+
+def test_window_excludes_old_samples(monkeypatch):
+    async def _run():
+        mon, bi, pushed = _setup(monkeypatch, 800)
+        await _feed(bi, [2000.0])
+        t_last = bi._dt_hist[-1][0]
+        assert bi.recent_dt_peak(now=t_last + 0.1) == 2000.0
+        assert bi.recent_dt_peak(now=t_last + 1.0) is None
+
+    asyncio.run(_run())
+
+
+def test_bad_env_falls_back_to_off(monkeypatch):
+    for bad in ("junk", "-5", "nan", "inf"):
+        mon, bi, pushed = _setup(monkeypatch, bad)
+        assert bi.vad_min_dt_rms == 0.0
