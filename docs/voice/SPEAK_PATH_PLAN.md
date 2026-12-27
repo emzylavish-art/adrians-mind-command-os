@@ -6822,3 +6822,15 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - base.en sits on a decision boundary for this clip: small changes flip the plural (dump[:1.6]+src[1.6:] gives "Americans"; the src alone at the dump length gives "America"). Low-passing the dump at 4 kHz flipped the clean_8k dump to "Americans" but not the full_3g dump. One low-passed decode hallucinated "AndCLASSIFIED". So the resampler artifact is a plausible contributor but not proven to be the cause.
 - Scripts: docs/voice/probe-runs/cycle786/{cut786,sp786,lp786}.py; runs: docs/voice/probe-runs/cycle786_hf3g_acc_t1end*.out.
 
+
+### Cycle 787 (20261227T001501Z): stateful low-delay inbound wire resampler (opt-in)
+- Measured offline on the 8 kHz turn-1 clip, upsampling 20 ms chunks to 16 kHz. Energy above 4 kHz over 1.6–2.0 s, in int16 dB:
+  - per-chunk one-shot soxr HQ (current): 109.9 dB, SNR 30.0 dB vs VHQ reference, 0 ms held.
+  - soxr ResampleStream: QQ 114.9 dB / 0.25 ms; LQ 59.5 dB / 35 ms; MQ 59.5 dB / 93.25 ms; HQ 59.3 dB / 75 ms held. These are too much added latency for the sub-1 s target.
+  - numpy stateful Kaiser windowed-sinc: 17 taps 103.4 dB / 0.5 ms; 33 taps 83.0 dB / 1.0 ms; **49 taps 60.3 dB / 1.5 ms delay**.
+- `ws_server.py`: new `StreamResamplerPCM16` (49-tap for 8k→16k, keeps filter history and phase across chunks, numpy only, no disk). `RawPcmSpeakSerializer` uses it for the inbound path only when `VS_WIRE_STREAM_RESAMPLE=1`. Default behaviour is unchanged. It resets on reset_session and on a rate change. New test_stream_resampler.py (5 tests: length, imaging ≥20 dB lower than per-chunk, delay <3 ms, odd-chunk phase continuity, opt-in/reset wiring).
+- Real pipeline runs (loopback WS, real CPU models, simulated 3G 90±30 ms / 5% drop + -12 dB RT60 400 ms reverb; not a live mic or radio link), VS_WIRE_STREAM_RESAMPLE=1:
+  - accurate (base.en), seeds 194/195/196: all passed, 0 post-turn-2 interrupts. Turn 1 = "America" / **"Americans"** / **"Americans"**, i.e. 2/3 with the plural, vs 0/23 earlier 3G accurate pipeline runs in cycles 781–786 (3+6+4+5+5). Turn-2 STT-final→first audio 256.48 / 278.82 / 248.45 ms; barge-in ack 159.59 / 195.85 / 178.43 ms.
+  - fast (tiny.en), seed 194: passed, but turn 1 was "And so am I, fellow America."
+- Next: more seeds, then flip the default on for 8 kHz wires if it holds, and apply the same treatment to the outbound serialize path.
+

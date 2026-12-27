@@ -210,6 +210,55 @@ def resample_pcm16_mono(raw: bytes, src_sr: int, dst_sr: int) -> bytes:
     return np.clip(np.rint(out), -32768, 32767).astype(np.int16).tobytes()
 
 
+class StreamResamplerPCM16:
+    """Stateful low-delay rational PCM16 mono resampler for the inbound wire path (cycle 787).
+
+    Per-chunk one-shot resampling restarts the filter every 20 ms and leaves chunk-boundary
+    artifacts (8k->16k: >4 kHz band ~50 dB above a continuous stream). This keeps filter history
+    across chunks with a 49-tap (8k->16k) Kaiser windowed-sinc: ~1.5 ms group delay, no lookahead
+    buffering (soxr ResampleStream HQ holds ~75 ms). numpy only, in memory.
+    """
+
+    def __init__(self, src_sr: int, dst_sr: int, taps_per_phase: int = 24, beta: float = 8.0):
+        if not _is_pos_int(src_sr) or not _is_pos_int(dst_sr):
+            raise ValueError(f"sample rates must be positive ints, got {src_sr!r}, {dst_sr!r}")
+        g = math.gcd(src_sr, dst_sr)
+        self.src_sr, self.dst_sr = src_sr, dst_sr
+        self.L, self.M = dst_sr // g, src_sr // g
+        n = (int(taps_per_phase) * max(self.L, self.M)) | 1
+        fc = 0.9 / max(self.L, self.M)
+        k = np.arange(n) - (n - 1) / 2.0
+        h = fc * np.sinc(fc * k) * np.kaiser(n, beta)
+        self.h = h / h.sum() * self.L
+        self.delay_ms = ((n - 1) / 2.0) / (src_sr * self.L) * 1000.0
+        self.reset()
+
+    def reset(self) -> None:
+        self._hist = np.zeros(len(self.h) - 1, dtype=np.float64)
+        self._phase = 0
+
+    def process(self, raw: bytes) -> bytes:
+        buf = _safe_bytes(raw)
+        n_in = len(buf) // 2
+        if n_in == 0:
+            return b""
+        x = np.frombuffer(buf[: n_in * 2], dtype=np.int16).astype(np.float64)
+        if self.L == 1 and self.M == 1:
+            return buf[: n_in * 2]
+        up = np.zeros(n_in * self.L, dtype=np.float64)
+        up[:: self.L] = x
+        full = np.concatenate([self._hist, up])
+        y = np.convolve(full, self.h, mode="valid")
+        self._hist = full[len(full) - (len(self.h) - 1):]
+        out = y[self._phase:: self.M]
+        self._phase = (self._phase - len(up)) % self.M
+        return np.clip(np.rint(out), -32768, 32767).astype(np.int16).tobytes()
+
+
+def _wire_stream_resample_enabled() -> bool:
+    return os.environ.get("VS_WIRE_STREAM_RESAMPLE", "").strip() == "1"
+
+
 class RawPcmSpeakSerializer(FrameSerializer):
     """Zero-copy raw PCM16 binary + JSON control FrameSerializer for duplex WebSocket audio."""
 
@@ -244,8 +293,18 @@ class RawPcmSpeakSerializer(FrameSerializer):
         self.get_mode: Callable[[], str] | None = None
         self._pending_mode: str | None = None
         self._session_epoch: int = 0
+        self._in_stream: StreamResamplerPCM16 | None = None
+
+    def _inbound_resample(self, raw: bytes, in_sr: int, out_sr: int) -> bytes:
+        if not _wire_stream_resample_enabled():
+            return resample_pcm16_mono(raw, in_sr, out_sr)
+        st = self._in_stream
+        if st is None or st.src_sr != in_sr or st.dst_sr != out_sr:
+            st = self._in_stream = StreamResamplerPCM16(in_sr, out_sr)
+        return st.process(raw)
 
     def reset_session(self) -> None:
+        self._in_stream = None
         self._session_epoch += 1
         self._pending_bargein_ids.clear()
         self._pending_mode = None
@@ -362,7 +421,7 @@ class RawPcmSpeakSerializer(FrameSerializer):
             in_sr = self.input_sample_rate
             out_sr = self.pipeline_sample_rate
             if in_sr != out_sr and self.input_channels == 1:
-                raw = resample_pcm16_mono(raw, in_sr, out_sr)
+                raw = self._inbound_resample(raw, in_sr, out_sr)
                 if not raw:
                     return None
             return InputAudioRawFrame(
