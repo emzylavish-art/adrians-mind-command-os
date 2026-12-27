@@ -41,17 +41,16 @@ jobs:
           echo "df38d84f2bf867df39eebd81ca98cf56c595c1d0ebe299b4954acf50edfb936e  patches/02-followup.patch" | sha256sum -c -
           echo "Both patches downloaded and SHA-256 verified"
 
-      - name: Apply uploaded patches
+      - name: Remove leftover empty placeholder
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          patches=(patches/*.patch)
-          if [ ${#patches[@]} -eq 0 ]; then
-            echo "No pending patches in patches/"
-            exit 0
-          fi
+          rm -f patches/chat-locked-visual-upgrade-v6.patch
+
+      - name: Apply verified patches only
+        run: |
+          set -euo pipefail
           mkdir -p patches/applied
-          for p in "${patches[@]}"; do
+          for p in patches/01-v6.patch patches/02-followup.patch; do
             echo "Applying $p"
             git apply --whitespace=fix "$p" || git apply --3way --whitespace=fix "$p"
             mv "$p" "patches/applied/$(basename "$p")"
