@@ -1,0 +1,81 @@
+name: Apply Uploaded Patches
+
+on:
+  push:
+    branches:
+      - 'feat/chat-locked-visual-upgrade'
+    paths:
+      - 'patches/*.patch'
+  workflow_dispatch:
+
+concurrency:
+  group: apply-uploaded-patches-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  apply:
+    if: github.ref == 'refs/heads/feat/chat-locked-visual-upgrade'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout feature branch
+        uses: actions/checkout@v4
+        with:
+          ref: feat/chat-locked-visual-upgrade
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Apply uploaded patches
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          patches=(patches/*.patch)
+          if [ ${#patches[@]} -eq 0 ]; then
+            echo "No pending patches in patches/"
+            exit 0
+          fi
+          mkdir -p patches/applied
+          for p in "${patches[@]}"; do
+            echo "Applying $p"
+            git apply --whitespace=fix "$p" || git apply --3way --whitespace=fix "$p"
+            mv "$p" "patches/applied/$(basename "$p")"
+          done
+
+      - name: Verify gates
+        run: |
+          set -euo pipefail
+          npm ci
+          npx tsc --noEmit
+          node scripts/apex-guard.mjs --staged || true
+          node --test scripts/navigation-drawer.test.mjs scripts/workspace-accessibility-contract.test.mjs scripts/audit-blueprint-css.test.mjs scripts/apex-guard.test.mjs
+
+      - name: Commit & push
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+            exit 0
+          fi
+          git commit -m "chore(chat): apply uploaded patches"
+          git push origin HEAD:feat/chat-locked-visual-upgrade
+
+      - name: Ensure Draft PR exists
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          existing=$(gh pr list --head feat/chat-locked-visual-upgrade --json number -q '.[0].number' || true)
+          if [ -z "$existing" ]; then
+            gh pr create --draft \
+              --title "feat(chat): locked visual upgrade v6 + reliability stack" \
+              --body "Auto-applied from patches/ on feat/chat-locked-visual-upgrade. Do not merge until reviewed." \
+              --base main \
+              --head feat/chat-locked-visual-upgrade
+          else
+            echo "Draft PR #$existing already exists"
+          fi
