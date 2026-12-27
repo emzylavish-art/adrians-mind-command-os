@@ -7056,3 +7056,25 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - The CLK+SEQ vs default gap (+1 to +25 ms) is inside run-to-run noise (cycle 797: about ±20 ms on one seed). In s203 one extra pre-onset frame appears with CLK+SEQ, probably a zero-filled lost chunk.
 - The biggest piece we control is the 4-frame streak. Next: A/B fast_dt_frames=3 (saves ~20 ms) and watch false barge-ins over several seeds. The rest is network.
 - Tests: pipecat 98, whisper_loop 247, probes 144 passed; dry-construct exit 0. Outputs: docs/voice/probe-runs/cycle798_*.out (simulated network and room).
+
+## Cycle 799: hands-free fast-dt streak 4 -> 3 frames (new default)
+
+- A/B of VS_ACOUSTIC_FAST_DT_FRAMES on the 3G hands-free probe (accurate profile, 5% drop, default clock with no seq), seeds 199–203, one run each:
+
+| seed | fdt4 ack ms | fdt3 ack ms | both pass | post-t2 interrupts |
+|---|---|---|---|---|
+| 199 | 219.95 | 128.15 | yes | 0 / 0 |
+| 200 | 140.80 | 159.27 | yes | 0 / 0 |
+| 201 | 165.77 | 163.92 | yes | 0 / 0 |
+| 202 | 180.35 | 143.34 | yes | 0 / 0 |
+| 203 | 178.17 | 121.12 | yes | 0 / 0 |
+| **mean** | **177.0** | **143.2** | 5/5 each | 0 |
+
+- Every run had exactly one acoustic interruption, so no extra triggers. One fdt3 run (s200) had a 876.7 ms t2 v2v. That is the reply path, which the streak setting doesn't touch, and it's within known sim noise; it is still a single sample to watch.
+- False-trigger probes, one run each at fdt3 and fdt4, all ok=true at both:
+  - pipecat_ws_handoff_ambient: post_turn3_false_bargeins 0.
+  - pipecat_ws_4g_louder_reverb: from speech onset 103.9/104.8/144.4 ms at fdt3 vs 143.8/144.4/189.1 ms at fdt4.
+  - pipecat_ws_multiturn_3g: the echo-only scenario had 0 interruptions at both; barge-in onset 206.0 ms (fdt3) vs 246.0 ms (fdt4).
+- Change: HANDS_FREE_ECHO_DEFAULTS VS_ACOUSTIC_FAST_DT_FRAMES "4" -> "3". The env override still works (set it to 4 to revert). Tests updated (test_ws_server.py, 3 asserts).
+- About 34–40 ms faster barge-in ack on average, with no false barge-in seen in these probes. These are simulated rooms; a real-room false-trigger check is still needed once a real client runs.
+- Outputs: docs/voice/probe-runs/cycle799_*.out

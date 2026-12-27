@@ -1115,7 +1115,7 @@ HANDS_FREE_ECHO_DEFAULTS: Mapping[str, str] = MappingProxyType({
     "VS_WHISPER_MAX_COMPRESSION_RATIO": "2.4",
     "VS_WHISPER_TEMPERATURE": "0",
     "VS_WHISPER_TRIM_LEAD": "1",
-    "VS_ACOUSTIC_FAST_DT_FRAMES": "4",
+    "VS_ACOUSTIC_FAST_DT_FRAMES": "3",  # cycle 799: 4 -> 3, ~34 ms faster ack, no false barge-ins in probes
     "VS_ACOUSTIC_FAST_DT_MIN_RMS": "3500",
     "VS_VAD_STOP_SECS": "0.3",
 })

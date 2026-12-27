@@ -510,13 +510,13 @@ def test_hands_free_fast_dt_defaults_wired():
     from unittest.mock import patch
     from ws_server import AcousticBargeIn, BotSpeechMonitor, HANDS_FREE_ECHO_DEFAULTS, apply_hands_free_echo_defaults
 
-    assert HANDS_FREE_ECHO_DEFAULTS["VS_ACOUSTIC_FAST_DT_FRAMES"] == "4"
+    assert HANDS_FREE_ECHO_DEFAULTS["VS_ACOUSTIC_FAST_DT_FRAMES"] == "3"
     assert HANDS_FREE_ECHO_DEFAULTS["VS_ACOUSTIC_FAST_DT_MIN_RMS"] == "3500"
     env: dict[str, str] = {}
     apply_hands_free_echo_defaults(env)
     with patch.dict(os.environ, env, clear=False):
         bi = AcousticBargeIn(BotSpeechMonitor())
-        assert bi.fast_dt_frames == 4
+        assert bi.fast_dt_frames == 3
         assert bi.fast_dt_min_rms == 3500.0
 
 
@@ -3620,7 +3620,7 @@ def test_build_ws_processors_hands_free_does_not_leak_env(monkeypatch):
     bi = next((p for p in procs_hf if type(p).__name__ == "AcousticBargeIn"), None)
     assert ec is not None
     assert bi is not None
-    assert bi.fast_dt_frames == 4
+    assert bi.fast_dt_frames == 3
     assert bi.fast_dt_min_rms == 3500.0
     assert ec.level_max_ratio == 0.65
 
