@@ -7395,3 +7395,15 @@ Simulated room and network, real CPU models (base.en, plain). Tested the CPU-con
 - The load probe itself: 6/7 ALL_OK.
 - Next: per-stage timing (STT end, LLM first token, TTS first audio) for a loaded run, and check thread oversubscription (VS_WHISPER_THREADS, llama.cpp n_threads, Piper) when two pipelines share the CPU. Capping threads per pipeline is the likely fix (hunch).
 
+
+## Cycle 821 (20261227T093729Z)
+Simulated room and network, real CPU models (base.en, plain). Thread oversubscription check and caps.
+- Per pipeline before this cycle: faster-whisper 4 threads (VS_WHISPER_THREADS), llama.cpp a fixed 4, Piper ONNX the onnxruntime default (all 8 cores). Two pipelines on the 8-core box can ask for about 32 threads.
+- Added: VS_LLM_THREADS (local_llm.llm_threads, default 4, unchanged) and VS_TTS_THREADS (piper_tts.tts_threads; rebuilds the ONNX session with intra_op=N, inter_op=1; default 0 keeps the onnxruntime default). Also VS_STAGE_LOG=1 writes stage marks (llm_start / first_tok / first_clause / tts_start / tts_first_audio) to the log. Tests: test_thread_caps.py. whisper_loop suite 253 passed.
+- A/B under contention (scripts/voice/run_cycle821.sh): handoff_ambient, 4 runs per arm, alternating, while a default-thread multiturn_3g probe looped alongside (1-min load average 1.4–3.7).
+  - Default threads: 1 of 4 runs failed (handoff_3g_to_wifi t3_v2v 4332 ms; that run's own preload took 7378 ms). v2v n=24: p50 284, p90 396, max 4332 ms, 2 over 1 s. STT p50 364, p95 530, max 1295 ms.
+  - Capped (whisper 2, llm 2, tts 2): 4 of 4 ALL_OK. v2v n=24: p50 323, p90 363, max 664 ms, 0 over 1 s. STT p50 504, p95 565, max 699 ms.
+  - The default-thread load probe running alongside failed 5 of 9 runs: two dead first turns (b1=None, t2_stt=None, the same signature as the cycle-816 r4 dead turn) and a 9528 ms t2 stall.
+- Reading: oversubscription explains the intermittent dead turns and multi-second stalls. Capping trades about 40 ms median v2v (and about 140 ms median STT) for a much tighter tail (max 664 vs 4332 ms). Defaults unchanged so far.
+- Next: a "shared_box" loop profile with the caps, then run two capped pipelines together (6+ runs each) to confirm 0 failures before making it the default when more than one pipeline runs.
+

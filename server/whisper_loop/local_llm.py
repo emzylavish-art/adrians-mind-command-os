@@ -74,6 +74,15 @@ def model_available(path: Path | str | None = None) -> bool:
         return False
 
 
+def llm_threads() -> int:
+    """llama.cpp threads: VS_LLM_THREADS (1..64) if set, else 4 (the previous fixed value).
+    Cycle 821: lets two pipelines on one box avoid oversubscribing the CPU."""
+    v = os.environ.get("VS_LLM_THREADS", "").strip()
+    if v.isascii() and v.isdigit() and 0 < int(v) <= 64:
+        return int(v)
+    return 4
+
+
 def _lock_for(path: Path = MODEL) -> threading.Lock:
     key = str(path)
     with _CACHE_LOCK:
@@ -91,7 +100,7 @@ def load_llm(path: Path | str | None = None):
         if key not in _CACHE:
             from llama_cpp import Llama
 
-            _CACHE[key] = Llama(model_path=key, n_ctx=512, n_threads=4, verbose=False)
+            _CACHE[key] = Llama(model_path=key, n_ctx=512, n_threads=llm_threads(), verbose=False)
         if key not in _MODEL_LOCKS:
             _MODEL_LOCKS[key] = threading.Lock()
         return _CACHE[key]

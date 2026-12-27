@@ -68,8 +68,13 @@ _STAGE_TRACE_MAX = 4096
 
 
 def stage_mark(kind: str, src_id: object = None) -> None:
+    import time
+
+    if (os.environ.get("VS_STAGE_LOG") or "").strip() == "1":
+        # Cycle 821: stage marks to the log so probe .out files carry a per-stage timeline.
+        from loguru import logger
+        logger.debug(f"VS-STAGE {kind} src={src_id} t={time.perf_counter():.3f}")
     if (os.environ.get("VS_STAGE_TRACE") or "").strip() != "1" or len(STAGE_TRACE) >= _STAGE_TRACE_MAX:
         return
-    import time
 
     STAGE_TRACE.append((time.perf_counter(), str(kind), src_id))

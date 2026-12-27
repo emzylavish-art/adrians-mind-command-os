@@ -136,12 +136,29 @@ def _lock_for(path: Path | str | None = None) -> threading.Lock:
         return lock
 
 
+def tts_threads() -> int:
+    """Piper ONNX intra-op threads: VS_TTS_THREADS (1..64) if set, else 0 = onnxruntime default."""
+    v = os.environ.get("VS_TTS_THREADS", "").strip()
+    if v.isascii() and v.isdigit() and 0 < int(v) <= 64:
+        return int(v)
+    return 0
+
+
 def load_voice(path: Path | str | None = None) -> PiperVoice:
     resolved = _resolve_voice_path(path)
     key = str(resolved)
     with _CACHE_LOCK:
         if key not in _CACHE:
             _CACHE[key] = PiperVoice.load(key)
+            n = tts_threads()
+            if n:
+                # Cycle 821: rebuild the ONNX session with a thread cap (onnxruntime default = all cores).
+                import onnxruntime
+                so = onnxruntime.SessionOptions()
+                so.intra_op_num_threads = n
+                so.inter_op_num_threads = 1
+                _CACHE[key].session = onnxruntime.InferenceSession(
+                    key, sess_options=so, providers=["CPUExecutionProvider"])
         if key not in _VOICE_LOCKS:
             _VOICE_LOCKS[key] = threading.Lock()
         return _CACHE[key]
