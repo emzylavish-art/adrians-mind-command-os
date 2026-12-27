@@ -7323,3 +7323,13 @@ Simulated room and network, real CPU models (base.en). With prefix+spec on (SPEC
 - 4g_louder_reverb acoustic turn-2, 2 runs (n=6), measured from speech end: STT final 452/479/604/658/756/823 ms; first audio 733/798/980/1001/1032/1067 ms. Median first audio is about 990 ms, 3/6 over 1 s. That is close to plain base.en (984 ms) and gives up most of the cycle-809 prefix+spec win (755 ms). It still helps the clean 16k case (733/798).
 - WER: multiturn_3g and handoff_ambient 2 runs each, ALL_OK=True. Tally (includes 4g files): t2 mean 0.071 (10/12 exact), t3 0.180. Plain base.en: t2 0.071, t3 0.200. Prefix+spec at 160 ms: t2 0.155.
 - Conclusion: 1200 ms brings accuracy back to plain because the prefix rarely commits on short questions. The latency win comes from committing early. Next, try a middle value (500–700 ms) to find a point that keeps t2 WER ≤ 0.09 with first audio well under 1 s. Hands-free defaults are unchanged.
+
+## Cycle 813 (20261227T073008Z)
+Simulated room and network, real CPU models (base.en). Prefix+spec on (SPEC_MS=120, PROMOTE=1) with VS_WHISPER_MIN_PREFIX_MS=600.
+- 4g_louder_reverb acoustic turn-2, 2 runs (n=6), from speech end: STT final 391/410/435/469/546/560 ms; first audio 688/733/799/846/889/897 ms. Median first audio about 822 ms, 0/6 over 1 s (1200 ms setting: about 990 ms; plain base.en: 984 ms).
+- WER, all ALL_OK=True (4g plus multiturn_3g and handoff_ambient, 2 runs each): t2 mean 0.107 (10/12 exact, max 0.86). t3 0.220. Compare 1200 ms: t2 0.071, t3 0.180; 160 ms: t2 0.155.
+- t2 transcripts:
+    1 t2_stt='What is a better light can lead us?'
+    1 t2_stt='What is a better like in Legas?'
+    10 t2_stt='What is the weather like in Lagos?'
+- Conclusion: 600 ms keeps most of the latency win but misses the t2 WER ≤ 0.09 target. Next: try 800–900 ms. Defaults unchanged.
