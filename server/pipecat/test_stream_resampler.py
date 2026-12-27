@@ -125,3 +125,34 @@ def test_serializer_sample_clock_opt_in(monkeypatch):
     monkeypatch.setenv("VS_WIRE_SAMPLE_CLOCK", "1")
     f = asyncio.run(ser.deserialize(pcm))
     assert isinstance(f.metadata.get("capture_end_t"), float)
+
+
+def test_sample_clock_snap_recovers_from_drops():
+    import random
+    rnd = random.Random(5)
+    out = {}
+    for snap in (0.0, 0.5):
+        clk = w.SampleClockStamp(leak_s_per_s=0.005, snap_window_s=snap)
+        errs = []
+        for n in range(1500):
+            if n % 50 == 25:
+                continue  # dropped 20 ms packet: never arrives
+            true_end = 100.0 + (n + 1) * 0.02
+            now = true_end + 0.09 + rnd.uniform(-0.03, 0.03)
+            st = clk.stamp(160, 8000, now)
+            assert st <= now + 1e-12
+            if n > 1000:
+                errs.append(abs(st - (true_end + 0.06)))  # 0.06 = least one-way delay
+        out[snap] = max(errs)
+    # 30 drops = 600 ms of lost audio; without snap the stamp runs far early, with snap it stays within jitter
+    assert out[0.0] > 0.2
+    assert out[0.5] < 0.04, out
+
+
+def test_sample_clock_snap_env(monkeypatch):
+    monkeypatch.setenv("VS_WIRE_SAMPLE_CLOCK_SNAP_S", "0.5")
+    assert w._wire_sample_clock_snap_s() == 0.5
+    monkeypatch.setenv("VS_WIRE_SAMPLE_CLOCK_SNAP_S", "nan")
+    assert w._wire_sample_clock_snap_s() == 0.0
+    monkeypatch.delenv("VS_WIRE_SAMPLE_CLOCK_SNAP_S")
+    assert w._wire_sample_clock_snap_s() == 0.0

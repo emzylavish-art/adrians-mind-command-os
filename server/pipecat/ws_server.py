@@ -266,6 +266,15 @@ def _wire_sample_clock_enabled() -> bool:
     return os.environ.get("VS_WIRE_SAMPLE_CLOCK", "").strip() == "1"
 
 
+def _wire_sample_clock_snap_s() -> float:
+    # Loss re-anchor window for SampleClockStamp, seconds of audio (cycle 794, opt-in; 0 = off).
+    try:
+        v = float(os.environ.get("VS_WIRE_SAMPLE_CLOCK_SNAP_S", "0") or 0)
+    except ValueError:
+        return 0.0
+    return v if math.isfinite(v) and 0.0 <= v <= 10.0 else 0.0
+
+
 class SampleClockStamp:
     """De-jittered capture clock for wire PCM: anchor + received_samples / sr.
 
@@ -275,16 +284,26 @@ class SampleClockStamp:
     vs sample count) are re-absorbed slowly instead of re-introducing per-frame jitter.
     """
 
-    def __init__(self, leak_s_per_s: float = 0.005):
+    def __init__(self, leak_s_per_s: float = 0.005, snap_window_s: float = 0.0):
         if not math.isfinite(leak_s_per_s) or leak_s_per_s < 0.0:
             raise ValueError("leak_s_per_s must be finite and >= 0")
+        if not math.isfinite(snap_window_s) or snap_window_s < 0.0:
+            raise ValueError("snap_window_s must be finite and >= 0")
         self.leak = float(leak_s_per_s)
+        # Loss snap (cycle 794): a dropped packet permanently shifts arrival vs sample count, so
+        # every later stamp runs early by the lost audio. Over each snap_window_s of audio, track the
+        # smallest (est - anchor); jitter keeps that minimum near 0, a loss lifts it. If it stays > 0
+        # for a whole window, re-anchor by it at once. 0 disables (cycle 793 behaviour).
+        self.snap_window = float(snap_window_s)
+        self.snaps = 0
         self.reset()
 
     def reset(self) -> None:
         self.anchor: float | None = None
         self.total = 0
         self.sr: int | None = None
+        self._win_min: float | None = None
+        self._win_t = 0.0
 
     def stamp(self, n_samples: int, sr: int, now: float) -> float:
         if sr <= 0 or n_samples < 0 or not math.isfinite(now):
@@ -295,10 +314,23 @@ class SampleClockStamp:
         self.total += n_samples
         pos = self.total / float(sr)
         est = now - pos
+        dur = n_samples / float(sr)
         if self.anchor is None or est < self.anchor:
             self.anchor = est
+            self._win_min = 0.0
         else:
-            self.anchor += min(est - self.anchor, self.leak * n_samples / float(sr))
+            self.anchor += min(est - self.anchor, self.leak * dur)
+            if self.snap_window > 0.0:
+                ex = est - self.anchor
+                self._win_min = ex if self._win_min is None else min(self._win_min, ex)
+        if self.snap_window > 0.0:
+            self._win_t += dur
+            if self._win_t >= self.snap_window:
+                if self._win_min is not None and self._win_min > 0.0:
+                    self.anchor += self._win_min
+                    self.snaps += 1
+                self._win_min = None
+                self._win_t = 0.0
         return min(now, self.anchor + pos)
 
 
@@ -348,7 +380,7 @@ class RawPcmSpeakSerializer(FrameSerializer):
         self._pending_mode: str | None = None
         self._session_epoch: int = 0
         self._in_stream: StreamResamplerPCM16 | None = None
-        self._cap_clock = SampleClockStamp()
+        self._cap_clock = SampleClockStamp(snap_window_s=_wire_sample_clock_snap_s())
         self._out_stream: StreamResamplerPCM16 | None = None
         self._ref_stream: StreamResamplerPCM16 | None = None
 

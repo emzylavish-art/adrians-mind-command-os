@@ -6945,3 +6945,28 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Kept off by default. Next: compare the frames vs stamped counts and track down where the transport drops metadata before EchoCancelIn.
 - Outputs: docs/voice/probe-runs/cycle793_*.out
 
+
+## Cycle 794: frames vs stamped check, and a loss re-anchor for the sample clock (opt-in)
+
+- Hypothesis 1 from cycle 793 is refuted: with VS_WIRE_SAMPLE_CLOCK=1, every EchoCancelIn frame carries capture_end_t (stamped == frames: 979/979, 956/956, 912/912, 905/905). Pipecat's input transport passes the deserialized frame through unchanged (base_input._audio_task_handler), and ws_server.py:503 is the only place WS mic frames are created.
+- New cause, now confirmed: the drop loss mode. A dropped packet never arrives, so the received-sample count falls behind arrival time for good, and every later stamp runs early by the lost audio. The 5 ms/s leak can't keep up with 5% loss (about 48–54 dropped 20 ms chunks per run).
+- Evidence, 3G accurate profile, seed 197, CLK=1, without the new snap:
+
+| run | dropped | pass | MDF / total echo-only dB | post-t2 interrupts | ack ms |
+|---|---|---|---|---|---|
+| zero-fill loss (timeline kept) | 50 | yes | 0.96 / 16.33 | 0 | 206.1 |
+| no loss | 0 | yes | 0.91 / 15.92 | 0 | 181.5 |
+| (cycle 793) drop loss | 27 | no | 0.00 / 3.14 | 1 | 226.6 |
+
+- Change: SampleClockStamp(snap_window_s). Over each window of audio it tracks the smallest (est − anchor). Jitter keeps that near 0, while a loss lifts it, so when it stays above 0 for a whole window the anchor jumps by it. Enable with VS_WIRE_SAMPLE_CLOCK_SNAP_S (0 = off, the default). A synthetic test with 30 drops: without the snap the stamp error is over 200 ms; with a 0.5 s window it stays under 40 ms. Tests: pipecat 97 passed, whisper_loop 247 passed.
+- CLK=1 with SNAP=0.5 and drop loss (same seeds that failed in cycle 793):
+
+| run | dropped | pass | MDF / total echo-only dB | post-t2 interrupts | ack ms | t2 v2v ms |
+|---|---|---|---|---|---|---|
+| s197 | 48 | yes | 0.37 / 6.77 | 0 | 212.1 | 258.6 |
+| s198 | 54 | yes | 0.44 / 5.72 | 0 | 171.2 | 231.1 |
+
+- Both now pass, where both failed before. Total echo-only suppression is still below the default arrival clock (CLK=0 s198 gave 10.12 dB in cycle 793), so the clock stays opt-in.
+- With the timeline kept (zero-fill or no loss), the sample clock is the best result so far (about 16 dB). That points to the real fix: loss concealment that keeps the sample timeline (sequence numbers or a client-side jitter buffer), not more re-anchoring.
+- Single seeds, simulated 3G network and room echo: a direction, not proof.
+- Outputs: docs/voice/probe-runs/cycle794_*.out
