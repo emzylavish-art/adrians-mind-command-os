@@ -7714,3 +7714,9 @@ Sequential, never concurrent, ON first this time: ON 17:20:20-17:26:31 Lagos tim
 - Grace fired 15 times in 12/48 runs; 31 start_abort lines (the trace logs an abort before the grace restores it, so these overlap).
 - The 1 fail (C r2, offset 1920) is an echo false barge-in during the turn-3 reply, 4.5 s after the window closed (not grace-related): trig=vad at 19:40:18.008 Lagos with dt_peak=2952, dt_n=1, dt_age 341 ms; the echo segment transcribed as "Let's see.". A fresh but weak peak, so the stale gate correctly did not act; this one is the low-residual signature the c835 floor gate (VS_ACOUSTIC_VAD_MIN_DT_RMS) targets. All real VAD-path barge-ins in the logs had peaks >= 5260.
 - Next: one more batch of this config with VS_ACOUSTIC_VAD_MIN_DT_RMS=4000 added (between the 2952 echo and the 5260 lowest real peak) to cover both echo signatures.
+
+## Cycle 854 (20261227T195923Z)
+Config: c853 (VS_VAD_TRACE=1, VS_ACOUSTIC_DT_TRACE=1, VS_ACOUSTIC_VAD_STALE_DT_MS=500, VS_VAD_BOOST_STOP_SECS=0.4, VS_VAD_BOOST_START_GRACE=1) + VS_ACOUSTIC_VAD_MIN_DT_RMS=4000. Batch: handoff_wifi_to_3g_8k, 4 lanes x N=12, c842 seeds. Network simulated; CPU models real.
+Result: 48/48 ok. v2v n=96 p50=471.6 p90=620.4 max=693.5 over1s=0. bargein p50=366.9 max=507.9. lost_t3=0, splits=0, false_bargeins=0.
+Gates: start_grace kept=20, floor-gate suppressions=0, stale-gate suppressions=0, VAD-path emits=1 (dt_n=0, not gated, real).
+Stop condition progress: 1 of 2 clean 48/48 batches with this combination. Next: repeat on fresh seeds (offsets shifted) for batch 2, then propose defaults.
