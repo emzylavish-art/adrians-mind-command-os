@@ -7034,3 +7034,25 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Across the 15 CLK+SEQ runs in cycles 795–797, the only failure is the cycle 796 outlier. The default has 1 failure in 9 runs at seeds 199–203/200.
 - Next: find where the extra ~20 ms of ack under CLK+SEQ comes from (dt_fast streak vs VAD onset after deeper suppression). Then consider making CLK+SEQ the hands-free default whenever the client negotiates seq.
 - Outputs: docs/voice/probe-runs/cycle797_*.out (simulated network and room).
+
+## Cycle 798: fast-dt barge-in trace (where the ack time goes)
+
+- New opt-in diagnostic: VS_ACOUSTIC_DT_TRACE=1 makes AcousticBargeIn record per-frame (perf_counter, vs_dt_rms, streak), capped at 20k. The hands-free probe summarises the frames between acoustic injection and the client's interrupted ack as acoustic_dt_trace.
+- 3G accurate profile, 5% drop, one run per cell (fast_dt_frames=4, min_rms=3500):
+
+| seed | variant | ack ms | echo-only total dB | first vs_dt_rms after inject ms | dt_rms of first strong frames |
+|---|---|---|---|---|---|
+| 200 | default | 182.9 | 11.12 | 113.9 | 13301, 14781, 1216, 7576, 13874 |
+| 200 | CLK+SEQ | 188.8 | 13.49 | 69.5 (weak 1425), first over min 119.6 | 11533, 13895, 13101, 3064, 7048 |
+| 201 | default | 214.9 | 10.76 | 117.3 | 11358, 14020, 13476, miss, 7356 |
+| 201 | CLK+SEQ | 215.9 | 20.04 | 118.5 | 11496, 14081, 13495, miss, 7013 |
+| 203 | default | 178.7 | 10.19 | 115.0 | 11064, 15268, 15009, miss, 5993 |
+| 203 | CLK+SEQ | 203.5 | 12.96 | 93.1 | 11268, 13909, 13540, miss, 6829 |
+
+- Finding: deeper echo suppression does **not** weaken the barge-in onset. CLK+SEQ's near-end dt_rms is almost the same as the default's, even on s201 where suppression is 20.04 vs 10.76 dB. My cycle 796 hunch is refuted.
+- Where the ack time goes, in every run:
+  - About 5 frames (~95–118 ms) after injection carry no dt_rms at all. That is the simulated uplink delay plus onset.
+  - Then the 4-frame fast-dt streak, about 80 ms. A one-frame miss is held by the grace rule.
+  - The CLK+SEQ vs default gap (+1 to +25 ms) is inside run-to-run noise (cycle 797: about ±20 ms on one seed). In s203 one extra pre-onset frame appears with CLK+SEQ, probably a zero-filled lost chunk.
+- The biggest piece we control is the 4-frame streak. Next: A/B fast_dt_frames=3 (saves ~20 ms) and watch false barge-ins over several seeds. The rest is network.
+- Tests: pipecat 98, whisper_loop 247, probes 144 passed; dry-construct exit 0. Outputs: docs/voice/probe-runs/cycle798_*.out (simulated network and room).

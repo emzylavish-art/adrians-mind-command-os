@@ -922,6 +922,9 @@ class BotSpeechTap(FrameProcessor):
         await self.push_frame(frame, direction)
 
 
+_DT_TRACE_MAX = 20000
+
+
 class AcousticBargeIn(FrameProcessor):
     """Converts VADUserStartedSpeakingFrame into InterruptionFrame while bot TTS is speaking.
 
@@ -962,6 +965,10 @@ class AcousticBargeIn(FrameProcessor):
         self._dt_misses: int = 0
         self._dt_consec_hits: int = 0
         self._dt_onset_grace_used: bool = False
+        # Opt-in per-frame fast-dt trace (cycle 798): (perf_counter, dt_rms or -1, streak), capped.
+        self.dt_trace: list[tuple[float, float, int]] | None = (
+            [] if os.environ.get("VS_ACOUSTIC_DT_TRACE", "").strip() == "1" else None
+        )
 
     def reset(self) -> None:
         self._dt_streak = 0
@@ -1003,6 +1010,9 @@ class AcousticBargeIn(FrameProcessor):
                 raw_rms = meta.get("vs_dt_rms") if isinstance(meta, Mapping) else None
                 val = _to_finite_float(raw_rms)
                 dt_rms: float | None = val if (val is not None and val >= 0.0) else None
+                tr = self.dt_trace
+                if tr is not None and len(tr) < _DT_TRACE_MAX:
+                    tr.append((time.perf_counter(), -1.0 if dt_rms is None else dt_rms, self._dt_streak))
                 if dt_rms is not None and dt_rms >= self.fast_dt_min_rms:
                     self._dt_streak += 1
                     self._dt_consec_hits += 1

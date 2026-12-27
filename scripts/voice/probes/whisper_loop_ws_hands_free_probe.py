@@ -583,6 +583,26 @@ async def run_whisper_loop_hf_profile(
     ab_triggers = int(getattr(ab_proc, "bargeins", 0)) if ab_proc is not None else 0
     ab_fast_dt = int(getattr(ab_proc, "fast_dt_bargeins", 0)) if ab_proc is not None else 0
     llm_cancelled = int(getattr(llm_proc, "cancelled", 0)) if llm_proc is not None else 0
+    dt_trace_summary = None
+    _tr = getattr(ab_proc, "dt_trace", None) if ab_proc is not None else None
+    if isinstance(_tr, list) and acoustic_inject_t is not None:
+        # cycle 798: fast-dt frames between acoustic injection and the client's interrupted ack
+        _end = acoustic_ack_t if acoustic_ack_t is not None else float("inf")
+        _win = [x for x in _tr if acoustic_inject_t <= x[0] <= _end]
+        _minr = float(getattr(ab_proc, "fast_dt_min_rms", 0.0))
+        _first_hit = next((x for x in _win if x[1] >= _minr), None)
+        _first_meta = next((x for x in _win if x[1] >= 0.0), None)
+        dt_trace_summary = {
+            "fast_dt_frames": int(getattr(ab_proc, "fast_dt_frames", 0)),
+            "fast_dt_min_rms": _minr,
+            "frames_inject_to_ack": len(_win),
+            "frames_with_dt_rms": sum(1 for x in _win if x[1] >= 0.0),
+            "frames_over_min": sum(1 for x in _win if x[1] >= _minr),
+            "first_dt_rms_ms": None if _first_meta is None else round((_first_meta[0] - acoustic_inject_t) * 1000.0, 1),
+            "first_over_min_ms": None if _first_hit is None else round((_first_hit[0] - acoustic_inject_t) * 1000.0, 1),
+            "first_frame_ms": None if not _win else round((_win[0][0] - acoustic_inject_t) * 1000.0, 1),
+            "dt_rms_first12": [round(x[1]) for x in _win[:12]],
+        }
     tts_stale_dropped = int(getattr(tts_proc, "stale_dropped", 0)) if tts_proc is not None else 0
 
     t2_text = t2_stt_text
@@ -658,6 +678,7 @@ async def run_whisper_loop_hf_profile(
         },
         "acoustic_bargein_triggers": ab_triggers,
         "acoustic_bargein_fast_dt": ab_fast_dt,
+        "acoustic_dt_trace": dt_trace_summary,
         "llm_cancelled": llm_cancelled,
         "tts_stale_dropped": tts_stale_dropped,
         "speak_state_event_counts": dict(event_types),
