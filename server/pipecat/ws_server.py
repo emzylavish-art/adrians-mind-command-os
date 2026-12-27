@@ -41,6 +41,7 @@ from typing import Any, Callable, List
 
 import numpy as np
 from pipecat.frames.frames import (
+    BotStartedSpeakingFrame,
     CancelFrame,
     ClientConnectedFrame,
     EndFrame,
@@ -1037,6 +1038,11 @@ class AcousticBargeIn(FrameProcessor):
         # above this RMS. Survey of c847-c855 traced runs: 705 real dt_fast barge-ins min span peak 5995 (next 7467);
         # the one dt_fast echo false barge-in (c855 D r6) peaked at 4939.
         self.fast_dt_peak_min: float = float(_parse_nonneg_float_env_c835("VS_ACOUSTIC_FAST_DT_PEAK_MIN", 0.0))
+        # cycle 864 (opt-in, default off): hold a VAD barge-in that has no dt history at all when the bot (re)started
+        # speaking less than this many ms ago (echo of a fresh TTS onset; real dt_n=0 barge-ins came 693-1365 ms in).
+        self.vad_empty_dt_restart_ms: float = float(_parse_nonneg_float_env_c835("VS_ACOUSTIC_VAD_EMPTY_DT_RESTART_MS", 0.0))
+        self.vad_empty_dt_suppressed: int = 0
+        self._bot_start_t: float | None = None
         self._dt_streak_peak: float = 0.0
         self._dt_peak_held: bool = False
         self.fast_dt_peak_suppressed: int = 0
@@ -1084,6 +1090,8 @@ class AcousticBargeIn(FrameProcessor):
             self.reset()
             await self.push_frame(frame, direction)
             return
+        if isinstance(frame, BotStartedSpeakingFrame):  # cycle 864: last bot (re)start time
+            self._bot_start_t = time.perf_counter()
         if direction == FrameDirection.DOWNSTREAM and self.monitor.speaking:
             if self.dt_trace is not None and self._dt_quiet[0] > 0:  # cycle 849: near-end energy seen while not speaking
                 q = self._dt_quiet
@@ -1107,6 +1115,13 @@ class AcousticBargeIn(FrameProcessor):
                         _bargein_log(f"vad_stale_suppressed dt_n={len(self._dt_hist)} dt_age_ms={_age_s:.0f} min_age={self.vad_stale_dt_ms:.0f}")
                         await self.push_frame(frame, direction)
                         return
+                _since_bot_ms = None if self._bot_start_t is None else (time.perf_counter() - self._bot_start_t) * 1000.0
+                if (self.vad_empty_dt_restart_ms > 0.0 and peak is None and not self._dt_hist
+                        and _since_bot_ms is not None and _since_bot_ms < self.vad_empty_dt_restart_ms):
+                    self.vad_empty_dt_suppressed += 1
+                    _bargein_log(f"vad_empty_dt_suppressed since_bot_ms={_since_bot_ms:.0f} max={self.vad_empty_dt_restart_ms:.0f}")
+                    await self.push_frame(frame, direction)
+                    return
                 self._dt_streak = 0
                 self._dt_misses = 0
                 self._dt_consec_hits = 0
@@ -1115,7 +1130,7 @@ class AcousticBargeIn(FrameProcessor):
                 inter = self._make_acoustic_interruption()
                 self.monitor.mark_interrupted(inter.id)
                 _age = self.dt_hist_age_ms()
-                _bargein_log(f"emit trig=vad id={inter.id} dt_peak={'na' if peak is None else f'{peak:.0f}'} dt_n={len(self._dt_hist)} dt_age_ms={'na' if _age is None else f'{_age:.0f}'}")
+                _bargein_log(f"emit trig=vad id={inter.id} dt_peak={'na' if peak is None else f'{peak:.0f}'} dt_n={len(self._dt_hist)} dt_age_ms={'na' if _age is None else f'{_age:.0f}'} since_bot_ms={'na' if _since_bot_ms is None else f'{_since_bot_ms:.0f}'}")
                 await self.push_frame(inter, direction)
             elif self.fast_dt_frames > 0 and isinstance(frame, InputAudioRawFrame):
                 meta = getattr(frame, "metadata", None)
