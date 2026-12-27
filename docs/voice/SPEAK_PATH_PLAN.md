@@ -7342,7 +7342,7 @@ Simulated room and network, real CPU models (base.en). Prefix+spec on (SPEC_MS=1
 - Latency is not noise: 600 and 850 ms give first audio at about 700–820 ms vs about 990 ms at 1200 ms and plain.
 - Next: run multiturn_3g and handoff_ambient about 6 times each, plain vs 850 ms, so the WER comparison has n≥36 before the "accurate" profile changes. Defaults unchanged.
 
-## Cycle 815 (20261227T081500Z)
+## Cycle 815 (20261227T080408Z)
 Simulated room and network, real CPU models (base.en). Prefix+spec on (SPEC_MS=120, PROMOTE=1), VS_WHISPER_MIN_PREFIX_MS=850. Ran 4 more runs (r3..r6) each of multiturn_3g and handoff_ambient (scripts/voice/run_cycle815.sh), all ALL_OK=True (8/8 runs).
 - New runs alone: t2 WER 0.089 (20/24 exact), t3 0.150 (6/20 exact).
 - Pooled with cycle 814 (6 runs per scenario, 12 files): t2 n=36 WER 0.095, 30/36 exact (83%), max 0.71; t3 n=30 WER 0.180.
