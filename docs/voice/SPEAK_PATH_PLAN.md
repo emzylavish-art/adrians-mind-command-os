@@ -7148,3 +7148,24 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Next: measure the VAD stop-silence setting's effect on speech end -> first audio and on false end-of-turn, with base.en.
 - Verification: see commit message. Local commit only (weekly usage 69.9% < 90%; not pushed).
 
+
+
+## Cycle 805: VAD stop_secs sweep with base.en on 4g_louder_reverb
+
+- No code change. VS_VAD_STOP_SECS is respected: the hands-free default is 0.3, and it is only applied when the variable is unset. I confirmed in the run logs that the value took effect (`stop_secs=0.15 min_volume=0.6`). Each setting got 2 runs (6 barge-in scenarios), base.en, fdt3. The room and network were simulated; the models ran for real on the local CPU. Outputs: docs/voice/probe-runs/cycle805_*.out. The 0.3 baseline comes from cycle 804.
+- Correctness: every barge-in scenario was ok, with "Lagos" in 6/6 at 0.2 and 6/6 at 0.15, so the pause clip caused no false end of turn at either setting. Every barge-in had 1 interrupt; echo-only scenarios had 0 interrupts in 12/12.
+- Time from speech end to STT final (median; range):
+  - 0.3: 685.01 ms (632.13–757.84)
+  - 0.2: 665.98 ms (617.18–701.64)
+  - 0.15: 602.43 ms (541.62–664.44)
+- Time from speech end to first reply audio (median; range; runs over 1 s):
+  - 0.3: 983.59 ms (934.54–1068.59); 1/6
+  - 0.2: 985.81 ms (874.32–1072.59); 2/6
+  - 0.15: 924.11 ms (834.13–1041.08); 2/6
+- Reading:
+  - Going from 0.3 to 0.15 cuts about 83 ms off the median time to STT final and about 59 ms off the median time to first audio. The tail did not get better.
+  - The stage from STT final to first audio varies from about 240 to 500 ms. For example, at 0.15 r1 on 8k, STT final came at 541.62 ms but first audio at 1041.08 ms. That variance after STT now sets the over-1 s tail. Samples are small and noisy.
+- Not changed: the hands-free default stays at 0.3. 0.15 looks safe on this one pause clip but needs a pause-heavy false end-of-turn check before it becomes the default.
+- Next: break the over-1 s tail into its parts after STT final (LLM first token, then TTS first chunk).
+- Verification: see commit message. Local commit only (weekly usage 70% < 90%; not pushed).
+
