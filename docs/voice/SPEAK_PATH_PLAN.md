@@ -7430,3 +7430,12 @@ Simulated room and network, real CPU models (base.en). Two shared_box lanes agai
 - Change: loop_profile now sets OMP_WAIT_POLICY=PASSIVE (setdefault, explicit env wins) at import when VS_WHISPER_LOOP_PROFILE=shared_box. Tests: test_process_env.py. Suite 259 passed. The measured run set the variable in the shell; the profile path itself is not yet measured end to end.
 - Next: rerun two lanes with only VS_WHISPER_LOOP_PROFILE=shared_box to confirm the import-time path; then check whether PASSIVE alone (default threads) is enough, and decide the default for multi-pipeline boxes.
 
+
+## Cycle 824 (20261227T113500Z)
+Simulated room and network, real CPU models (base.en). Confirms the cycle 823 import-time fix: two shared_box lanes with only VS_WHISPER_LOOP_PROFILE=shared_box set and OMP_WAIT_POLICY explicitly unset (env -u) for each probe process (scripts/voice/run_cycle824.sh, 6 runs per lane).
+- 10 of 12 runs ALL_OK (46/48 cases). v2v n=70 p50 348, p90 419, max 481 ms, 0 over 1 s (scripts/voice/c824_summary.py).
+- stage_split over 118 LLM turns: 0 with time-to-first-token over 1 s; eval p50 76, max 245 ms; lock wait max 4 ms. The OpenMP stall is gone via the profile path alone. 1-min load 0.84-1.60.
+- The 2 failures are not latency: (a) laneA r4 handoff_wifi_to_3g: turn 2 STT truncated to 'What is the' (v2v 419 ms, barge-in 384 ms). (b) laneB r2 handoff_3g_to_wifi (ul_drops 71): after turn 1 no VAD speech start for the turn-2 barge-in, so turns 2-3 never ran. Same dead-run / truncated-STT class as cycles 811-820 (timing-dependent handoff), now isolated from CPU contention.
+- Raw: docs/voice/probe-runs/cycle824_profileonly_*.out.
+- Next: PASSIVE alone with default thread counts (no caps) two lanes; separately, investigate the 3g uplink-drop turn-2 onset miss (VAD start under 71 ul drops).
+
