@@ -7925,3 +7925,8 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
 - Survey c888-c896 (264 runs with results; scripts/voice/c897_lag_jump_survey.py, c897_wrong_jump_timing.py): 40 wrong post-handoff jumps to <150 ms in 38 runs; 39/40 recovered to >=150 ms later; 2 runs ended with a wrong lag. Runs with a wrong jump: 37/38 ok vs 216/226 without; turn-2 bleed 0 in both groups. Correlation threshold doesn't separate them (min_best 0.40 would block 151/475 good jumps but only 11/40 wrong).
 - Classed as probe end-point check fragility, not a speak-path defect. No EC change.
 - Next: make the probe's lag check use the lag held during the turn-2 reply (e.g. median of committed lag while bot speaking after handoff) instead of last_lag_ms at teardown — pass-criteria change, so report it paired against the old check over a 48-run batch.
+
+### Cycle 898 — paired EC lag check: the Turn-2-reply window is the wrong window
+- Probe now also reports lag_t2_reply_median_ms / lag_t2_reply_n / lag_tracks_handoff_reply (diagnostic only; pass criteria unchanged). c898 48-run batch (c893 seeds/defaults): 46/48 ok, both fails lag_tracks_handoff only (A r2 last_lag 114 ms, B r9); v2v p50 297 / p90 344 / max 399, 0 >1 s, 0 false barge-ins, 0 lost t3.
+- Old check true 46/48; new check true 11/48. The new window (post-handoff, before barge-in #2) is only 11-13 samples (~1.2 s at 100 ms) and mostly covers the EC converging from the wifi lag (~35 ms) to the 3g lag, so medians of 26-120 ms are expected, not tracking failures. Not adopted.
+- Next: re-window to the Turn-3 reply (phase 3, EC converged, the reply that a stale lag would actually affect), report it paired again.
