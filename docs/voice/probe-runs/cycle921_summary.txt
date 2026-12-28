@@ -1,0 +1,15 @@
+Cycle 921: speculative STT tail (VS_WHISPER_SPEC_MS=120 + VS_WHISPER_SPEC_PROMOTE=1, no prefix) under 4-lane load, shared_box, seeds 26010-26030 + 26610-26630.
+Simulated network/room; real local CPU models (faster-whisper base.en, Qwen2.5-0.5B, piper, Silero VAD).
+
+921 (before fix): spec arm was a no-op. whisper_stt.py only called _track_pause (where spec launches) when VS_WHISPER_PREFIX=1, so SPEC_MS alone did nothing. The batch is effectively A/A: both 24/24, v2v paired mean +7.9 ms, VAD-stop->first-audio p50 930 vs 957 -> run-to-run noise of ~30 ms at p50 on identical config.
+
+Fix (whisper_stt.py): spec-only mode. _track_pause now runs when prefix OR spec_ms is set; without prefix it never makes pause commits and never promotes a spec job on speech resume (counted as a miss). Debug log "VS-STT spec hit#N". Test test_c921_spec_only.py; whisper_loop suite 298 passed; dry_construct_all exit 0. Default unchanged (opt-in env).
+
+921b (after fix, same seeds, both arms concurrent):
+  spec hits 52 in 60 turns (off 0).
+  VAD-stop->STT final: p50 389 vs 612 (off), p90 1028 vs 965, max 2439 vs 2214
+  VAD-stop->first audio: p50 772 vs 967, p90 1523 vs 1643, max 2726 vs 2641
+  LLM ttft p50 148 vs 144, max 406 vs 434
+  probe ok 24/24 both; probe v2v (stt_final->first_audio) p50 396 vs 370, paired mean +26 (post-STT metric, does not include the STT gain); 0 over 1 s; 0 false barge-ins; 0 splits (c911 survey).
+  WER (probe_wer_tally.py): t2 spec 0.079 (14/18 exact) vs off 0.103 (14/18); t3 spec 0.167 (6/18) vs off 0.300 (2/18).
+Verdict: large p50 win (-195 ms VAD-stop->first-audio), p90 mixed, no accuracy or ok cost. Kept opt-in pending a second fresh-seed paired batch.

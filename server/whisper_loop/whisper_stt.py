@@ -683,7 +683,7 @@ class FasterWhisperSTT(FrameProcessor):
         ms = len(x) * 1000.0 / self._rate
         if np.sqrt((x ** 2).mean()) >= self.silence_rms:
             if self._spec is not None:
-                if self.spec_promote and self._spec[0] == self._commit:
+                if self.prefix and self.spec_promote and self._spec[0] == self._commit:
                     # Opt-in: the spec job ended on a real >= spec_ms gap, so keep it as a
                     # prefix commit at that gap instead of wasting it.
                     self._jobs.append(self._spec[2])
@@ -711,12 +711,13 @@ class FasterWhisperSTT(FrameProcessor):
                 if not self._skip_noted:  # count once per pause; retried each frame until free
                     self.spec_skipped += 1
                     self._skip_noted = True
-                return self._maybe_commit()
+                return self._maybe_commit() if self.prefix else None
             end = len(self._buf)
             seg = bytes(self._buf[self._commit:end])
             self._spec = (self._commit, end, asyncio.ensure_future(
                 asyncio.to_thread(self._transcribe, to_16k(seg, self._rate))))
-        self._maybe_commit()
+        if self.prefix:  # spec-only mode never makes pause (prefix) commits
+            self._maybe_commit()
 
     def _retire(self, job: asyncio.Task) -> None:
         """Drop a stale spec job: its result is ignored (and any error swallowed). The worker
@@ -849,7 +850,8 @@ class FasterWhisperSTT(FrameProcessor):
                 self.buffer_trims += 1
             self._buf.extend(audio_bytes)
             self._cap_buffer()
-            if self.prefix and (not self._vad_seen or self._in_speech):
+            # Cycle 921: the speculative tail also runs without prefix commits (spec-only mode).
+            if (self.prefix or self.spec_ms is not None) and (not self._vad_seen or self._in_speech):
                 self._track_pause(audio_bytes)
             elif self.trim_lead_silence and self._commit == 0 and not self._jobs:
                 if self._vad_seen and not self._in_speech:
@@ -936,6 +938,7 @@ class FasterWhisperSTT(FrameProcessor):
                             parts.append(spec_res)
                         used_spec = True
                         self.spec_hits += 1
+                        logger.debug(f"VS-STT spec hit#{self.spec_hits} misses={self.spec_misses} skipped={self.spec_skipped}")
                     except asyncio.CancelledError:
                         pass
                     except Exception as e:

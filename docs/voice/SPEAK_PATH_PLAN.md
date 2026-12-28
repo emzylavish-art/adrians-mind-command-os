@@ -8099,3 +8099,10 @@ Simulated room and network, real CPU models. scripts/voice/probes/run_cycle920.s
 - threads=4: 24/24, 0 splits. threads=6: 22/24 (2 handoff_wifi_to_3g failures, 2 over 1 s, 1 false barge-in), 2 turn-3 splits. STT p50 856 vs 812, no gain (CPU oversubscribed on 8 cores).
 - shared_box stays at whisper threads 4. Same-setting STT p50 varied 642 (c918) to 812 (c920) across seeds/load.
 - Next: end-of-speech hangover by a split-safe route instead of a lower global stop_secs, e.g. measure true speech-end->first-audio and check whether the probe's 0.3 s hangover overlaps STT (early decode on silence onset).
+
+### Cycle 921 — speculative tail without prefix (spec-only mode)
+Simulated room and network, real CPU models. scripts/voice/probes/run_cycle921.sh / run_cycle921b.sh, 4 lanes, seeds 26010-26030 / 26610-26630.
+- Found: VS_WHISPER_SPEC_MS had no effect unless VS_WHISPER_PREFIX=1 (spec launch lives in _track_pause, gated on prefix). Batch 921 was therefore A/A (p50 noise about 30 ms).
+- Fix: spec-only mode in whisper_stt.py (no pause commits, no promote without prefix), test_c921_spec_only.py, suite 298 passed.
+- 921b: 52/60 spec hits. VAD-stop->STT p50 389 vs 612; VAD-stop->first-audio p50 772 vs 967, p90 1523 vs 1643. 24/24 both, 0 splits, 0 false barge-ins. WER t2 0.079 vs 0.103, t3 0.167 vs 0.300.
+- Next: second fresh-seed paired batch; if p50 and p90 VAD-stop->first-audio both drop with ok/splits/WER unchanged, add VS_WHISPER_SPEC_MS=120 to HANDS_FREE_ECHO_DEFAULTS.
