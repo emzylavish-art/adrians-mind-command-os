@@ -37,6 +37,23 @@ MODEL = Path(__file__).resolve().parents[2] / ".models" / "llm" / "qwen2.5-0.5b-
 TURN_SRC_KEY = "vs_turn_src_id"
 PREFIX = "[whisper-llm] "
 CLAUSE_WORDS = 6
+
+
+def _first_clause_words() -> int:
+    """Cycle 885 (opt-in VS_LLM_FIRST_CLAUSE_WORDS=2..6): word count that releases the first clause to TTS.
+    c885 tail analysis (c880+c882, 190 turns): first_tok -> first_clause p50 221 ms / max 403 ms, corr 0.85 with v2v;
+    the slowest turns are unpunctuated 6-word openers. Default (unset/invalid) keeps CLAUSE_WORDS."""
+    import os
+
+    raw = os.environ.get("VS_LLM_FIRST_CLAUSE_WORDS", "").strip()
+    try:
+        v = int(raw)
+    except ValueError:
+        return CLAUSE_WORDS
+    return v if 2 <= v <= CLAUSE_WORDS else CLAUSE_WORDS
+
+
+FIRST_CLAUSE_WORDS = _first_clause_words()
 DEFAULT_MAX_PROMPT_CHARS = 1200
 _MAX_TEXT_CHARS = 32_768
 SYSTEM = "You are a helpful voice assistant. Reply in one or two short spoken sentences."
@@ -113,9 +130,10 @@ def normalize_end(text: str) -> str:
     return text.rstrip().rstrip(".!…").rstrip()
 
 
-def _clause_done(text: str) -> bool:
+def _clause_done(text: str, words: int | None = None) -> bool:
+    w = FIRST_CLAUSE_WORDS if words is None else words
     s = text.rstrip()
-    return bool(s) and (s[-1] in ".,!?;:" or len(s.split(None, CLAUSE_WORDS)) >= CLAUSE_WORDS)
+    return bool(s) and (s[-1] in ".,!?;:" or len(s.split(None, w)) >= w)
 
 
 def _valid_cut_id(val: object) -> int | None:

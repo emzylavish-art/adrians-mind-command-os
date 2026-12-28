@@ -7810,3 +7810,14 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
 - No code change. The cause of the wrong lock is not captured yet, and changing the estimator without a failing trace would be guessing.
 - Next: put VS_EC_LAG_TRACE=1 into every handoff batch script from now on, so the next occurrence carries its move/hold trail.
 
+
+## Cycle 885: where the v2v tail goes + opt-in VS_LLM_FIRST_CLAUSE_WORDS
+
+- Tail analysis (scripts/voice/c885_v2v_tail.py, c880+c882, 190 measured turns): v2v p50 418 / p90 584 / max 749 ms.
+  - Server time (llm_start to tts_first_audio) matches v2v within a few ms on every tail turn, so the simulated network adds ~0 here. The tail is all server-side.
+  - Stage p50/p90/max: llm first token 126/255/320 ms; first token to first clause 221/284/403 ms; TTS first audio 60/83/194 ms.
+  - Correlation with v2v: first clause 0.85, TTS 0.82, first token 0.66.
+  - The slowest 10% are mostly turn 2 (unpunctuated opener such as "The weather in Lagos is generally", released only at CLAUSE_WORDS=6), clustered in late runs (r10-r12) under 4-lane CPU load.
+- New opt-in VS_LLM_FIRST_CLAUSE_WORDS (2..6; unset or invalid keeps 6) in local_llm.py releases the first clause to TTS after N words. Punctuation still releases earlier. Tests: test_c885_first_clause_words.py, 3 passed; whisper_loop suite 289 passed.
+- Risk, not yet measured: a shorter first chunk can cut a word mid-token and change prosody. The batch will check the turn-3 STT text and the TTS first texts.
+- Started run_cycle885.sh: the c882 config + VS_LLM_FIRST_CLAUSE_WORDS=3 on the same seeds (paired vs c882), now with VS_EC_LAG_TRACE=1 per the c884 plan.
