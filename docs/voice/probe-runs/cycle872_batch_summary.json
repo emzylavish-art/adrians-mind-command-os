@@ -1,0 +1,13 @@
+{
+ "runs": 48,
+ "ok": 48,
+ "fails": [],
+ "v2v_n": 96,
+ "v2v_p50": 405.4,
+ "v2v_max": 500.15,
+ "v2v_over_1s": 0,
+ "bargein_p50": 251.7,
+ "bargein_max": 456.62,
+ "held_vad_log_lines": 0,
+ "echo_turn_dropped_runs": []
+}
