@@ -7821,3 +7821,20 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
 - New opt-in VS_LLM_FIRST_CLAUSE_WORDS (2..6; unset or invalid keeps 6) in local_llm.py releases the first clause to TTS after N words. Punctuation still releases earlier. Tests: test_c885_first_clause_words.py, 3 passed; whisper_loop suite 289 passed.
 - Risk, not yet measured: a shorter first chunk can cut a word mid-token and change prosody. The batch will check the turn-3 STT text and the TTS first texts.
 - Started run_cycle885.sh: the c882 config + VS_LLM_FIRST_CLAUSE_WORDS=3 on the same seeds (paired vs c882), now with VS_EC_LAG_TRACE=1 per the c884 plan.
+
+## Cycle 886: c885 results (FIRST_CLAUSE_WORDS=3) and the gap it exposed; opt-in VS_LLM_STREAM_CLAUSES
+
+- c885, paired with c882 on the same seeds and opt-ins: 19/48 runs passed (c882: 47/48).
+  - v2v n=92: p50 263 ms / p90 365 ms / max 499 ms (c882: 424 / 653 / 749).
+  - first token to first clause: p50 98 ms / max 176 ms (c882: 224 / 403). TTS first audio: p50 33 ms (c882: 60).
+- Cause of the failures (log read of A r2, seed 15176): turn 2 spoke only "The weather in". local_llm pushes the first clause early and everything else only at end of generation.
+  - With a 3-word first chunk (about 0.8 s of audio) the bot went silent before the user's turn-2 barge-in. There was nothing to interrupt (acoustic_interrupted_count 1, b2 None).
+  - Turn 3's STT then cancelled the rest of the reply.
+  - With 6 words, the longer first chunk had been masking that gap.
+  - Most c885 failures show the same signature: turn 3 transcribed, lag ok, no false barge-in. 2 failures were lag_tracks_handoff (A r7, B r7). Their lag traces are in the c885 logs for the next look.
+- So FIRST_CLAUSE_WORDS=3 alone is a regression: it makes an audible mid-sentence pause. It stays off and is not a defaults candidate by itself.
+- New opt-in VS_LLM_STREAM_CLAUSES=1 in local_llm.py (_release_cut):
+  - Streams every later clause as it completes: punctuation, or 12 complete words.
+  - Releases only complete words: it cuts before a started word such as " Lag", so there is no mid-token split.
+  - Tests: test_c886_stream_clauses.py, 3 passed; whisper_loop suite 292 passed.
+- Started run_cycle886.sh: the c885 config + STREAM_CLAUSES=1, paired vs c882 and c885.

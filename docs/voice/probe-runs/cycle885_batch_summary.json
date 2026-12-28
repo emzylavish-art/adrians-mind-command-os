@@ -1,0 +1,261 @@
+{
+ "runs": 48,
+ "ok": 19,
+ "lost_t3": 2,
+ "false_bargeins": 0,
+ "v2v_n": 92,
+ "v2v_p50": 262.6,
+ "v2v_p90": 364.6,
+ "v2v_max": 498.6,
+ "v2v_over_1s": 0,
+ "bargein_p50": 148.9,
+ "bargein_max": 414.3,
+ "held_runs": 0,
+ "held_lines": 0,
+ "echo_drop_runs": 0,
+ "early_start_runs": 48,
+ "early_start_lines": 68,
+ "smooth_runs": 0,
+ "cf_rescue_runs": 0,
+ "cf_latency_only_lines": 68,
+ "harness_starved": [],
+ "ok_excl_starved": "19/48",
+ "fails": [
+  [
+   "laneA_r12",
+   15276,
+   [],
+   "And so my fellow America!",
+   0,
+   null
+  ],
+  [
+   "laneA_r2",
+   15176,
+   [],
+   "And so am I fellow America.",
+   0,
+   null
+  ],
+  [
+   "laneA_r3",
+   15186,
+   [],
+   "and so might fellow America.",
+   0,
+   null
+  ],
+  [
+   "laneA_r5",
+   15206,
+   [],
+   "And so my fellow America!",
+   0,
+   null
+  ],
+  [
+   "laneA_r6",
+   15216,
+   [],
+   "And so, my fellow America!",
+   0,
+   null
+  ],
+  [
+   "laneA_r7",
+   15226,
+   [
+    "lag_tracks_handoff"
+   ],
+   null,
+   0,
+   null
+  ],
+  [
+   "laneA_r8",
+   15236,
+   [],
+   "And so my fellow America.",
+   0,
+   null
+  ],
+  [
+   "laneA_r9",
+   15246,
+   [],
+   "and so my fellow America.",
+   0,
+   null
+  ],
+  [
+   "laneB_r1",
+   15366,
+   [],
+   "and involve my fellow Americans.",
+   0,
+   null
+  ],
+  [
+   "laneB_r10",
+   15456,
+   [],
+   "and so my fellow America.",
+   0,
+   null
+  ],
+  [
+   "laneB_r11",
+   15466,
+   [],
+   "and so my fellow America.",
+   0,
+   null
+  ],
+  [
+   "laneB_r3",
+   15386,
+   [],
+   "And so my fellow America!",
+   0,
+   null
+  ],
+  [
+   "laneB_r6",
+   15416,
+   [],
+   "And so am I fellow America!",
+   0,
+   null
+  ],
+  [
+   "laneB_r7",
+   15426,
+   [
+    "lag_tracks_handoff"
+   ],
+   null,
+   0,
+   null
+  ],
+  [
+   "laneB_r8",
+   15436,
+   [],
+   "And so am I fellow America.",
+   0,
+   null
+  ],
+  [
+   "laneB_r9",
+   15446,
+   [],
+   "And so my fellow American!",
+   0,
+   null
+  ],
+  [
+   "laneC_r1",
+   15566,
+   [],
+   "And so am I fellow Americans.",
+   0,
+   null
+  ],
+  [
+   "laneC_r10",
+   15656,
+   [],
+   "and so my fellow America.",
+   0,
+   null
+  ],
+  [
+   "laneC_r2",
+   15576,
+   [],
+   "And so my fellow America!",
+   0,
+   null
+  ],
+  [
+   "laneC_r4",
+   15596,
+   [],
+   "And so my fellow Americans!",
+   0,
+   null
+  ],
+  [
+   "laneC_r5",
+   15606,
+   [],
+   "And so might fellow America.",
+   0,
+   null
+  ],
+  [
+   "laneC_r6",
+   15616,
+   [],
+   "And so, my fellow America!",
+   0,
+   null
+  ],
+  [
+   "laneC_r7",
+   15626,
+   [],
+   "And so my fellow America!",
+   0,
+   null
+  ],
+  [
+   "laneC_r8",
+   15636,
+   [],
+   "And so, my fellow America!",
+   0,
+   null
+  ],
+  [
+   "laneD_r10",
+   15856,
+   [],
+   "And so my South America.",
+   0,
+   null
+  ],
+  [
+   "laneD_r12",
+   15876,
+   [],
+   "and so am I fellow America.",
+   0,
+   null
+  ],
+  [
+   "laneD_r3",
+   15786,
+   [],
+   "And so my fellow Americans!",
+   0,
+   null
+  ],
+  [
+   "laneD_r4",
+   15796,
+   [],
+   "And follow my fellow America!",
+   0,
+   null
+  ],
+  [
+   "laneD_r7",
+   15826,
+   [],
+   "And so my fellow America!",
+   0,
+   null
+  ]
+ ]
+}
