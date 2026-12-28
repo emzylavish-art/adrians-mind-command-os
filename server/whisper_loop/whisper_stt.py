@@ -465,6 +465,11 @@ class FasterWhisperSTT(FrameProcessor):
         self.spec_resume_min_ms = float(_rm) if _rm.isascii() and _rm.isdigit() and int(_rm) <= 1000 else 0.0
         self._resume_loud_ms = 0.0
         self.spec_resume_held = 0  # loud chunks absorbed without retiring the pending spec
+        # Cycle 932: c931 showed spec-sourced transcripts drop word-final fricatives ("Americans" kept
+        # 27/150 vs 18/24 full-tail): the spec segment ends abruptly 120 ms into silence. Opt-in:
+        # append this many ms of zero samples to the spec segment before decoding (0 = c931).
+        _pd = setting("VS_WHISPER_SPEC_PAD_MS").strip()
+        self.spec_pad_ms = float(_pd) if _pd.isascii() and _pd.isdigit() and int(_pd) <= 1000 else 0.0
         self._skip_noted = False
         self._stale: list[asyncio.Task] = []  # stale spec jobs whose thread may still be busy
         # Hallucination guard (opt-in via env vars or constructor args): drop Whisper segments
@@ -759,8 +764,12 @@ class FasterWhisperSTT(FrameProcessor):
                 # Cycle 923: trim lead silence like the tail path does; the untrimmed spec segment
                 # (pre-roll echo/ambient) misdecoded 4G turn 2 ("water like in Laidos") 4/4 runs.
                 seg = self._trim_lead_silence(seg)
+            spec_audio = to_16k(seg, self._rate)
+            if self.spec_pad_ms > 0 and len(spec_audio):
+                spec_audio = np.concatenate(
+                    [spec_audio, np.zeros(int(16 * self.spec_pad_ms), dtype=spec_audio.dtype)])
             self._spec = (self._commit, end, asyncio.ensure_future(
-                asyncio.to_thread(self._transcribe, to_16k(seg, self._rate))))
+                asyncio.to_thread(self._transcribe, spec_audio)))
         if self.prefix:  # spec-only mode never makes pause (prefix) commits
             self._maybe_commit()
 

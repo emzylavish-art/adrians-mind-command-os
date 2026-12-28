@@ -151,3 +151,39 @@ def test_c928_spec_resume_min_ms(monkeypatch):
     stt2 = whisper_stt.FasterWhisperSTT.__new__(whisper_stt.FasterWhisperSTT)
     stt2.__init__()
     assert stt2.spec_resume_min_ms == 0.0
+
+
+def test_c932_spec_pad_ms(monkeypatch):
+    """Cycle 932: VS_WHISPER_SPEC_PAD_MS=200 appends 3200 zero samples to the spec segment; default 0 adds none."""
+    monkeypatch.delenv("VS_WHISPER_PREFIX", raising=False)
+    monkeypatch.setenv("VS_WHISPER_SPEC_MS", "120")
+    monkeypatch.setenv("VS_WHISPER_SPEC_PROMOTE", "1")
+
+    async def launch(pad):
+        if pad is None:
+            monkeypatch.delenv("VS_WHISPER_SPEC_PAD_MS", raising=False)
+        else:
+            monkeypatch.setenv("VS_WHISPER_SPEC_PAD_MS", pad)
+        stt = whisper_stt.FasterWhisperSTT.__new__(whisper_stt.FasterWhisperSTT)
+        stt.__init__()
+        seen = []
+        monkeypatch.setattr(stt, "_transcribe", lambda audio: seen.append(audio) or "hello")
+        stt._rate = 16000
+        for chunk in (_pcm(400, 8000), _pcm(200, 0)):
+            stt._buf.extend(chunk)
+            stt._track_pause(chunk)
+        assert stt._spec is not None
+        await stt._spec[2]
+        return stt, seen[0]
+
+    stt0, a0 = asyncio.run(launch(None))
+    assert stt0.spec_pad_ms == 0.0
+    stt2, a2 = asyncio.run(launch("200"))
+    assert stt2.spec_pad_ms == 200.0
+    assert len(a2) == len(a0) + 3200 and not a2[len(a0):].any()
+    assert np.array_equal(a2[:len(a0)], a0)
+    for bad in ("abc", "-5", "5000"):
+        monkeypatch.setenv("VS_WHISPER_SPEC_PAD_MS", bad)
+        st = whisper_stt.FasterWhisperSTT.__new__(whisper_stt.FasterWhisperSTT)
+        st.__init__()
+        assert st.spec_pad_ms == 0.0

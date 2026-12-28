@@ -1,0 +1,12 @@
+rmv ok 12/12 v2v p50 346.0 p90 419.0 over1s 0 n 18 t2WER 0.032 exact 7/9 t3WER 0.222 falseBI 0 spec_hits 30 fails []
+pad200 ok 12/12 v2v p50 366.0 p90 425.0 over1s 0 n 18 t2WER 0.032 exact 7/9 t3WER 0.178 falseBI 0 spec_hits 30 fails []
+pad300 ok 12/12 v2v p50 366.0 p90 449.0 over1s 0 n 18 t2WER 0.079 exact 7/9 t3WER 0.111 falseBI 0 spec_hits 30 fails []
+rmv: n_stt=30 n_audio=30 spec_hits=30 | VADstop->STT p50 363 p90 726 | STT->firstAudio p50 321 p90 419 | VADstop->firstAudio p50 637 p90 1127 max 1251 over1s 4
+pad200: n_stt=30 n_audio=30 spec_hits=30 | VADstop->STT p50 423 p90 641 | STT->firstAudio p50 356 p90 526 | VADstop->firstAudio p50 761 p90 1095 max 1134 over1s 7
+pad300: n_stt=30 n_audio=30 spec_hits=30 | VADstop->STT p50 412 p90 628 | STT->firstAudio p50 355 p90 503 | VADstop->firstAudio p50 775 p90 1127 max 1237 over1s 7
+rmv t3 spec_used=True n=21 Americans=6
+rmv t3 spec_used=False n=0 Americans=0
+pad200 t3 spec_used=True n=19 Americans=14
+pad200 t3 spec_used=False n=0 Americans=0
+pad300 t3 spec_used=True n=21 Americans=13
+pad300 t3 spec_used=False n=0 Americans=0
