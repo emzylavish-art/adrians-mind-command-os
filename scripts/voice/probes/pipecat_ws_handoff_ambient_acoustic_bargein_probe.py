@@ -424,7 +424,8 @@ async def run_multiturn_net_case(
     handoff_t: float | None = None
     lag_trace: list[tuple[float, str, float | None]] = []
     lag_t2_reply: list[float] = []  # cycle 898: EC lag (ms) sampled while the post-handoff Turn-2 reply plays
-    lag_t3_reply: list[float] = []  # cycle 899: EC lag (ms) while the Turn-3 reply streams (first audio .. tts.end)
+    lag_t3_reply: list[float] = []  # cycle 900: EC lag (ms) while the Turn-3 reply plays out (post-hoc from lag_trace)
+    t_base_c900: float | None = None
     ec_stats: dict | None = None
 
     t1_stt_text = None
@@ -593,6 +594,7 @@ async def run_multiturn_net_case(
             recv_task = asyncio.create_task(receiver())
             try:
                 t_base = time.perf_counter()
+                t_base_c900 = t_base
                 tick = 0
                 c1_pos = c2_pos = c3_pos = 0
                 c2_active = c3_active = False
@@ -679,8 +681,6 @@ async def run_multiturn_net_case(
                         lag_trace.append((round(now - t_base, 2), net, None if ll is None else round(ll / 16.0, 1)))
                         if ll is not None and phase == 2 and handoff_t is not None and bargein2_inter_t is None:
                             lag_t2_reply.append(round(ll / 16.0, 1))
-                        if ll is not None and phase == 3 and t3_first_audio_t is not None and not t3_tts_end:
-                            lag_t3_reply.append(round(ll / 16.0, 1))
 
                     tick += 1
                     target = t_base + tick * (chunk_ms / 1000.0)
@@ -732,6 +732,12 @@ async def run_multiturn_net_case(
     if ec_stats is None:
         ec_stats = _ec_stats(ec_proc)
     final_net = net
+    # cycle 900: tts.end arrives right after first audio (server outpaces real time), so c899's live window was
+    # 0-1 samples. Window = Turn-3 first audio .. + playout duration (PCM16 at wire_sr) - 200 ms tail.
+    if t_base_c900 is not None and t3_first_audio_t is not None and t3_audio_bytes > 0:
+        _w0 = t3_first_audio_t - t_base_c900
+        _w1 = _w0 + t3_audio_bytes / 2.0 / wire_sr - 0.2
+        lag_t3_reply = [lv for tt, _n, lv in lag_trace if lv is not None and _w0 <= tt <= _w1]
     lag_by_net: dict[str, list[float]] = collections.defaultdict(list)
     for _, nname, lv in lag_trace:
         if lv is not None:
