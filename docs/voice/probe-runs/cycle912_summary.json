@@ -1,0 +1,54 @@
+{
+ "handoff_wifi_to_3g_8k__back_to_back_3turn": {
+  "n": 12,
+  "ok": 12,
+  "v2v_n": 24,
+  "v2v_p50": 330.33,
+  "v2v_p90": 444.71,
+  "v2v_max": 530.92,
+  "over1s": 0,
+  "bargein_p50": 376.43,
+  "bargein_max": 414.3,
+  "post_t3_false": 0,
+  "fails": []
+ },
+ "handoff_3g_to_wifi_8k__back_to_back_3turn": {
+  "n": 12,
+  "ok": 12,
+  "v2v_n": 24,
+  "v2v_p50": 371.28,
+  "v2v_p90": 445.3,
+  "v2v_max": 626.64,
+  "over1s": 0,
+  "bargein_p50": 283.15,
+  "bargein_max": 305.73,
+  "post_t3_false": 0,
+  "fails": []
+ },
+ "ambient_bursts_reverb_16k__echo_only": {
+  "n": 12,
+  "ok": 12,
+  "v2v_n": 0,
+  "v2v_p50": null,
+  "v2v_p90": null,
+  "v2v_max": null,
+  "over1s": 0,
+  "bargein_p50": null,
+  "bargein_max": null,
+  "post_t3_false": 0,
+  "fails": []
+ },
+ "ambient_bursts_reverb_16k__acoustic_bargein": {
+  "n": 12,
+  "ok": 12,
+  "v2v_n": 24,
+  "v2v_p50": 338.02,
+  "v2v_p90": 428.87,
+  "v2v_max": 546.37,
+  "over1s": 0,
+  "bargein_p50": 282.96,
+  "bargein_max": 287.38,
+  "post_t3_false": 0,
+  "fails": []
+ }
+}

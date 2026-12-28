@@ -8066,3 +8066,18 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
   - 16/16 ok. v2v (32 samples) p50 326 / p90 405 / max 475 ms, 0 over 1 s. Barge-in p50 283 / max 306 ms. 0 post-Turn-3 false barge-ins.
   - 0 splits occurred, so the merge path itself was not exercised live; only the unit replay covers it. Different seeds from c910, so the lower v2v is not a measured improvement.
 - Next: run a larger mixed batch (wifi_to_3g + 3g_to_wifi + ambient) with VS_TURN_GRACE_MS=0 to check for regressions before promoting it to HANDS_FREE_ECHO_DEFAULTS, and make the probe's Turn-3 v2v use the last STT final when turns merge.
+
+## Cycle 912 (2026-12-28): mixed-profile batch with VS_TURN_GRACE_MS=0
+
+- scripts/voice/run_cycle912.sh: handoff_wifi_to_3g_8k, handoff_3g_to_wifi_8k, ambient_bursts_reverb_16k (echo_only + acoustic_bargein), c909 defaults + VS_TURN_GRACE_MS=0, 4 lanes x N=3, seed offsets 20010-20630. TurnGate present in all 12 logs. Load1 up to 3.8.
+
+| case | ok | v2v p50 / p90 / max ms | barge-in p50 / max ms |
+|---|---|---|---|
+| handoff_wifi_to_3g_8k | 12/12 | 330 / 445 / 531 | 376 / 414 |
+| handoff_3g_to_wifi_8k | 12/12 | 371 / 445 / 627 | 283 / 306 |
+| ambient acoustic_bargein | 12/12 | 338 / 429 / 546 | 283 / 287 |
+| ambient echo_only | 12/12 | - | - |
+
+- 48/48 ok, 0 v2v over 1 s, 0 post-Turn-3 false barge-ins, 0 splits (survey now 3 split-count hits in 888 cases, unchanged).
+- Against earlier gate-off batches on other seeds: wifi_to_3g p90 445 vs 366 (c909), 3g_to_wifi 445 vs 575 (c910), ambient 429 vs 498 (c910). Mixed direction and different seeds, so no conclusion; the wifi_to_3g p90 rise blocks promotion under the c911 stop condition until checked on paired seeds.
+- Next: paired A/B on the same seeds (gate off vs VS_TURN_GRACE_MS=0) for handoff_wifi_to_3g_8k to see whether the gate costs any v2v.
