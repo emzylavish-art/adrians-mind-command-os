@@ -714,6 +714,10 @@ class FasterWhisperSTT(FrameProcessor):
                 return self._maybe_commit() if self.prefix else None
             end = len(self._buf)
             seg = bytes(self._buf[self._commit:end])
+            if self.trim_lead_silence and self._commit == 0 and seg:
+                # Cycle 923: trim lead silence like the tail path does; the untrimmed spec segment
+                # (pre-roll echo/ambient) misdecoded 4G turn 2 ("water like in Laidos") 4/4 runs.
+                seg = self._trim_lead_silence(seg)
             self._spec = (self._commit, end, asyncio.ensure_future(
                 asyncio.to_thread(self._transcribe, to_16k(seg, self._rate))))
         if self.prefix:  # spec-only mode never makes pause (prefix) commits

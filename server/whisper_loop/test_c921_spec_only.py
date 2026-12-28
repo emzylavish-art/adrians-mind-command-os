@@ -32,3 +32,27 @@ def test_spec_only_launches_without_prefix_commit(monkeypatch):
         stt._track_pause(_pcm(40, 8000))
         assert stt._spec is None and stt.spec_misses == 1 and stt.spec_promoted == 0
     asyncio.run(run())
+
+
+def test_c923_spec_segment_lead_trimmed(monkeypatch):
+    """Cycle 923: the spec segment gets the same lead-silence trim as the tail decode."""
+    monkeypatch.delenv("VS_WHISPER_PREFIX", raising=False)
+    monkeypatch.setenv("VS_WHISPER_SPEC_MS", "120")
+    monkeypatch.setenv("VS_WHISPER_TRIM_LEAD", "1")
+    seen = []
+
+    async def run():
+        stt = whisper_stt.FasterWhisperSTT.__new__(whisper_stt.FasterWhisperSTT)
+        stt.__init__()
+        assert stt.trim_lead_silence
+        monkeypatch.setattr(stt, "_transcribe", lambda audio: seen.append(len(audio)) or "hi")
+        stt._rate = 16000
+        stt._buf.extend(_pcm(2000, 0))  # 2 s of lead silence before the VAD turn
+        for chunk in (_pcm(400, 8000), _pcm(200, 0)):
+            stt._buf.extend(chunk)
+            stt._track_pause(chunk)
+        assert stt._spec is not None
+        await stt._spec[2]
+    asyncio.run(run())
+    # untrimmed would be 2.6 s at 16 kHz; trimmed keeps <= 0.5 s preroll + 0.6 s
+    assert seen and seen[0] <= int(16000 * 1.15)

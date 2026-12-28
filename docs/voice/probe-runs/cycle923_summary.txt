@@ -1,0 +1,12 @@
+Cycle 923: single pipeline (no lane contention; default loop profile and thread counts), true speech-end->first-audio.
+Probe: pipecat_ws_4g_louder_reverb_acoustic_bargein_probe.py (deterministic seed; louder_16k_reverb, louder_phone_8k_reverb, phone_4g_8k_reverb_400ms; echo_only + acoustic_bargein each), base.en, hands-free defaults.
+Simulated room echo and 4G network; real local CPU models (faster-whisper base.en, Qwen2.5-0.5B, piper, Silero VAD). Metric: turn2_speech_end_to_first_ws_audio_ms (true end of turn-2 speech -> first reply audio at the client).
+
+923 (run_cycle923.sh, alternating, 4 runs/arm):
+  spec (c922 default): 22/24 cases ok; speech-end->first-audio n=12 p50 774 p90 840 max 851, 0 over 1 s; speech-end->STT final 495-646.
+    FAIL x2: phone_4g acoustic_bargein turn 2 'What is the water like in Laidos?' (r2, r3). 4G turn-2 text was wrong in all 4 spec runs.
+  off (VS_WHISPER_SPEC_MS=0): 24/24; p50 1157 p90 1210 max 1254, 12/12 over 1 s; speech-end->STT final 847-1057.
+Cause: the spec segment skipped the lead-silence trim (VS_WHISPER_TRIM_LEAD=1) that the tail decode gets, so pre-roll echo/ambient went into the 4G decode.
+Fix: whisper_stt.py trims lead silence on the spec segment (commit==0); test_c923_spec_segment_lead_trimmed; whisper_loop suite 299 passed; dry_construct_all exit 0.
+923b (run_cycle923b.sh, spec arm after fix, 4 runs): 24/24; 4G turn 2 'What is the weather like in Lagos?' 4/4; speech-end->first-audio n=12 p50 798 p90 891 max 1154, 1 over 1 s.
+Note: the c921b/c922 4-lane batches that promoted spec ran without this trim.

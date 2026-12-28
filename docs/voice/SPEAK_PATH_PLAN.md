@@ -8113,3 +8113,10 @@ Simulated room and network, real CPU models. scripts/voice/probes/run_cycle922.s
 - Promoted: HANDS_FREE_ECHO_DEFAULTS VS_WHISPER_SPEC_MS=120. Tests 68 + 298 passed. Default-path probe confirmed spec hits with no explicit env.
 - Sub-1 s still not met under 4-lane load (p50 ~0.8-1.1 s from VAD stop, plus the 0.3 s hangover partly overlapped by spec).
 - Next: single-pipeline (default profile, no lane contention) true speech-end->first-audio measurement with the new defaults, to state the real one-call latency.
+
+### Cycle 923 — single-pipeline true speech-end->first-audio; spec lead-trim fix
+Simulated room echo and 4G network, real CPU models, base.en, hands-free defaults, one pipeline (scripts/voice/probes/run_cycle923.sh, run_cycle923b.sh; 4g_louder_reverb acoustic barge-in probe).
+- Spec off: speech-end->first-audio p50 1157, p90 1210, 12/12 over 1 s. Spec on (c922 default): p50 774, p90 840, 0 over 1 s, but 22/24 ok: 4G turn 2 misdecoded ("water like in Laidos") because the spec segment skipped lead-silence trim.
+- Fix: lead-trim the spec segment; +test, suite 299 passed. After fix: 24/24, 4G turn 2 exact 4/4, p50 798, p90 891, max 1154 (1/12 over 1 s).
+- First measured sub-1 s p90 from true speech end on one pipeline (simulated network). Not yet under 4-lane load.
+- Next: re-confirm the trimmed spec under 4-lane load (fresh seeds, paired vs off) since c921b/c922 ran untrimmed.
