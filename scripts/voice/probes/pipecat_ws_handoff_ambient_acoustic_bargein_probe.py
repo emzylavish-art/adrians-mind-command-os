@@ -424,6 +424,7 @@ async def run_multiturn_net_case(
     handoff_t: float | None = None
     lag_trace: list[tuple[float, str, float | None]] = []
     lag_t2_reply: list[float] = []  # cycle 898: EC lag (ms) sampled while the post-handoff Turn-2 reply plays
+    lag_t3_reply: list[float] = []  # cycle 899: EC lag (ms) while the Turn-3 reply streams (first audio .. tts.end)
     ec_stats: dict | None = None
 
     t1_stt_text = None
@@ -678,6 +679,8 @@ async def run_multiturn_net_case(
                         lag_trace.append((round(now - t_base, 2), net, None if ll is None else round(ll / 16.0, 1)))
                         if ll is not None and phase == 2 and handoff_t is not None and bargein2_inter_t is None:
                             lag_t2_reply.append(round(ll / 16.0, 1))
+                        if ll is not None and phase == 3 and t3_first_audio_t is not None and not t3_tts_end:
+                            lag_t3_reply.append(round(ll / 16.0, 1))
 
                     tick += 1
                     target = t_base + tick * (chunk_ms / 1000.0)
@@ -797,6 +800,13 @@ async def run_multiturn_net_case(
     # post-handoff Turn-2 reply, so an end-of-playout weak-corr jump read at teardown does not decide it.
     lag_reply_med = float(np.median(lag_t2_reply)) if lag_t2_reply else None
     lag_reply_ok = None
+    # cycle 899: the c898 Turn-2 window was EC convergence; the Turn-3 reply is converged and is the reply a stale
+    # lag would actually affect (diagnostic, not a pass criterion yet).
+    lag_t3_med = float(np.median(lag_t3_reply)) if lag_t3_reply else None
+    lag_t3_ok = None
+    if handoff_net is not None:
+        lag_t3_ok = (lag_t3_med is not None and handoff_t is not None
+                     and (lag_t3_med >= 120.0 if handoff_net == "3g" else lag_t3_med <= 110.0))
     if handoff_net is not None:
         lag_reply_ok = (lag_reply_med is not None and handoff_t is not None
                         and (lag_reply_med >= 120.0 if handoff_net == "3g" else lag_reply_med <= 110.0))
@@ -854,6 +864,9 @@ async def run_multiturn_net_case(
         "lag_t2_reply_median_ms": None if lag_reply_med is None else round(lag_reply_med, 1),
         "lag_t2_reply_n": len(lag_t2_reply),
         "lag_tracks_handoff_reply": lag_reply_ok,
+        "lag_t3_reply_median_ms": None if lag_t3_med is None else round(lag_t3_med, 1),
+        "lag_t3_reply_n": len(lag_t3_reply),
+        "lag_tracks_handoff_t3": lag_t3_ok,
     })
     return base
 
