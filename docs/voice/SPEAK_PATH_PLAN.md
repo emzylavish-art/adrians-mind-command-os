@@ -7885,3 +7885,17 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
 - New opt-in VS_ACOUSTIC_DT_RELEASES_ECHO_TURN=1 (default off): a dt_fast emit inside an echo-held VAD turn un-holds it (echo_turn_released_by_dt_fast). Tests: test_c891 (2). Pipecat ws/dt suites: 94 passed.
 - c891 started 05:30 UTC: c890 config + RELEASES_ECHO_TURN=1, same seeds as c888/c890.
 - Defaults decision is deferred until c891. If c891 is at least 47/48 with p90 below 653 ms, the defaults candidate becomes the set FIRST_CLAUSE_WORDS=3 + STREAM_CLAUSES + RELEASES_ECHO_TURN. Paired evidence so far: c886 43/44 excluding stalls, c888 45/48 (load-confounded), c890 48/48.
+
+## Cycle 892: c891 48/48; clause defaults flipped (local); c892 defaults-only batch
+
+- c891 (c890 config + VS_ACOUSTIC_DT_RELEASES_ECHO_TURN=1, same seeds): 48/48, 0 false barge-ins, 0 post-turn-3 echo texts.
+  - v2v n=96: p50 307 / p90 446 / max 542 ms.
+  - Neither the refractory nor the release fired (0 lines each). Both stay opt-ins: unit-tested, no batch credit.
+- Paired evidence for the clause config (FIRST_CLAUSE_WORDS=3 + STREAM_CLAUSES):
+  - c886 43/44 excluding the box stall; c888 45/48 (load-confounded by my concurrent pytest); c890 48/48; c891 48/48. Total 184/188 excluding stalls.
+  - v2v p90 across clean batches: 377-446 ms. c882 baseline: 653 ms. That meets the stop condition.
+- Defaults flipped in local_llm.py:
+  - DEFAULT_FIRST_CLAUSE_WORDS=3; VS_LLM_FIRST_CLAUSE_WORDS=6 restores the old value; invalid values fall back to 3.
+  - STREAM_CLAUSES default on; VS_LLM_STREAM_CLAUSES=0 restores the old end-of-generation remainder.
+  - Tests updated, plus an escape-hatch test. whisper_loop: 293 passed. pipecat: 141 passed. dry_construct exit 0.
+- c892 started: the same probe config with VS_LLM_* unset, so it checks that the defaults path matches the opt-in results. Same seeds as c888/c890/c891.

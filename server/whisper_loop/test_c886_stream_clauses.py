@@ -29,5 +29,5 @@ def test_no_mid_token_split_over_a_token_stream():
     assert all(not w.endswith("Lag") for w in out)
 
 
-def test_default_off():
-    assert m.STREAM_CLAUSES is False
+def test_default_on():
+    assert m.STREAM_CLAUSES is True  # cycle 892 default

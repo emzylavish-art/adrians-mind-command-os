@@ -39,6 +39,9 @@ PREFIX = "[whisper-llm] "
 CLAUSE_WORDS = 6
 
 
+DEFAULT_FIRST_CLAUSE_WORDS = 3  # cycle 892 default (was CLAUSE_WORDS=6)
+
+
 def _first_clause_words() -> int:
     """Cycle 885 (opt-in VS_LLM_FIRST_CLAUSE_WORDS=2..6): word count that releases the first clause to TTS.
     c885 tail analysis (c880+c882, 190 turns): first_tok -> first_clause p50 221 ms / max 403 ms, corr 0.85 with v2v;
@@ -49,8 +52,8 @@ def _first_clause_words() -> int:
     try:
         v = int(raw)
     except ValueError:
-        return CLAUSE_WORDS
-    return v if 2 <= v <= CLAUSE_WORDS else CLAUSE_WORDS
+        return DEFAULT_FIRST_CLAUSE_WORDS
+    return v if 2 <= v <= CLAUSE_WORDS else DEFAULT_FIRST_CLAUSE_WORDS
 
 
 FIRST_CLAUSE_WORDS = _first_clause_words()
@@ -136,7 +139,8 @@ def _clause_done(text: str, words: int | None = None) -> bool:
     return bool(s) and (s[-1] in ".,!?;:" or len(s.split(None, w)) >= w)
 
 
-STREAM_CLAUSES = __import__("os").environ.get("VS_LLM_STREAM_CLAUSES", "").strip() == "1"
+# cycle 892: default on; VS_LLM_STREAM_CLAUSES=0 restores the old end-of-generation remainder
+STREAM_CLAUSES = __import__("os").environ.get("VS_LLM_STREAM_CLAUSES", "1").strip() != "0"
 
 
 def _release_cut(buf: str, words: int) -> int | None:
