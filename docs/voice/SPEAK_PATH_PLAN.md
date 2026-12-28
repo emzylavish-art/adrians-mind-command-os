@@ -7899,3 +7899,11 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
   - STREAM_CLAUSES default on; VS_LLM_STREAM_CLAUSES=0 restores the old end-of-generation remainder.
   - Tests updated, plus an escape-hatch test. whisper_loop: 293 passed. pipecat: 141 passed. dry_construct exit 0.
 - c892 started: the same probe config with VS_LLM_* unset, so it checks that the defaults path matches the opt-in results. Same seeds as c888/c890/c891.
+
+### Cycle 894 — clause defaults confirmed (c893 same-seed repeat)
+- c893 repeated c892 exactly (defaults-only: FIRST_CLAUSE_WORDS=3, STREAM_CLAUSES on, no opt-ins; seeds as c888-c892). Result: 47/48 raw, 47/47 excluding laneA r9, which never got into the conversation (143 EC frames, no turns; tagged harness_starved).
+- v2v p50 343 / p90 445 / max 524 ms (n=94), 0 turns over 1 s, 0 false barge-ins. Barge-in from onset: p50 365 / max 488 ms.
+- c892's 42/45 was run-to-run variance under box load: the same seeds pass in c891 and c893. Defaults from e3d4d09 stand.
+- Honest scope: loopback WS, simulated network and acoustic echo; real CPU models (faster-whisper base.en, Qwen2.5-0.5B, piper, Silero).
+- Next gap: barge-in onset tail (max 488-745 ms across c891-c893 vs ~105-190 ms median for turn 1) and the recurring single-run classes (echo-drop lost t3, STT split t3, double dt_fast).
+
