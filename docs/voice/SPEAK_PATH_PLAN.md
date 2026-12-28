@@ -7970,3 +7970,11 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
   - Hunch to verify: 3g uplink drop gaps (zero-filled frames) chop the onset so Silero sees it as non-speech even though the level is high.
 - Next: replay this onset (lag_trace/VAD trace) offline and compare a drop-aware conf history (skip frames that are uplink-drop fill) against the current one. Check echo false barge-ins on c900/c902 stored traces before any probe batch.
 
+
+### Cycle 905: offline replay of the c902 B r11 lost-Turn-3 onset
+- scripts/voice/c905_b11_vad_replay.py feeds the 12 measured Silero confs from B r11's 3 start_abort traces through the real pipecat VADAnalyzer and vad_boost (start_frames 4). The same harness and ECHO sequence as test_c878 are used. Output: docs/voice/probe-runs/cycle905_b11_vad_replay.json.
+- B r11 starts only at smooth_start 0.35. The echo-like oscillation (ECHO) starts at 0.40 and below. start_grace changes nothing for either. The earlier rescues c875/c866 start at every setting from 0.35 to 0.5.
+- So no confidence-only threshold rescues B r11 without also starting on echo. Lowering smooth_start is ruled out.
+- B r11's distinguishing evidence is outside confidence: frame volume 0.97-0.99, after the bot stopped (tap_cut), with uplink gaps of 39-81 ms in the window.
+- Next: add an opt-in VAD-trace field giving the share of zero-filled (seq-gap) samples per VAD window, so a drop-aware or volume-gated start rule can be replayed against stored echo cases before any change to defaults.
+
