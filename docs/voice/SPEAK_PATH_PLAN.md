@@ -7930,3 +7930,8 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
 - Probe now also reports lag_t2_reply_median_ms / lag_t2_reply_n / lag_tracks_handoff_reply (diagnostic only; pass criteria unchanged). c898 48-run batch (c893 seeds/defaults): 46/48 ok, both fails lag_tracks_handoff only (A r2 last_lag 114 ms, B r9); v2v p50 297 / p90 344 / max 399, 0 >1 s, 0 false barge-ins, 0 lost t3.
 - Old check true 46/48; new check true 11/48. The new window (post-handoff, before barge-in #2) is only 11-13 samples (~1.2 s at 100 ms) and mostly covers the EC converging from the wifi lag (~35 ms) to the 3g lag, so medians of 26-120 ms are expected, not tracking failures. Not adopted.
 - Next: re-window to the Turn-3 reply (phase 3, EC converged, the reply that a stale lag would actually affect), report it paired again.
+
+### Cycles 899-900 — Turn-3-reply EC lag check
+- c899 (48 runs, c893 seeds/defaults): 48/48 ok, v2v p50 311 / p90 390 / max 534 ms. But the Turn-3 live window (first audio .. tts.end) had 0-1 samples: tts.end arrives right after first audio because the server outpaces real time. Not usable.
+- c900 window: Turn-3 first audio .. + playout duration (PCM16 at wire_sr) - 200 ms tail, computed post-hoc from lag_trace. c900 (48 runs): 47/48 ok, v2v p50 304 / p90 367 / max 459, 0 false barge-ins. Old check true 48/48, Turn-3 check true 47/48; the one disagreement (C r12) is a lost-t3 run (no Turn-3 reply, so no window) that fails anyway. 22-56 samples per run, median lag 204-264 ms (3g path).
+- The Turn-3 check matches the old one on every run with a Turn-3 reply, and it can't be flipped by the end-of-playout jump seen in c896 D r1. Proposed: adopt it as the pass criterion (old check kept as a reported field).
