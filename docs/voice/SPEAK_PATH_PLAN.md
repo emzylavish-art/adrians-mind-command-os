@@ -18,3 +18,13 @@ Probe A/B: 2 paired lanes, N=6, fresh offsets 33010-33060, shared_box, base.en, 
   WER t2 0.048 (14/18 exact) vs 0.008 (17/18 exact). t3 0.267 vs 0.367: the same sentence with base.en word noise ("am I" / "America(ns)"), and its direction flips run to run (c929 t3 0.244 vs 0.178).
 Verdict: the c929 stop condition (t2 WER no worse at N=6) is met. VS_WHISPER_SPEC_TAIL_MIN_VOICED_MS=60 and VS_WHISPER_SPEC_RESUME_MIN_MS=60 now ship in the "accurate" profile (server/whisper_loop/loop_profile.py), the profile that already carries SPEC_MS=120 + PROMOTE. Explicit env still wins (0 = old behaviour). Test test_cycle930_accurate_profile_spec_hold added. whisper_loop suite 304 passed.
 Next: watch t3 WER on later runs; then the next speak-path gap.
+
+## Cycle 931 (t3 WER watch; root cause is spec truncation, not rmv)
+Probe A/B: 2 paired lanes, N=4, fresh offsets 34010-34040, shared_box, base.en, load1 1.2-2.3. spec vs rmv as in c930. Simulated network/room; real local CPU models. Script scripts/voice/probes/run_cycle931.sh; summary docs/voice/probe-runs/cycle931_summary.txt; raw JSON docs/voice/probe-runs/c931_json/.
+  ok 16/16 both. 0 false barge-ins. why=resumed 10 vs 1. Spec hits 30/40 vs 40/40.
+  VAD-stop->first-audio: spec p50 678 p90 1328 max 1457, 10 over 1 s; rmv p50 645 p90 884 max 985, 0 over 1 s.
+  v2v p50 323 vs 330, p90 383 vs 377.
+  WER t2 0.024 vs 0.071 (exact 10/12 both). t3 0.250 vs 0.300. That makes t3 worse under rmv in 2 of 3 paired runs; pooled c929-c931 t3 is about 0.257 vs 0.303.
+Root cause (scripts/voice/c931_spec_suffix.sh, c929-c931 turn logs): the turn-3 word-final "Americans" survives in only 27/150 spec-sourced transcripts (18%, both arms) vs 18/24 full-tail transcripts (75%). The spec segment ends 120 ms into silence, and Whisper drops the final fricative on an abrupt segment end. rmv does not clip words. It makes spec get used more often (≈100% vs ≈75%), so more turns come from the clipped spec decode. The t2/t3 WER cost belongs to spec itself, and the spec arm pays it too.
+Decision: keep the c930 accurate-profile default. The c930 revert rule targeted an rmv regression, and the gap is traced to spec decoding, which both arms share. Fix spec decoding instead.
+Next (c932): opt-in VS_WHISPER_SPEC_PAD_MS. Append N ms of zero samples to the spec segment before _transcribe (whisper_stt.py ~line 762). Then paired A/B rmv vs rmv+pad(200/300): target t3 "Americans" retention ≥ 60% on spec-sourced turns, with VAD-stop->first-audio p50 no worse than +30 ms.

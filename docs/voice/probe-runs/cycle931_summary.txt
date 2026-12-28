@@ -1,0 +1,18 @@
+spec ok 16/16 v2v p50 323.0 p90 383.0 over1s 0 n 24 t2WER 0.024 exact 10/12 t3WER 0.250 falseBI 0 spec_hits 30 fails []
+rmv ok 16/16 v2v p50 330.0 p90 377.0 over1s 0 n 24 t2WER 0.071 exact 10/12 t3WER 0.300 falseBI 0 spec_hits 40 fails []
+spec: n_stt=40 n_audio=40 spec_hits=30 | VADstop->STT p50 352 p90 1086 | STT->firstAudio p50 312 p90 393 | VADstop->firstAudio p50 678 p90 1328 max 1457 over1s 10
+rmv: n_stt=40 n_audio=40 spec_hits=40 | VADstop->STT p50 351 p90 494 | STT->firstAudio p50 312 p90 409 | VADstop->firstAudio p50 645 p90 884 max 985 over1s 0
+spec why=resumed retires: 10
+rmv why=resumed retires: 1
+c929 spec spec_used=True n=16 Americans=2
+c929 spec spec_used=False n=5 Americans=5
+c929 rmv spec_used=True n=20 Americans=4
+c929 rmv spec_used=False n=0 Americans=0
+c930 spec spec_used=True n=33 Americans=5
+c930 spec spec_used=False n=9 Americans=6
+c930 rmv spec_used=True n=40 Americans=9
+c930 rmv spec_used=False n=1 Americans=0
+c931 spec spec_used=True n=17 Americans=4
+c931 spec spec_used=False n=9 Americans=7
+c931 rmv spec_used=True n=24 Americans=3
+c931 rmv spec_used=False n=0 Americans=0
