@@ -1,0 +1,48 @@
+{
+ "handoff_3g_to_wifi_8k__back_to_back_3turn": {
+  "n": 20,
+  "ok": 19,
+  "v2v_n": 40,
+  "v2v_p50": 421.46,
+  "v2v_p90": 574.87,
+  "v2v_max": 1951.83,
+  "over1s": 1,
+  "bargein_p50": 283.29,
+  "bargein_max": 332.38,
+  "post_t3_false": 0,
+  "fails": [
+   [
+    "C_r3",
+    [],
+    2,
+    []
+   ]
+  ]
+ },
+ "ambient_bursts_reverb_16k__echo_only": {
+  "n": 20,
+  "ok": 20,
+  "v2v_n": 0,
+  "v2v_p50": null,
+  "v2v_p90": null,
+  "v2v_max": null,
+  "over1s": 0,
+  "bargein_p50": null,
+  "bargein_max": null,
+  "post_t3_false": 0,
+  "fails": []
+ },
+ "ambient_bursts_reverb_16k__acoustic_bargein": {
+  "n": 20,
+  "ok": 20,
+  "v2v_n": 40,
+  "v2v_p50": 352.04,
+  "v2v_p90": 497.94,
+  "v2v_max": 575.2,
+  "over1s": 0,
+  "bargein_p50": 283.67,
+  "bargein_max": 305.4,
+  "post_t3_false": 0,
+  "fails": []
+ }
+}

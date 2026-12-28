@@ -8034,3 +8034,22 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
 - New tests in server/pipecat/test_c909_boost_ms_default.py. Suites: pipecat 146, whisper_loop 294, probes 147 passed. dry_construct_all exit 0.
 - 4-run smoke with the env var unset (run_cycle909_smoke.sh): 4/4 ok.
 
+
+### Cycle 910: the other profiles under the c909 defaults (2.5 s window from the hands-free defaults)
+- Setup: 4 lanes x N=5 at offsets 1800-1860, cases handoff_3g_to_wifi_8k and ambient_bursts_reverb_16k (echo_only and acoustic_bargein), timeout 600 (scripts/voice/run_cycle910.sh). load1 reached about 5. Summary: docs/voice/probe-runs/cycle910_summary.json.
+
+| Case | Ok | v2v p50 / p90 / max (ms) | Barge-in p50 / max (ms) |
+|---|---|---|---|
+| handoff_3g_to_wifi_8k | 19/20 | 421 / 575 / 1952 | 283 / 332 |
+| ambient acoustic_bargein (16k) | 20/20 | 352 / 498 / 575 | 284 / 305 |
+| ambient echo_only (16k) | 20/20 | - | - |
+
+- handoff_3g_to_wifi_8k: 1 v2v of 1 s or more. 0 false barge-ins.
+- ambient acoustic_bargein: 0 v2v of 1 s or more.
+- Sole failure, C r3 (3g_to_wifi, seed 18587): the Turn-3 utterance split.
+  - The VAD started at 10:08:48.887 Lagos and stopped at 49.385, at the comma pause in "And so, my fellow Americans". STT gave 'and so much', with no reply.
+  - Speech restarted at 49.645, and the second segment 'My fellow America.' got the reply, first audio at 52.015.
+  - The probe measures v2v from the first stt.final (50.065), so it reads 1952 ms. Server-side, from the last STT final to first audio, was 268 ms.
+  - The split is a VAD stop inside the 0.4 s in-window stop time, not a lost turn. Not yet known whether it predates c909.
+- Next: check splits across c900-c910 logs (stt turns per Turn 3), and whether a stop-to-restart merge or a longer in-window stop removes them without adding v2v.
+
