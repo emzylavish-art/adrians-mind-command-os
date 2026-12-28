@@ -30,6 +30,11 @@ PROFILES: Mapping[str, Mapping[str, str]] = MappingProxyType(
                 "VS_WHISPER_MODEL": "base.en",
                 "VS_WHISPER_SPEC_MS": "120",
                 "VS_WHISPER_SPEC_PROMOTE": "1",
+                # Cycle 930: hold the pending spec through short noise (cycles 927/928 opt-ins).
+                # Quiet 2-lane A/B c929+c930 (n=90 STT turns/arm): spec misses 18 -> 1,
+                # VAD-stop->first-audio p90 1200/1159 -> 776/807 ms, ok 36/36 both arms.
+                "VS_WHISPER_SPEC_TAIL_MIN_VOICED_MS": "60",
+                "VS_WHISPER_SPEC_RESUME_MIN_MS": "60",
             }
         ),
         # Cycle 822: thread caps for a box shared by more than one pipeline (cycle 821 A/B under

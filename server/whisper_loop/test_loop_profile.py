@@ -123,3 +123,17 @@ def test_cycle780_accurate_profile_reaches_stt(monkeypatch):
     monkeypatch.setenv("VS_WHISPER_LOOP_PROFILE", "default")
     stt = FasterWhisperSTT()
     assert stt.model_name == "tiny.en" and stt.spec_ms is None and not stt.spec_promote and not stt.prefix
+
+
+def test_cycle930_accurate_profile_spec_hold(monkeypatch):
+    for k in ("VS_WHISPER_SPEC_TAIL_MIN_VOICED_MS", "VS_WHISPER_SPEC_RESUME_MIN_MS"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("VS_WHISPER_LOOP_PROFILE", "accurate")
+    assert setting("VS_WHISPER_SPEC_TAIL_MIN_VOICED_MS") == "60"
+    assert setting("VS_WHISPER_SPEC_RESUME_MIN_MS") == "60"
+    # explicit env (including 0 = old behaviour) still wins
+    monkeypatch.setenv("VS_WHISPER_SPEC_RESUME_MIN_MS", "0")
+    assert setting("VS_WHISPER_SPEC_RESUME_MIN_MS") == "0"
+    for prof in ("default", "fast", "shared_box"):
+        monkeypatch.setenv("VS_WHISPER_LOOP_PROFILE", prof)
+        assert setting("VS_WHISPER_SPEC_TAIL_MIN_VOICED_MS") == ""

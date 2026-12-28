@@ -1,0 +1,6 @@
+spec ok 24/24 v2v p50 288.0 p90 344.0 over1s 0 n 36 t2WER 0.048 exact 14/18 t3WER 0.267 falseBI 0 spec_hits 48 fails []
+rmv ok 24/24 v2v p50 297.0 p90 372.0 over1s 0 n 36 t2WER 0.008 exact 17/18 t3WER 0.367 falseBI 0 spec_hits 59 fails []
+spec: n_stt=60 n_audio=60 spec_hits=48 | VADstop->STT p50 312 p90 902 | STT->firstAudio p50 271 p90 338 | VADstop->firstAudio p50 577 p90 1159 max 1298 over1s 10
+rmv: n_stt=60 n_audio=60 spec_hits=59 | VADstop->STT p50 272 p90 486 | STT->firstAudio p50 276 p90 348 | VADstop->firstAudio p50 552 p90 807 max 1140 over1s 2
+spec why=resumed retires: 12
+rmv why=resumed retires: 1
