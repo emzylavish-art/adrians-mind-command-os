@@ -1,0 +1,21 @@
+{
+ "runs": 32,
+ "ok": 31,
+ "fails": [
+  [
+   "laneC_r1",
+   [],
+   [],
+   [],
+   "And so am I, fellow America."
+  ]
+ ],
+ "v2v_n": 64,
+ "v2v_p50": 394.0,
+ "v2v_max": 517.98,
+ "v2v_over_1s": 0,
+ "bargein_p50": 255.8,
+ "bargein_max": 448.26,
+ "held_vad_log_lines": 0,
+ "echo_turn_dropped_runs": []
+}

@@ -56,6 +56,7 @@ from pipecat.frames.frames import (
     TTSStartedFrame,
     TTSStoppedFrame,
     VADUserStartedSpeakingFrame,
+    VADUserStoppedSpeakingFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import WorkerRunner
@@ -1043,6 +1044,12 @@ class AcousticBargeIn(FrameProcessor):
         # speaking less than this many ms ago (echo of a fresh TTS onset; real dt_n=0 barge-ins came 693-1365 ms in).
         self.vad_empty_dt_restart_ms: float = float(_parse_nonneg_float_env_c835("VS_ACOUSTIC_VAD_EMPTY_DT_RESTART_MS", 0.0))
         self.vad_empty_dt_suppressed: int = 0
+        # cycle 871 (opt-in, default off): when a VAD start during bot speech is held as echo by one of the
+        # suppression gates above, also swallow that VAD start and its matching stop so the STT never turns
+        # the echo segment into a user turn (c867 D r7 / c870 C r4: vad_stale_suppressed echo became a turn).
+        self.drop_echo_turn: bool = os.environ.get("VS_ACOUSTIC_DROP_ECHO_TURN", "").strip().lower() in ("1", "true", "yes", "on")
+        self._echo_turn_open: bool = False
+        self.echo_turns_dropped: int = 0
         self._bot_start_t: float | None = None
         self._dt_streak_peak: float = 0.0
         self._dt_peak_held: bool = False
@@ -1079,6 +1086,13 @@ class AcousticBargeIn(FrameProcessor):
         self._dt_consec_hits = 0
         self._dt_onset_grace_used = False
 
+    def _hold_echo_turn(self) -> bool:
+        """cycle 871: opt-in; True means the held VAD start is swallowed and its stop will be too."""
+        if not self.drop_echo_turn:
+            return False
+        self._echo_turn_open = True
+        return True
+
     def _make_acoustic_interruption(self) -> InterruptionFrame:
         inter = InterruptionFrame()
         inter.metadata["source"] = "acoustic"
@@ -1100,6 +1114,11 @@ class AcousticBargeIn(FrameProcessor):
             return
         if isinstance(frame, BotStartedSpeakingFrame):  # cycle 864: last bot (re)start time
             self._bot_start_t = time.perf_counter()
+        if self._echo_turn_open and isinstance(frame, VADUserStoppedSpeakingFrame):  # cycle 871
+            self._echo_turn_open = False
+            self.echo_turns_dropped += 1
+            _bargein_log(f"echo_turn_dropped n={self.echo_turns_dropped}")
+            return
         if direction == FrameDirection.DOWNSTREAM and self.monitor.speaking:
             if self.dt_trace is not None and self._dt_quiet[0] > 0:  # cycle 849: near-end energy seen while not speaking
                 q = self._dt_quiet
@@ -1119,6 +1138,8 @@ class AcousticBargeIn(FrameProcessor):
                     # which matches the 3G post-turn-3 echo-leak signature (c825/c833/c834). Do not cut the bot.
                     self.vad_suppressed += 1
                     _bargein_log(f"vad_suppressed dt_peak={peak:.0f} min={self.vad_min_dt_rms:.0f}")
+                    if self._hold_echo_turn():
+                        return
                     await self.push_frame(frame, direction)
                     return
                 if self.vad_stale_dt_ms > 0.0 and peak is None and self._dt_hist:
@@ -1126,6 +1147,8 @@ class AcousticBargeIn(FrameProcessor):
                     if _age_s is not None and _age_s >= self.vad_stale_dt_ms:
                         self.vad_stale_suppressed += 1
                         _bargein_log(f"vad_stale_suppressed dt_n={len(self._dt_hist)} dt_age_ms={_age_s:.0f} min_age={self.vad_stale_dt_ms:.0f}")
+                        if self._hold_echo_turn():
+                            return
                         await self.push_frame(frame, direction)
                         return
                 _since_bot_ms = None if self._bot_start_t is None else (time.perf_counter() - self._bot_start_t) * 1000.0
@@ -1133,6 +1156,8 @@ class AcousticBargeIn(FrameProcessor):
                         and _since_bot_ms is not None and _since_bot_ms < self.vad_empty_dt_restart_ms):
                     self.vad_empty_dt_suppressed += 1
                     _bargein_log(f"vad_empty_dt_suppressed since_bot_ms={_since_bot_ms:.0f} max={self.vad_empty_dt_restart_ms:.0f}")
+                    if self._hold_echo_turn():
+                        return
                     await self.push_frame(frame, direction)
                     return
                 self._dt_streak = 0
