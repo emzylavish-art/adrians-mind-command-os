@@ -60,3 +60,15 @@ def test_outside_window_is_baseline():
 def test_each_part_alone_is_not_enough_for_c875():
     assert not _started(C875, start_frames=4)[0]
     assert not _started(C875, smooth_start=0.5)[0]
+
+
+def test_c880_attribution_stats():
+    e0 = vad_boost.stats.get("early_starts", 0)
+    s0 = vad_boost.stats.get("smooth_windows", 0)
+    ok, _ = _started(C875, start_frames=4, smooth_start=0.5)
+    assert ok
+    assert vad_boost.stats.get("early_starts", 0) == e0 + 1  # one log per early start, not per window
+    assert vad_boost.stats.get("smooth_windows", 0) >= s0 + 1
+    e1 = vad_boost.stats["early_starts"]
+    _started(C875)  # baseline: no opt-ins, no credit
+    assert vad_boost.stats.get("early_starts", 0) == e1

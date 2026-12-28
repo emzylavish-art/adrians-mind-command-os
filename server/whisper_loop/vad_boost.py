@@ -41,6 +41,28 @@ def in_window(window_s: float, now: float | None = None) -> bool:
     return 0.0 <= now - _last_bargein <= window_s
 
 
+def _boost_log(msg: str) -> None:
+    try:
+        from loguru import logger
+
+        logger.debug(f"VS-VADBOOST {msg}")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _note_early_start(vad, st, normal_start):
+    """Cycle 880: log when a turn starts inside the window with fewer frames than normal (START_FRAMES credit)."""
+    from pipecat.audio.vad.vad_analyzer import VADState
+
+    prev = getattr(vad, "_vs_prev_state", None)
+    vad._vs_prev_state = st
+    eff = getattr(vad, "_vad_start_frames", None)
+    if st == VADState.SPEAKING and prev in (VADState.QUIET, VADState.STARTING, None) and normal_start and eff and eff < normal_start:
+        stats["early_starts"] = stats.get("early_starts", 0) + 1
+        _boost_log(f"early_start frames={eff}/{normal_start} n={stats['early_starts']}")
+    return st
+
+
 def boosted(base, conf_low: float, window_s: float, stop_secs: float | None = None, start_grace: bool = False,
             start_frames: int | None = None, smooth_start: float | None = None):
     """Wrap a VAD analyzer class: inside the window, use conf_low (only if lower) for the threshold.
@@ -64,6 +86,7 @@ def boosted(base, conf_low: float, window_s: float, stop_secs: float | None = No
 
             if self._vad_state in (VADState.QUIET, VADState.STARTING) and sum(h) / 4 >= smooth_start:
                 stats["smooth_windows"] = stats.get("smooth_windows", 0) + 1
+                _boost_log(f"smooth_window raw={raw:.2f} mean4={sum(h) / 4:.2f} n={stats['smooth_windows']}")  # cycle 880
                 return self._params.confidence
             return raw
 
@@ -85,7 +108,7 @@ def boosted(base, conf_low: float, window_s: float, stop_secs: float | None = No
                     p.confidence = conf_low
                 try:
                     if not start_grace:
-                        return super()._run_analyzer(buffer)
+                        return _note_early_start(self, super()._run_analyzer(buffer), normal_start)
                     # Cycle 853 (opt-in VS_VAD_BOOST_START_GRACE=1): inside the window, a STARTING run that has
                     # reached >= 2 frames survives one sub-threshold frame (once per start attempt) instead of
                     # resetting to QUIET. c852 D r5 lost turn 3 to 4/6 and 5/6 aborts broken by single dips.
@@ -108,7 +131,7 @@ def boosted(base, conf_low: float, window_s: float, stop_secs: float | None = No
                         return VADState.STARTING
                     if st != VADState.STARTING:
                         self._vs_grace_used = False
-                    return st
+                    return _note_early_start(self, st, normal_start)
                 finally:
                     p.confidence = normal
                     self._vs_smooth_on = False

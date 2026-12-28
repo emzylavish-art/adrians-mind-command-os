@@ -7744,9 +7744,15 @@ Proposed additions to `HANDS_FREE_ECHO_DEFAULTS` (server/pipecat/ws_server.py). 
 
 Evidence. Probe network is simulated; CPU models are real (faster-whisper base.en, llama.cpp, piper, Silero):
 - c872, both on, 48 runs: 48/48, v2v p50 405 ms / max 500 ms, 96/96 barge-ins real.
-- c875, both on, c874 code, 48 runs: 47/48, v2v p50 433 ms / max 723 ms, 0 over 1 s, 0 false barge-ins, 0 echo STT turns.
+- c875, c874 code, 48 runs. Correction (cycle 880): run_cycle875.sh actually set only VS_ACOUSTIC_DROP_ECHO_TURN=1, not the 300 ms hold, despite its header. Result: 47/48, v2v p50 433 ms / max 723 ms, 0 over 1 s, 0 false barge-ins, 0 echo STT turns.
   - The 1 failure (A r10, seed 15256) is the known c862 lost-turn-3 class: four Silero start aborts at conf 0.21-0.79 under 4-lane load. No echo hold fired in that run.
 - c870, neither on: 31/32 (1 echo STT turn). c871, drop only: 31/32 (1 dt_n=0 restart echo barge-in, which the 300 ms hold targets).
 - Unit and pipeline tests: test_c864_empty_dt_restart, test_c871_drop_echo_turn, and test_c874_drop_echo_turn_pipeline. With the opt-in off, the echo is still transcribed; with it on, it is discarded with 0 echo samples in the next turn.
 
 Open risk: the drop path has not fired in a live probe run yet. Echo events are rare (about 1 in 32 runs) and depend on timing, not the seed (c873: 0/20 seed reruns). If a real user's speech gets held as echo, that turn is lost. The same risk already exists for the barge-in decision under the current defaults.
+
+## Correction and follow-up (cycle 880)
+
+- c875 and c878 ran with `VS_ACOUSTIC_DROP_ECHO_TURN=1` only. Their env lines never set `VS_ACOUSTIC_VAD_EMPTY_DT_RESTART_MS=300`, and their logs have 0 `vad_empty_dt_suppressed` lines. Only c872 (48/48) had both opt-ins on.
+- The c878 B r12 false barge-in (seed 15476) was a VAD-trig emit with dt_n=0, 87 ms after the bot's turn-3 TTS start. That is exactly the signature the 300 ms hold targets, so it was missed only because that opt-in was off.
+- c880 reruns the c875 seeds with both echo opt-ins on, plus the c878 VAD opt-ins (START_FRAMES=4, SMOOTH_START=0.5). Those now log `VS-VADBOOST early_start` and `smooth_window` lines, so a recovered turn can be credited to them.
