@@ -1,0 +1,24 @@
+{
+  "cycle": 901,
+  "change": "probe pass criterion lag_ok (teardown last_lag) -> lag_tracks_handoff_t3 (Turn-3 reply median EC lag); teardown check still reported as lag_tracks_handoff; new field lag_pass_criterion",
+  "tests": "scripts/voice/probes 147 passed",
+  "dry_construct_all_exit": 0,
+  "smoke": {
+    "runs": 4,
+    "case": "handoff_wifi_to_3g_8k",
+    "seeds": [
+      16010,
+      16210,
+      16410,
+      16610
+    ],
+    "ok": "4/4",
+    "rows": [
+      "A true t3_reply true true 215 30 294.85 349.28 0",
+      "B true t3_reply true true 209 22 339.55 236.33 0",
+      "C true t3_reply true true 218 24 393.86 208.27 0",
+      "D true t3_reply true true 212.5 24 307.9 209.66 0"
+    ]
+  },
+  "note": "network and echo simulated; real local CPU models (faster-whisper base.en, Qwen2.5-0.5B, piper, Silero)"
+}

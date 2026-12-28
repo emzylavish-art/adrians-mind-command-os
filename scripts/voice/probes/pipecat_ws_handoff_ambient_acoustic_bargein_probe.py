@@ -845,7 +845,10 @@ async def run_multiturn_net_case(
             and post_t3_false_bargeins == 0
             and acoustic_inter_count == 2
             and len(post_t3_echo_stt_texts) == 0
-            and lag_ok
+            # cycle 901: pass criterion is now the Turn-3 reply lag (c900: agrees with the teardown check on all
+            # 47/47 runs that had a Turn-3 reply, and cannot be flipped by an end-of-playout weak-corr jump).
+            # The teardown check stays reported as lag_tracks_handoff.
+            and lag_t3_ok is True
         )
     base.update({
         "name": f"{profile}__acoustic_bargein" if handoff_net is None else f"{profile}__back_to_back_3turn",
@@ -873,6 +876,7 @@ async def run_multiturn_net_case(
         "lag_t3_reply_median_ms": None if lag_t3_med is None else round(lag_t3_med, 1),
         "lag_t3_reply_n": len(lag_t3_reply),
         "lag_tracks_handoff_t3": lag_t3_ok,
+        "lag_pass_criterion": "t3_reply" if handoff_net is not None else None,
     })
     return base
 

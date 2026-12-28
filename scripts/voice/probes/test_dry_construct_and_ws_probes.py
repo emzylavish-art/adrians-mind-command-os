@@ -1704,6 +1704,9 @@ def test_cycle_646_acoustic_bargein_probe_guards(monkeypatch):
     assert res_ha["turn2_stt_text"] is None
     assert res_ha["final_net"] == "wifi"
     assert res_ha["lag_tracks_handoff"] is False
+    assert res_ha["lag_tracks_handoff_t3"] is False
+    assert res_ha["lag_pass_criterion"] == "t3_reply"
+    assert res_ha["ok"] is False
     assert res_ha["turn1_audio_bytes"] == 320
     assert res_ha["turn1_bleed_after_ack_bytes"] == 0
 

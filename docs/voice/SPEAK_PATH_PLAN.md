@@ -7935,3 +7935,9 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
 - c899 (48 runs, c893 seeds/defaults): 48/48 ok, v2v p50 311 / p90 390 / max 534 ms. But the Turn-3 live window (first audio .. tts.end) had 0-1 samples: tts.end arrives right after first audio because the server outpaces real time. Not usable.
 - c900 window: Turn-3 first audio .. + playout duration (PCM16 at wire_sr) - 200 ms tail, computed post-hoc from lag_trace. c900 (48 runs): 47/48 ok, v2v p50 304 / p90 367 / max 459, 0 false barge-ins. Old check true 48/48, Turn-3 check true 47/48; the one disagreement (C r12) is a lost-t3 run (no Turn-3 reply, so no window) that fails anyway. 22-56 samples per run, median lag 204-264 ms (3g path).
 - The Turn-3 check matches the old one on every run with a Turn-3 reply, and it can't be flipped by the end-of-playout jump seen in c896 D r1. Proposed: adopt it as the pass criterion (old check kept as a reported field).
+
+### Cycle 901: Turn-3 lag check adopted as pass criterion
+- pipecat_ws_handoff_ambient_acoustic_bargein_probe: back-to-back 3-turn ok now requires lag_tracks_handoff_t3 is True (Turn-3 reply median EC lag, c900 playout window) instead of the teardown last_lag check. Teardown check still reported as lag_tracks_handoff; new field lag_pass_criterion="t3_reply". Test asserts the pre-inject guard case gives t3=False and ok=False.
+- probes 147 passed; dry_construct_all exit 0. 4-run smoke (handoff_wifi_to_3g_8k, seeds 16010/16210/16410/16610): 4/4 ok, t3 median lag 209-218 ms (22-30 samples), turn-2 v2v 295-394 ms, turn-3 v2v 208-349 ms, 0 false barge-ins.
+- Next: paired 48-run batch with VS_ACOUSTIC_DT_RELEASES_ECHO_TURN=1 against the recurring lost-Turn-3 failure (c888 D r9, c892 A r12, c900 C r12).
+
