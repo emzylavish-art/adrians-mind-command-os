@@ -1,0 +1,30 @@
+{
+ "runs": 48,
+ "ok": 46,
+ "fails": [
+  [
+   "laneA_r11",
+   [
+    "lag_tracks_handoff"
+   ],
+   [],
+   [],
+   "And so might all America."
+  ],
+  [
+   "laneB_r12",
+   [],
+   [],
+   [],
+   "And so my fellow America."
+  ]
+ ],
+ "v2v_n": 96,
+ "v2v_p50": 434.2,
+ "v2v_max": 637.1,
+ "v2v_over_1s": 0,
+ "bargein_p50": 202.8,
+ "bargein_max": 715.77,
+ "held_vad_log_lines": 0,
+ "echo_turn_dropped_runs": []
+}
