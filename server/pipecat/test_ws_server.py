@@ -4989,3 +4989,15 @@ def test_cycle741_ws_server_mapping_and_cli_hardening(monkeypatch):
     assert ws_server.main(["--dry-construct"]) == 1
     monkeypatch.setattr(ws_server, "dry_construct", lambda **kw: {"ok": True})
     assert ws_server.main(["--dry-construct"]) == 0
+
+
+def test_c922_hands_free_spec_tail_default():
+    """Cycle 922: hands-free defaults enable the spec-only STT tail; an explicit env value still wins."""
+    from ws_server import HANDS_FREE_ECHO_DEFAULTS, apply_hands_free_echo_defaults
+    assert HANDS_FREE_ECHO_DEFAULTS["VS_WHISPER_SPEC_MS"] == "120"
+    env = {}
+    apply_hands_free_echo_defaults(env)
+    assert env["VS_WHISPER_SPEC_MS"] == "120"
+    env = {"VS_WHISPER_SPEC_MS": "0"}
+    apply_hands_free_echo_defaults(env)
+    assert env["VS_WHISPER_SPEC_MS"] == "0"

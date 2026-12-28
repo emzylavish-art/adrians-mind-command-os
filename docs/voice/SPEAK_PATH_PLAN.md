@@ -8106,3 +8106,10 @@ Simulated room and network, real CPU models. scripts/voice/probes/run_cycle921.s
 - Fix: spec-only mode in whisper_stt.py (no pause commits, no promote without prefix), test_c921_spec_only.py, suite 298 passed.
 - 921b: 52/60 spec hits. VAD-stop->STT p50 389 vs 612; VAD-stop->first-audio p50 772 vs 967, p90 1523 vs 1643. 24/24 both, 0 splits, 0 false barge-ins. WER t2 0.079 vs 0.103, t3 0.167 vs 0.300.
 - Next: second fresh-seed paired batch; if p50 and p90 VAD-stop->first-audio both drop with ok/splits/WER unchanged, add VS_WHISPER_SPEC_MS=120 to HANDS_FREE_ECHO_DEFAULTS.
+
+### Cycle 922 — spec-only STT tail promoted to hands-free default
+Simulated room and network, real CPU models. scripts/voice/probes/run_cycle922.sh, 4 lanes, fresh seeds 27010-27030 / 27610-27630.
+- spec 24/24 vs off 23/24; 49/60 spec hits; VAD-stop->first-audio p50 1083 vs 1305, p90 1882 vs 2068; 0 splits. Pooled with c921b: t2 WER 0.064 vs 0.064, t3 0.189 vs 0.274.
+- Promoted: HANDS_FREE_ECHO_DEFAULTS VS_WHISPER_SPEC_MS=120. Tests 68 + 298 passed. Default-path probe confirmed spec hits with no explicit env.
+- Sub-1 s still not met under 4-lane load (p50 ~0.8-1.1 s from VAD stop, plus the 0.3 s hangover partly overlapped by spec).
+- Next: single-pipeline (default profile, no lane contention) true speech-end->first-audio measurement with the new defaults, to state the real one-call latency.

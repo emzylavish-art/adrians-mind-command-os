@@ -1386,6 +1386,10 @@ HANDS_FREE_ECHO_DEFAULTS: Mapping[str, str] = MappingProxyType({
     "VS_ACOUSTIC_FAST_DT_PEAK_MIN": "5400",
     # cycle 909: post-barge-in VAD window 1.5 s -> 2.5 s (c908 paired 48/48 vs c907 47/48 lost-t3; c909 fresh seeds 48/48)
     "VS_VAD_BOOST_MS": "2500",
+    # cycle 922: spec-only STT tail (decode starts 120 ms into the 300 ms VAD stop wait; c921 fix).
+    # c921b + c922 paired 4-lane batches: VAD-stop->first-audio p50 772/1083 vs 967/1305, p90 1523/1882 vs 1643/2068,
+    # ok 48/48 vs 47/48, 0 splits, pooled t2 WER 0.064 vs 0.064, t3 0.189 vs 0.274.
+    "VS_WHISPER_SPEC_MS": "120",
 })
 
 

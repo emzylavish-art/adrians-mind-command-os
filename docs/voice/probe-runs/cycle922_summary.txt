@@ -1,0 +1,9 @@
+Cycle 922: second fresh-seed 4-lane paired A/B, spec-only STT tail (VS_WHISPER_SPEC_MS=120) vs off, seeds 27010-27030 + 27610-27630, shared_box.
+Simulated network/room; real local CPU models (faster-whisper base.en, Qwen2.5-0.5B, piper, Silero VAD).
+Probe: off 23/24 (handoff_wifi_to_3g_8k seed 27766 failed, laneC_off_r1 exit 1), spec 24/24. v2v p50 408 vs 423 (spec), p90 552 vs 587, paired n=34 mean -4.3 median -23.1; 0 over 1 s; 0 false barge-ins; 0 splits (c911 survey).
+Spec hits 49/60 turns (off 0).
+Stage (ms, spec vs off): VAD-stop->STT p50 576 vs 886, p90 1433 vs 1471; VAD-stop->first audio p50 1083 vs 1305, p90 1882 vs 2068, max 2481 vs 2396; LLM ttft p50 194 vs 211.
+This batch ran slower overall than c921b for both arms (off STT p50 886 vs 612), so compare within batch only.
+WER: t2 spec 0.048 (14/18 exact) vs off 0.024 (16/18); t3 0.211 (4/18) vs 0.247 (4/17). Pooled c921b+c922: t2 0.064 vs 0.064 (28/36 vs 30/36 exact), t3 0.189 vs 0.274.
+Stop condition met (p50 and p90 down in both batches, ok not lower, 0 splits, pooled WER not worse) -> promoted VS_WHISPER_SPEC_MS=120 into HANDS_FREE_ECHO_DEFAULTS (explicit env still wins).
+Verify: test_ws_server 68 passed (new test_c922_hands_free_spec_tail_default), whisper_loop 298 passed, dry_construct_all exit 0. Default-path probe with no spec env (handoff_wifi_to_3g_8k seed 28010, cycle922_verify_default.out): ok, 2 spec hits, t2/t3 v2v 270/249 ms.
