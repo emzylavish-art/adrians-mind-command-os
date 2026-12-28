@@ -458,6 +458,13 @@ class FasterWhisperSTT(FrameProcessor):
         # of consecutive above-threshold 20 ms windows before the remainder counts as speech (0 = c921).
         _tv = setting("VS_WHISPER_SPEC_TAIL_MIN_VOICED_MS").strip()
         self.spec_tail_min_voiced_ms = float(_tv) if _tv.isascii() and _tv.isdigit() and int(_tv) <= 1000 else 0.0  # turns that started their tail decode with a stale spec thread busy
+        # Cycle 928: c927 diag showed the remaining spec misses are why=resumed: one loud chunk in the
+        # trailing silence (ambient/reverb) retired a spec that covered the same words. Opt-in: hold the
+        # spec until this many ms of consecutive loud audio arrive; silence returning keeps it (0 = c921).
+        _rm = setting("VS_WHISPER_SPEC_RESUME_MIN_MS").strip()
+        self.spec_resume_min_ms = float(_rm) if _rm.isascii() and _rm.isdigit() and int(_rm) <= 1000 else 0.0
+        self._resume_loud_ms = 0.0
+        self.spec_resume_held = 0  # loud chunks absorbed without retiring the pending spec
         self._skip_noted = False
         self._stale: list[asyncio.Task] = []  # stale spec jobs whose thread may still be busy
         # Hallucination guard (opt-in via env vars or constructor args): drop Whisper segments
@@ -703,8 +710,15 @@ class FasterWhisperSTT(FrameProcessor):
         ms = len(x) * 1000.0 / self._rate
         if np.sqrt((x ** 2).mean()) >= self.silence_rms:
             if self._spec is not None:
-                if self._spec[0] == self._commit and self.spec_promote and (
-                        self.prefix or self.spec_promote_speconly):
+                promote = self._spec[0] == self._commit and self.spec_promote and (
+                    self.prefix or self.spec_promote_speconly)
+                if not promote and self.spec_resume_min_ms > 0:
+                    self._resume_loud_ms += ms
+                    if self._resume_loud_ms < self.spec_resume_min_ms:
+                        self.spec_resume_held += 1  # tentative: keep the spec and the silence count
+                        self._voiced_ms += ms
+                        return
+                if promote:
                     # Opt-in: the spec job ended on a real >= spec_ms gap, so keep it as a
                     # prefix commit at that gap instead of wasting it.
                     self._jobs.append(self._spec[2])
@@ -719,10 +733,12 @@ class FasterWhisperSTT(FrameProcessor):
                     self.spec_misses += 1  # speech resumed: the speculative result is stale
                     self._retire(self._spec[2], "resumed")
                 self._spec = None
+                self._resume_loud_ms = 0.0
             self._voiced = True
             self._voiced_ms += ms
             self._silent_ms, self._skip_noted = 0.0, False
             return
+        self._resume_loud_ms = 0.0
         self._silent_ms += ms
         if (self.spec_ms is not None and self._voiced
                 and self._voiced_ms >= self.min_prefix_voiced_ms

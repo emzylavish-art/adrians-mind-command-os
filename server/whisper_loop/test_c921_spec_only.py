@@ -114,3 +114,40 @@ def test_c927_spec_tail_min_voiced(monkeypatch):
     stt2 = whisper_stt.FasterWhisperSTT.__new__(whisper_stt.FasterWhisperSTT)
     stt2.__init__()
     assert stt2.spec_tail_min_voiced_ms == 0.0
+
+
+def test_c928_spec_resume_min_ms(monkeypatch):
+    """Cycle 928: VS_WHISPER_SPEC_RESUME_MIN_MS=60 keeps a pending spec through a 20 ms loud chunk
+    in trailing silence; 60 ms of consecutive loud audio still retires it. Default unchanged."""
+    monkeypatch.delenv("VS_WHISPER_PREFIX", raising=False)
+    monkeypatch.delenv("VS_WHISPER_SPEC_PROMOTE_SPECONLY", raising=False)
+    monkeypatch.setenv("VS_WHISPER_SPEC_MS", "120")
+    monkeypatch.setenv("VS_WHISPER_SPEC_PROMOTE", "1")
+    monkeypatch.setenv("VS_WHISPER_SPEC_RESUME_MIN_MS", "60")
+
+    async def run():
+        stt = whisper_stt.FasterWhisperSTT.__new__(whisper_stt.FasterWhisperSTT)
+        stt.__init__()
+        assert stt.spec_resume_min_ms == 60.0
+        monkeypatch.setattr(stt, "_transcribe", lambda audio: "hello")
+        stt._rate = 16000
+        for chunk in (_pcm(400, 8000), _pcm(200, 0)):
+            stt._buf.extend(chunk)
+            stt._track_pause(chunk)
+        job = stt._spec
+        assert job is not None
+        silent = stt._silent_ms
+        for chunk in (_pcm(20, 8000), _pcm(20, 0), _pcm(20, 8000), _pcm(20, 0)):
+            stt._buf.extend(chunk)
+            stt._track_pause(chunk)
+        assert stt._spec is job and stt.spec_misses == 0 and stt.spec_resume_held == 2
+        assert stt._silent_ms == silent + 40.0  # isolated blips do not reset the silence count
+        await stt._spec[2]
+        for _ in range(3):
+            stt._track_pause(_pcm(20, 8000))
+        assert stt._spec is None and stt.spec_misses == 1 and stt.spec_resume_held == 4
+    asyncio.run(run())
+    monkeypatch.delenv("VS_WHISPER_SPEC_RESUME_MIN_MS")
+    stt2 = whisper_stt.FasterWhisperSTT.__new__(whisper_stt.FasterWhisperSTT)
+    stt2.__init__()
+    assert stt2.spec_resume_min_ms == 0.0

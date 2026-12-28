@@ -1,0 +1,10 @@
+Cycle 928: opt-in "resumed" hold for the pending spec (c927 next step), combined with the c927 remainder rule.
+Code (whisper_stt.py): opt-in VS_WHISPER_SPEC_RESUME_MIN_MS. While a spec job is pending (non-promote path), loud chunks add up and the spec is retired as "resumed" only once N ms of consecutive loud audio arrive. A silent chunk resets the run and keeps the spec. Held chunks do not reset the silence count. Counter spec_resume_held. 0 = c921 behaviour. Test +1 (test_c928_spec_resume_min_ms). test_c921_spec_only.py 6/6 passed. dry_construct_all exit 0.
+Probe A/B: 4 lanes, fresh seeds 31010-31030 + 31610-31630, shared_box, base.en. spec (SPEC_MS=120 PROMOTE=1) vs rmv (+ TAIL_MIN_VOICED_MS=60 + SPEC_RESUME_MIN_MS=60). Simulated network/room; real local CPU models.
+  r1 ran under box load ~13 (a concurrent pytest run); r1 failed the same 2 seeds in both arms (31167, 31168 / 31767, 31768). r2-r3 load 7-10.
+  Spec misses (turn log spec_used=False): spec 9/58, rmv 1/58. stale_busy=1 turns: 9 vs 1. "spec retire why=resumed": 10 vs 1. This is the effect the change targets.
+  ok spec 20/24, rmv 19/24. The extra rmv failure is seed 31176 (handoff_wifi_to_3g_8k, r2): turn-1 barge-in never fired (b1=None) and turns 2-3 never ran. It is not yet tied to the change.
+  VAD-stop->first-audio, all runs: spec p50 1364 p90 6582; rmv p50 1362 p90 7018. r2-r3 only: spec p50 1255 p90 3345 (24 over 1 s); rmv p50 1220 p90 2912 (29 over 1 s). Load dominated (one turn had stt_ms=10506), so latency is inconclusive.
+  v2v p50 498 vs 647, p90 1026 vs 1086. WER t2 0.016 vs 0.071, t3 0.344 vs 0.300. 0 false barge-ins.
+Verdict: the miss mechanism is fixed (9 -> 1), but ok, latency and WER are mixed under heavy load. It stays opt-in and is not the default yet.
+Next: rerun the same A/B with nothing else running on the box, plus a single rmv rerun of seed offset 31170 to check whether the 31176 barge-in failure repeats.

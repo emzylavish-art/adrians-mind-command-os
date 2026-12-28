@@ -1,0 +1,13 @@
+laneA spec r1 off=31010 exit=1 load1=13.03
+laneB rmv r1 off=31010 exit=1 load1=13.03
+laneD rmv r1 off=31610 exit=1 load1=13.03
+laneC spec r1 off=31610 exit=1 load1=13.35
+laneA spec r2 off=31020 exit=0 load1=10.63
+laneB rmv r2 off=31020 exit=1 load1=9.86
+laneD rmv r2 off=31620 exit=0 load1=9.86
+laneC spec r2 off=31620 exit=0 load1=10.11
+laneA spec r3 off=31030 exit=0 load1=7.88
+laneD rmv r3 off=31630 exit=0 load1=7.88
+laneB rmv r3 off=31030 exit=0 load1=7.88
+laneC spec r3 off=31630 exit=0 load1=6.74
+DONE
