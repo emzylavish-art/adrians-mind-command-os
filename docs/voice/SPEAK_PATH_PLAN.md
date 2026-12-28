@@ -7951,3 +7951,11 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
 - Stop condition not met: lost-Turn-3 is still 1/48.
 - Next: rerun seed 16466 several times with and without the opt-in to check whether B r11 is deterministic. Then check whether the VAD boost after a dt_fast mark keeps conf_thr at 0.55.
 
+
+### Cycle 903: seed 16466 (c902 B r11) repeat, 6 runs with and 6 without VS_ACOUSTIC_DT_RELEASES_ECHO_TURN=1
+- Same seed offset (16310), 4 lanes in parallel, load1 1.7-3.1. ul_drops vary from 55 to 63 between runs, so the runs are timing-dependent, not deterministic.
+- Opt-in (A,B): 5/6 ok. VAD start_abort appears in 3/6 runs (3, 1, 1). A r1 failed with 1 post-Turn-3 false barge-in and an echo STT ("Thank you. Are you okay? ..."), with acoustic interruptions = 3. Turn-3 v2v 230-399 ms.
+- Baseline (C,D): 6/6 ok. 0 start_aborts. Turn-3 v2v 151-304 ms.
+- c902 B r11's exact lost-Turn-3 failure did not repeat. On this seed, though, the opt-in brings in VAD start_aborts and one false barge-in that the baseline does not show. n=6 per arm is too small to conclude.
+- Next: read the dt_releases_echo_turn path in ws_server.py next to the VAD boost or reset after a dt_fast mark, to find out why releasing the echo turn lowers Silero start confidence or leaves residual echo through.
+
