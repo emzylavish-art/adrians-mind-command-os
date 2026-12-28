@@ -7772,3 +7772,18 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
 - Verdict: c880 is not a defaults case. No failure was caused by the opt-ins, and none was rescued by them in a way the logs can show. All opt-ins stay off by default. v2v stayed under 1 s in all 94 measured turns.
 - Next: make early_start log only when the 4-frame rule starts speech earlier than the 6-frame baseline would have (a counterfactual credit), and record per-run CPU wall/proc ratios so starvation runs are tagged as harness failures.
 
+
+## Cycle 882: counterfactual early_start credit + harness starvation tag
+
+- vad_boost.py: after a START_FRAMES early start, _cf_track follows the next (normal - eff) frames. pipecat moves SPEAKING to STOPPING on the first non-speech frame, and a baseline STARTING run would reset to QUIET on that same frame. The new log lines are:
+  - `VS-VADBOOST early_start_cf baseline_would_start=0 rescue short_by=N` when the state leaves SPEAKING first. The 6-frame baseline would have lost this start attempt.
+  - `baseline_would_start=1 frames_saved=K` when it stays SPEAKING. This is a latency gain only.
+  - Caveat: frames after the window use the normal threshold.
+- Tests: test_c882_early_start_cf.py, 4 passed. whisper_loop suite: 286 passed.
+- Replay on the c877-rebuilt Silero sequences (scripts/voice/c882_cf_replay.py):
+  - c875 and c866: START_FRAMES=4 alone does not start. START_FRAMES=4 + SMOOTH_START=0.5 starts, with early 1, rescue 1, latency_only 0.
+  - c862 and echo oscillation: no start either way.
+  - So the c880 batch's 94 early_start lines can now be split. A live rescue requires baseline_would_start=0.
+- c880_summary.py now tags `harness_starved` runs (any STT decode wall time > 10x audio length) and reports `ok_excl_starved`, plus cf_rescue_runs and cf_latency_only_lines. On c880: starved = [laneA_r12], ok_excl_starved 47/47. c875: 47/48. c878: 46/48.
+- Started run_cycle882.sh: the same seeds and opt-ins as c880, with the cf logs on, to count live rescues vs latency-only.
+

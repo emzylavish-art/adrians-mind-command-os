@@ -1,4 +1,4 @@
-"""Cycle 881: summarize c880 batch (c875 seeds, both echo opt-ins + START_FRAMES=4/SMOOTH_START=0.5) from /tmp JSONs + .out logs; per-run compare vs c875/c878 outs."""
+"""Cycles 881-882 (882: cf credit + harness_starved tag): summarize c880 batch (c875 seeds, both echo opt-ins + START_FRAMES=4/SMOOTH_START=0.5) from /tmp JSONs + .out logs; per-run compare vs c875/c878 outs."""
 import json, glob, re, os, sys
 from collections import Counter
 D = "docs/voice/probe-runs"
@@ -10,7 +10,9 @@ def runs(c):
         d = json.loads(m[-1]) if m else {}
         out[k] = dict(ok=bool(d.get("ok")), d=d, seed=d.get("seed"),
             held=t.count("vad_empty_dt_suppressed"), echo_drop=t.count("echo_turn_dropped"),
-            early=len(re.findall(r"VS-VADBOOST early_start", t)), smooth=len(re.findall(r"VS-VADBOOST smooth_window", t)))
+            early=len(re.findall(r"VS-VADBOOST early_start", t)), smooth=len(re.findall(r"VS-VADBOOST smooth_window", t)),
+            cf_rescue=t.count("early_start_cf baseline_would_start=0"), cf_latency=t.count("early_start_cf baseline_would_start=1"),
+            starved=any(float(w) > 10000 * float(a) for w, a in re.findall(r"VS-STT decode#\d+ SLOW (\d+)ms audio=([\d.]+)s", t)))  # cycle 882: STT wall >10x audio = harness CPU starvation
     return out
 q = lambda a, p: round(sorted(a)[min(len(a)-1, int(p*len(a)))], 1) if a else None
 res = {}
@@ -24,7 +26,8 @@ for c in sys.argv[1:]:
         bargein_p50=q(bi,.5), bargein_max=round(max(bi),1) if bi else None,
         held_runs=sum(r["held"]>0 for r in R.values()), held_lines=sum(r["held"] for r in R.values()),
         echo_drop_runs=sum(r["echo_drop"]>0 for r in R.values()), early_start_runs=sum(r["early"]>0 for r in R.values()), early_start_lines=sum(r["early"] for r in R.values()),
-        smooth_runs=sum(r["smooth"]>0 for r in R.values()), fails=fails)
+        smooth_runs=sum(r["smooth"]>0 for r in R.values()), cf_rescue_runs=sum(r["cf_rescue"]>0 for r in R.values()), cf_latency_only_lines=sum(r["cf_latency"] for r in R.values()),
+        harness_starved=[k for k,r in R.items() if r["starved"]], ok_excl_starved=f'{sum(r["ok"] for r in R.values() if not r["starved"])}/{sum(1 for r in R.values() if not r["starved"])}', fails=fails)
     res[c] = (R, s); print(c, json.dumps(s))
 if len(res) > 1:
     base = sys.argv[1]; Rb = res[base][0]
