@@ -41,17 +41,42 @@ def in_window(window_s: float, now: float | None = None) -> bool:
     return 0.0 <= now - _last_bargein <= window_s
 
 
-def boosted(base, conf_low: float, window_s: float, stop_secs: float | None = None, start_grace: bool = False):
+def boosted(base, conf_low: float, window_s: float, stop_secs: float | None = None, start_grace: bool = False,
+            start_frames: int | None = None, smooth_start: float | None = None):
     """Wrap a VAD analyzer class: inside the window, use conf_low (only if lower) for the threshold.
     Cycle 852: if stop_secs is given (VS_VAD_BOOST_STOP_SECS, opt-in), also use that longer stop time
     inside the window, so a 3G dip early in the post-barge-in turn does not split it."""
 
     class BoostedVAD(base):  # type: ignore[misc, valid-type]
+        def voice_confidence(self, buffer) -> float:
+            # Cycle 878 (opt-in VS_VAD_BOOST_SMOOTH_START): inside the window, while QUIET/STARTING, a window whose
+            # raw conf is under the threshold still counts as speech when the mean of the last 4 raw confs reaches
+            # smooth_start. c877 replay: 3G-degraded post-barge-in speech oscillates around 0.55 and keeps resetting.
+            raw = super().voice_confidence(buffer)
+            if smooth_start is None:
+                return raw
+            h = self.__dict__.setdefault("_vs_conf_hist", [])
+            h.append(raw)
+            del h[:-4]
+            if not getattr(self, "_vs_smooth_on", False) or len(h) < 4 or raw >= self._params.confidence:
+                return raw
+            from pipecat.audio.vad.vad_analyzer import VADState
+
+            if self._vad_state in (VADState.QUIET, VADState.STARTING) and sum(h) / 4 >= smooth_start:
+                stats["smooth_windows"] = stats.get("smooth_windows", 0) + 1
+                return self._params.confidence
+            return raw
+
         def _run_analyzer(self, buffer: bytes):
             p = self._params
             normal = p.confidence
             if in_window(window_s):
                 stats["boosted_windows"] += 1
+                # Cycle 878 (opt-in VS_VAD_BOOST_START_FRAMES): fewer consecutive speech windows to start, window only.
+                normal_start = getattr(self, "_vad_start_frames", None)
+                if start_frames and normal_start and start_frames < normal_start:
+                    self._vad_start_frames = start_frames
+                self._vs_smooth_on = True
                 normal_stop = getattr(self, "_vad_stop_frames", None)
                 if stop_secs is not None and normal_stop and p.stop_secs > 0 and stop_secs > p.stop_secs:
                     self._vad_stop_frames = max(normal_stop, round(normal_stop * stop_secs / p.stop_secs))
@@ -86,6 +111,9 @@ def boosted(base, conf_low: float, window_s: float, stop_secs: float | None = No
                     return st
                 finally:
                     p.confidence = normal
+                    self._vs_smooth_on = False
+                    if normal_start is not None:
+                        self._vad_start_frames = normal_start
                     if normal_stop is not None:
                         self._vad_stop_frames = normal_stop
             return super()._run_analyzer(buffer)
