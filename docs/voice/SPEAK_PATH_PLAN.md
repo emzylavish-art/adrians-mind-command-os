@@ -7870,3 +7870,18 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
 - Verdict: the stop condition (47/48 excluding stalls) is not met, so the clause defaults are NOT flipped and both stay opt-ins. Latency under clean load (r1-r4) agrees with c886. The pass rate is limited by the inter=3 class plus load-sensitive failures.
 - Rule from here: Voice Stream runs no tests or other CPU work while a batch is running.
 - c890 started 05:05 UTC: c888 config + VS_ACOUSTIC_DT_REFRACTORY_MS=300, on the same seeds as c888 (paired). Script: scripts/voice/run_cycle890.sh.
+
+## Cycle 891: c890 48/48; cause of the c888 lost turn 3; echo-turn release opt-in; c891 started
+
+- c890 (c888 config + VS_ACOUSTIC_DT_REFRACTORY_MS=300, same seeds as c888, no other Voice Stream CPU work during the batch): 48/48, 0 false barge-ins, 0 stall tags.
+  - v2v n=96: p50 306 / p90 377 / max 559 ms. Per-run p50 263-334 ms across r1-r12. c888 on the same seeds had p50 430 / p90 608.
+  - The refractory never fired (0 fast_dt_refractory_held lines). The c888 C r12 double-emit seed simply did not repeat, so the 48/48 is NOT credited to refractory. It shows the clause config passes these seeds cleanly when load is clean.
+  - c888's slowdown and its A r6 lag failure fit harness load: my concurrent pytest during r5-r7, plus load1 up to 5.
+- c888 D r9 (seed 16846) lost turn 3, cause found:
+  1. The user's VAD start came 255 ms after a TTS chunk restart. With STREAM_CLAUSES, every chunk boundary fires BotStartedSpeakingFrame, which re-arms _bot_start_t.
+  2. vad_empty_dt_suppressed (300 ms window) held the turn as echo.
+  3. dt_fast confirmed real speech 426 ms later (b2 = 1093 ms), but the held turn was still discarded at VAD stop (echo_turn_dropped). Turn 3 was never decoded.
+  - This interaction is new with STREAM_CLAUSES (more bot restarts per reply).
+- New opt-in VS_ACOUSTIC_DT_RELEASES_ECHO_TURN=1 (default off): a dt_fast emit inside an echo-held VAD turn un-holds it (echo_turn_released_by_dt_fast). Tests: test_c891 (2). Pipecat ws/dt suites: 94 passed.
+- c891 started 05:30 UTC: c890 config + RELEASES_ECHO_TURN=1, same seeds as c888/c890.
+- Defaults decision is deferred until c891. If c891 is at least 47/48 with p90 below 653 ms, the defaults candidate becomes the set FIRST_CLAUSE_WORDS=3 + STREAM_CLAUSES + RELEASES_ECHO_TURN. Paired evidence so far: c886 43/44 excluding stalls, c888 45/48 (load-confounded), c890 48/48.

@@ -1043,6 +1043,9 @@ class AcousticBargeIn(FrameProcessor):
         # Cycle 889 (opt-in, default 0 = off): suppress a second dt_fast emit within this many ms of the last one.
         self.fast_dt_refractory_ms: float = float(_parse_nonneg_float_env_c835("VS_ACOUSTIC_DT_REFRACTORY_MS", 0.0))
         self.fast_dt_refractory_held: int = 0
+        # Cycle 891 (opt-in): a dt_fast emit inside an echo-held VAD turn means real near-end speech: un-hold it.
+        self.dt_releases_echo_turn: bool = os.environ.get("VS_ACOUSTIC_DT_RELEASES_ECHO_TURN", "").strip() == "1"
+        self.echo_turns_released: int = 0
         self._last_dt_fast_t: float | None = None
         # cycle 864 (opt-in, default off): hold a VAD barge-in that has no dt history at all when the bot (re)started
         # speaking less than this many ms ago (echo of a fresh TTS onset; real dt_n=0 barge-ins came 693-1365 ms in).
@@ -1239,6 +1242,10 @@ class AcousticBargeIn(FrameProcessor):
                         inter.metadata["trigger"] = "dt_fast"
                         self.monitor.mark_interrupted(inter.id)
                         _bargein_log(f"emit trig=dt_fast id={inter.id}")
+                        if self.dt_releases_echo_turn and self._echo_turn_open:
+                            self._echo_turn_open = False
+                            self.echo_turns_released += 1
+                            _bargein_log(f"echo_turn_released_by_dt_fast n={self.echo_turns_released}")
                         _mark_vad_boost()
                         await self.push_frame(inter, direction)
                 elif dt_rms is not None and dt_rms >= 0.5 * self.fast_dt_min_rms:

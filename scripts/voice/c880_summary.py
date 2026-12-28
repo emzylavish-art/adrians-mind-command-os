@@ -42,4 +42,4 @@ if len(res) > 1:
         diff = [(k, Rb[k]["seed"], Rc.get(k,{}).get("seed"), Rb[k]["ok"], Rc.get(k,{}).get("ok")) for k in Rb if Rc.get(k) is None or Rb[k]["ok"] != Rc[k]["ok"]]
         print(f"diff {base} vs {c}:", diff)
 for c in res:
-    if c in ("880","882","885","886","888","890"): json.dump(res[c][1], open(f"{D}/cycle{c}_batch_summary.json","w"), indent=1)
+    if c in ("880","882","885","886","888","890","891"): json.dump(res[c][1], open(f"{D}/cycle{c}_batch_summary.json","w"), indent=1)
