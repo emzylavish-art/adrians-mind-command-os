@@ -18,8 +18,11 @@
  "smooth_runs": 0,
  "cf_rescue_runs": 0,
  "cf_latency_only_lines": 68,
- "harness_starved": [],
- "ok_excl_starved": "19/48",
+ "harness_starved": [
+  "laneA_r7",
+  "laneB_r7"
+ ],
+ "ok_excl_starved": "19/46",
  "fails": [
   [
    "laneA_r12",

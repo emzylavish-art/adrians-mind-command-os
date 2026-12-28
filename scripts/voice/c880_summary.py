@@ -2,6 +2,12 @@
 import json, glob, re, os, sys
 from collections import Counter
 D = "docs/voice/probe-runs"
+def _max_gap_s(t):
+    import datetime as _dt
+    i = t.find("VS-STT decode#1 start")  # only stalls inside the conversation, not startup/teardown quiet
+    t = t[i:] if i >= 0 else ""
+    ts = [_dt.datetime.strptime(m, "%H:%M:%S.%f") for m in re.findall(r"^\d{4}-\d\d-\d\d (\d\d:\d\d:\d\d\.\d{3})", t, re.M)]
+    return max(((b - a).total_seconds() for a, b in zip(ts, ts[1:])), default=0.0)
 def runs(c):
     out = {}
     for f in sorted(glob.glob(f"{D}/cycle{c}_lane*_r*.out")):
@@ -12,7 +18,7 @@ def runs(c):
             held=t.count("vad_empty_dt_suppressed"), echo_drop=t.count("echo_turn_dropped"),
             early=len(re.findall(r"VS-VADBOOST early_start frames", t)), smooth=len(re.findall(r"VS-VADBOOST smooth_window", t)),
             cf_rescue=t.count("early_start_cf baseline_would_start=0"), cf_latency=t.count("early_start_cf baseline_would_start=1"),
-            starved=any(float(w) > 10000 * float(a) for w, a in re.findall(r"VS-STT decode#\d+ SLOW (\d+)ms audio=([\d.]+)s", t)))  # cycle 882: STT wall >10x audio = harness CPU starvation
+            starved=any(float(w) > 10000 * float(a) for w, a in re.findall(r"VS-STT decode#\d+ SLOW (\d+)ms audio=([\d.]+)s", t)) or (not d.get("ok") and _max_gap_s(t) > 30.0))  # cycle 887: any >30 s gap between log lines = box-wide stall (c886 r5 x4)  # cycle 882: STT wall >10x audio = harness CPU starvation
     return out
 q = lambda a, p: round(sorted(a)[min(len(a)-1, int(p*len(a)))], 1) if a else None
 res = {}
@@ -36,4 +42,4 @@ if len(res) > 1:
         diff = [(k, Rb[k]["seed"], Rc.get(k,{}).get("seed"), Rb[k]["ok"], Rc.get(k,{}).get("ok")) for k in Rb if Rc.get(k) is None or Rb[k]["ok"] != Rc[k]["ok"]]
         print(f"diff {base} vs {c}:", diff)
 for c in res:
-    if c in ("880","882","885"): json.dump(res[c][1], open(f"{D}/cycle{c}_batch_summary.json","w"), indent=1)
+    if c in ("880","882","885","886"): json.dump(res[c][1], open(f"{D}/cycle{c}_batch_summary.json","w"), indent=1)

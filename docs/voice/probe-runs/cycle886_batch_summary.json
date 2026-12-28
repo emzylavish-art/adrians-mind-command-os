@@ -1,0 +1,76 @@
+{
+ "runs": 48,
+ "ok": 43,
+ "lost_t3": 4,
+ "false_bargeins": 0,
+ "v2v_n": 89,
+ "v2v_p50": 313.5,
+ "v2v_p90": 406.5,
+ "v2v_max": 518.5,
+ "v2v_over_1s": 0,
+ "bargein_p50": 193.4,
+ "bargein_max": 481.9,
+ "held_runs": 0,
+ "held_lines": 0,
+ "echo_drop_runs": 0,
+ "early_start_runs": 46,
+ "early_start_lines": 91,
+ "smooth_runs": 0,
+ "cf_rescue_runs": 0,
+ "cf_latency_only_lines": 91,
+ "harness_starved": [
+  "laneA_r5",
+  "laneB_r5",
+  "laneC_r5",
+  "laneD_r5"
+ ],
+ "ok_excl_starved": "43/44",
+ "fails": [
+  [
+   "laneA_r5",
+   15206,
+   [],
+   null,
+   0,
+   null
+  ],
+  [
+   "laneB_r10",
+   15456,
+   [],
+   "And so, my Bell America!",
+   0,
+   null
+  ],
+  [
+   "laneB_r5",
+   15406,
+   [
+    "lag_tracks_handoff"
+   ],
+   null,
+   0,
+   null
+  ],
+  [
+   "laneC_r5",
+   15606,
+   [
+    "lag_tracks_handoff"
+   ],
+   null,
+   0,
+   null
+  ],
+  [
+   "laneD_r5",
+   15806,
+   [
+    "lag_tracks_handoff"
+   ],
+   null,
+   0,
+   null
+  ]
+ ]
+}

@@ -7838,3 +7838,14 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
   - Releases only complete words: it cuts before a started word such as " Lag", so there is no mid-token split.
   - Tests: test_c886_stream_clauses.py, 3 passed; whisper_loop suite 292 passed.
 - Started run_cycle886.sh: the c885 config + STREAM_CLAUSES=1, paired vs c882 and c885.
+
+## Cycle 887: c886 results (FIRST_CLAUSE_WORDS=3 + STREAM_CLAUSES=1) and a stall tag fix
+
+- c886, paired with c882 on the same seeds and opt-ins: 43/48 raw.
+  - v2v n=89: p50 314 ms / p90 407 ms / max 519 ms (c882: 424 / 653 / 749; c885: 263 / 365 / 499). 0 false barge-ins.
+  - first token to first clause: p50 137 ms / max 228 ms. Turn 2 now streams: "The weather in" at +0 ms, then "Lagos is generally warm and sunny," at +279 ms. No silent gap.
+- 4 failures were all r5, in all 4 lanes at the same moment (04:16 to 04:17:43 UTC). Every lane froze for about 91 s mid-conversation at load1 0.7-1.4. That is a box-wide stall, not our CPU load and not the speech path: the run hit its idle timeout. The same ~90 s freeze shows in c880 A r12 and in c882 r9 (during tail quiet, harmless there).
+- Summary tag fix (c880_summary.py): harness_starved now also covers failed runs with a gap of more than 30 s between log lines after the first STT decode.
+  - Re-tagged: c886 r5 ×4, so 43/44 excluding stalls. c885 A r7 and B r7, whose lag_tracks_handoff fails were stalls, not lag wrong-locks. c880 A r12. c882: none.
+- The remaining c886 failure is B r10 (seed 15456). It is a double dt_fast emit on turn-1 barge-in (ids 821 and 832, 80 ms apart), so acoustic_interrupted_count was 3. This is a pre-existing rare class: c878 1, c885 1, c886 1 across 288 runs. A TTS chunk pushed 60 ms before the cut may raise its odds; not proven.
+- Verdict, per the c886 stop condition: FIRST_CLAUSE_WORDS=3 + STREAM_CLAUSES=1 together are a paired defaults candidate. Pass rate excluding stalls is 43/44 vs 47/48, and v2v p90 is 246 ms lower. Before flipping the defaults: one confirm batch on fresh seeds, and a check of the double-emit class.
