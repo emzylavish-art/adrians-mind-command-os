@@ -1,0 +1,262 @@
+{
+ "traced_runs": 1441,
+ "lost_t3": {
+  "runs": 15,
+  "runs_with_abort": 4,
+  "aborts": 12,
+  "abort_reached_max": 5,
+  "abort_trace_mean_conf_p50": 0.531,
+  "abort_trace_mean_conf_max": 0.814,
+  "abort_thr_counts": {
+   "0.55": 9,
+   "0.7": 3
+  },
+  "grace_lines": 3
+ },
+ "ok_t3": {
+  "runs": 1426,
+  "runs_with_abort": 315,
+  "aborts": 658,
+  "abort_reached_max": 5,
+  "abort_trace_mean_conf_p50": 0.59,
+  "abort_trace_mean_conf_max": 0.915,
+  "abort_thr_counts": {
+   "0.55": 529,
+   "0.7": 129
+  },
+  "grace_lines": 218
+ },
+ "quiet_window_max_conf": {
+  "n": 1373,
+  "p50": 0.64,
+  "max": 1.0
+ },
+ "lost_runs": [
+  {
+   "f": "cycle840_w2g4_laneA_r2.out",
+   "n_aborts": 0,
+   "grace": 0,
+   "aborts": []
+  },
+  {
+   "f": "cycle841_w2g4_laneC_r7.out",
+   "n_aborts": 0,
+   "grace": 0,
+   "aborts": []
+  },
+  {
+   "f": "cycle844off_laneA_r11.out",
+   "n_aborts": 0,
+   "grace": 0,
+   "aborts": []
+  },
+  {
+   "f": "cycle845off_laneC_r6.out",
+   "n_aborts": 0,
+   "grace": 0,
+   "aborts": []
+  },
+  {
+   "f": "cycle846def_laneA_r9.out",
+   "n_aborts": 0,
+   "grace": 0,
+   "aborts": []
+  },
+  {
+   "f": "cycle848_laneA_r3.out",
+   "n_aborts": 0,
+   "grace": 0,
+   "aborts": []
+  },
+  {
+   "f": "cycle848_laneB_r1.out",
+   "n_aborts": 0,
+   "grace": 0,
+   "aborts": []
+  },
+  {
+   "f": "cycle848_laneB_r3.out",
+   "n_aborts": 0,
+   "grace": 0,
+   "aborts": []
+  },
+  {
+   "f": "cycle848_laneC_r2.out",
+   "n_aborts": 0,
+   "grace": 0,
+   "aborts": []
+  },
+  {
+   "f": "cycle848_laneD_r1.out",
+   "n_aborts": 0,
+   "grace": 0,
+   "aborts": []
+  },
+  {
+   "f": "cycle849_laneB_r8.out",
+   "n_aborts": 0,
+   "grace": 0,
+   "aborts": []
+  },
+  {
+   "f": "cycle852_laneD_r5.out",
+   "n_aborts": 3,
+   "grace": 0,
+   "aborts": [
+    [
+     4,
+     0.55,
+     [
+      0.41,
+      0.74,
+      0.71,
+      0.75,
+      0.64,
+      0.37
+     ]
+    ],
+    [
+     1,
+     0.7,
+     [
+      0.47,
+      0.49,
+      0.67,
+      0.49
+     ]
+    ],
+    [
+     5,
+     0.7,
+     [
+      0.51,
+      0.93,
+      0.92,
+      0.95,
+      0.89,
+      0.84,
+      0.66
+     ]
+    ]
+   ]
+  },
+  {
+   "f": "cycle862_laneC_r11.out",
+   "n_aborts": 2,
+   "grace": 1,
+   "aborts": [
+    [
+     2,
+     0.55,
+     [
+      0.52,
+      0.56,
+      0.58,
+      0.4
+     ]
+    ],
+    [
+     2,
+     0.55,
+     [
+      0.56,
+      0.58,
+      0.4,
+      0.3
+     ]
+    ]
+   ]
+  },
+  {
+   "f": "cycle866_laneC_r6.out",
+   "n_aborts": 3,
+   "grace": 1,
+   "aborts": [
+    [
+     2,
+     0.55,
+     [
+      0.36,
+      0.61,
+      0.58,
+      0.52
+     ]
+    ],
+    [
+     3,
+     0.55,
+     [
+      0.61,
+      0.58,
+      0.52,
+      0.55,
+      0.4
+     ]
+    ],
+    [
+     1,
+     0.55,
+     [
+      0.23,
+      0.19,
+      0.63,
+      0.3
+     ]
+    ]
+   ]
+  },
+  {
+   "f": "cycle875_laneA_r10.out",
+   "n_aborts": 4,
+   "grace": 1,
+   "aborts": [
+    [
+     2,
+     0.55,
+     [
+      0.36,
+      0.79,
+      0.64,
+      0.46
+     ]
+    ],
+    [
+     2,
+     0.55,
+     [
+      0.79,
+      0.64,
+      0.46,
+      0.43
+     ]
+    ],
+    [
+     1,
+     0.55,
+     [
+      0.43,
+      0.21,
+      0.73,
+      0.29
+     ]
+    ],
+    [
+     2,
+     0.7,
+     [
+      0.49,
+      0.63,
+      0.56,
+      0.58
+     ]
+    ]
+   ]
+  }
+ ],
+ "lost_runs_rescued_if_mean4>=0.45": 4,
+ "ok_runs_with_abort_mean4>=0.45": 279,
+ "lost_runs_rescued_if_mean4>=0.5": 4,
+ "ok_runs_with_abort_mean4>=0.5": 268,
+ "lost_runs_rescued_if_mean4>=0.55": 2,
+ "ok_runs_with_abort_mean4>=0.55": 249
+}
