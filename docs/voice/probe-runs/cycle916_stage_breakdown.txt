@@ -1,0 +1,16 @@
+pattern docs/voice/probe-runs/cycle915_*_off_r*.out turns 60
+  vadstop_to_stt           p50   758.5  p90   839.3  max   987.0
+  stt_ms_reported          p50   758.5  p90   839.2  max   986.0
+  stt_to_llm               p50     1.0  p90     1.0  max     2.0
+  llm_ttft                 p50   131.0  p90   282.7  max   394.0
+  tok_to_clause            p50   156.0  p90   234.1  max   332.0
+  tts_first_audio          p50    33.5  p90    54.0  max    86.0
+  vadstop_to_first_audio   p50  1090.0  p90  1377.8  max  1478.0
+pattern docs/voice/probe-runs/cycle915_*_g0_r*.out turns 60
+  vadstop_to_stt           p50   769.0  p90   851.5  max   935.0
+  stt_ms_reported          p50   769.0  p90   851.4  max   934.0
+  stt_to_llm               p50     1.0  p90     2.0  max     3.0
+  llm_ttft                 p50   152.5  p90   267.1  max   660.0
+  tok_to_clause            p50   148.5  p90   220.8  max   276.0
+  tts_first_audio          p50    31.5  p90    47.2  max   103.0
+  vadstop_to_first_audio   p50  1117.0  p90  1336.9  max  1801.0
