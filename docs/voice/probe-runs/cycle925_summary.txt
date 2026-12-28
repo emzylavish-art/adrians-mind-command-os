@@ -1,0 +1,12 @@
+Cycle 925: stage-latency extraction for the 4-lane spec A/B batches (no new probe runs).
+New tool scripts/voice/c925_stage_extract.py: per turn, wall-clock log prefix of VS-VADTRACE stop -> first VS-STT turn -> first VS-STAGE tts_first_audio.
+Validation: reproduces the previously reported c921b (VAD-stop->STT 612 vs 388) and c922 (VAD-stop->first-audio 1305/1083 -> 1306/1084) numbers.
+Correction to c924 report: the stage tags were present in the c924 logs; the c924 cycle file wrongly said they were missing.
+c924 (trimmed spec, fresh seeds, 4 lanes), n=60 turns per arm:
+  off:  VAD-stop->STT p50 795 p90 1156; STT->first-audio p50 361 p90 591; VAD-stop->first-audio p50 1141 p90 1666 max 3136, 46/60 over 1 s.
+  spec: VAD-stop->STT p50 402 p90 1355; STT->first-audio p50 365 p90 621; VAD-stop->first-audio p50 838 p90 1795 max 2822, 25/60 over 1 s; 46 spec hits.
+Split by spec hit (VAD-stop->first-audio):
+  spec hit, turn 2+: n 24 p50 679 p90 1208 (4 over 1 s); spec hit, turn 1: n 22 p50 747 p90 2421.
+  spec miss: turn 1 n 2 p50 1483; turn 2+ n 12 p50 1493 p90 1886 (12/12 over 1 s) vs off turn 2+ n 36 p50 1113 p90 1589.
+Finding: spec hits cut median by ~300-430 ms, but a spec miss costs ~380 ms MORE than off at p50 -> that miss penalty is the p90 regression (1795 vs 1666). Under 4-lane load, 14/60 turns missed.
+Simulated network/room; real local CPU models. Analysis only, measured from existing logs.

@@ -8126,3 +8126,9 @@ Simulated room echo and 4G network, real CPU models, base.en, hands-free default
 - ok 24/24 both, 0 splits, 0 false barge-ins, spec hits 46. v2v p50 366 vs 376, p90 611 vs 527, paired mean +11 ms (no gain under load).
 - WER t2 0.024 vs 0.103 (better), t3 0.289 vs 0.200 (worse, same error families). Mixed -> spec stays hands-free default; next: t3 WER on trimmed spec, extract VAD-stop->first-audio stage deltas.
 - Summary: docs/voice/probe-runs/cycle924_summary.txt.
+
+### Cycle 925 (stage extraction; spec miss penalty)
+- New scripts/voice/c925_stage_extract.py (validated against c921b/c922 reported numbers). Corrects c924: stage tags were present.
+- c924 VAD-stop->first-audio: spec p50 838 vs off 1141, p90 1795 vs 1666; over 1 s 25/60 vs 46/60.
+- Spec hits turn 2+: p50 679 p90 1208. Spec misses turn 2+: p50 1493 (12/12 >1 s) vs off 1113 -> a miss costs ~380 ms over off. Next: find and cut the miss penalty (the tail decode presumably waits on or redoes work after a failed spec) so misses fall back to off-level latency.
+- Summary: docs/voice/probe-runs/cycle925_summary.txt.
