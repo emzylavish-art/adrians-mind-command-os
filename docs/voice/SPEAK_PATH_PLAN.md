@@ -8093,3 +8093,9 @@ Simulated room and network, real CPU models. scripts/voice/probes/run_cycle919.s
 - Both 24/24 ok, 0 false barge-ins. Probe v2v paired mean -20 ms for 0.2. But 0.2 produced 1 turn-1 split (laneB_s02_r2) vs 0 at 0.3, and one STT outlier of 2705 ms.
 - Split rise fails the stop condition: default stays 0.3. No code change.
 - Next: VS_WHISPER_THREADS=6 vs 4 paired under 4-lane load (STT is still the largest stage).
+
+### Cycle 920 — whisper threads 6 vs 4 under 4-lane load (not promoted)
+Simulated room and network, real CPU models. scripts/voice/probes/run_cycle920.sh, fresh seeds 25010-25030 / 25610-25630.
+- threads=4: 24/24, 0 splits. threads=6: 22/24 (2 handoff_wifi_to_3g failures, 2 over 1 s, 1 false barge-in), 2 turn-3 splits. STT p50 856 vs 812, no gain (CPU oversubscribed on 8 cores).
+- shared_box stays at whisper threads 4. Same-setting STT p50 varied 642 (c918) to 812 (c920) across seeds/load.
+- Next: end-of-speech hangover by a split-safe route instead of a lower global stop_secs, e.g. measure true speech-end->first-audio and check whether the probe's 0.3 s hangover overlaps STT (early decode on silence onset).

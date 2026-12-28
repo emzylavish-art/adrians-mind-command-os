@@ -1,0 +1,7 @@
+Cycle 920: 4-lane paired A/B shared_box whisper threads 4 (off, c918 default) vs VS_WHISPER_THREADS=6 (th6)
+Fresh seeds 25010-25030 (A/B) + 25610-25630 (C/D), mixed profiles, N=3/lane, load1 4.1-4.8, wall 3m36s. 8-core box. Simulated network/room; real local CPU models.
+Probe (scripts/voice/c920_summary.py): off 24/24 v2v p50 404 p90 612 max 690, 0 over 1 s; th6 22/24 p50 434 p90 643 max 2033, 2 over 1 s, 1 false barge-in, 2 turn-3 extras (both fails handoff_wifi_to_3g_8k seeds 25186, 25766; probe exit 1 for laneD_th6_r1 and laneB_th6_r3). Paired n=36 mean +84.9 median -2.6 (th6 minus off).
+Splits (c911 survey method): th6 2 turn-3 splits in 12 (laneB_th6_r3 'and so much'+'Make fellow America!'; laneD_th6_r1 'and so am I'+'They call America.'); off 0.
+Stage (60 turns/arm, ms): STT p50 812 vs 856 (th6), p90 1146 vs 1153; LLM ttft p50 182 vs 195, max 575 vs 704; VAD-stop->first-audio p50 1179 vs 1240, p90 1762 vs 1734.
+Verdict: th6 gives no STT gain under 4 lanes (2x6 + 2x4 = 20 whisper threads on 8 cores) and adds failures/splits -> NOT promoted; shared_box stays at 4.
+Note: off-arm STT p50 812 here vs 642 for the same threads=4 setting in c918 (different seeds, load1 4.1-4.8 vs 2.9-4.4): load/seed variance at 4 lanes is large.
