@@ -7798,3 +7798,15 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
 - Verdict, per the c882 stop condition: START_FRAMES=4 gives a 2-frame (about 64 ms) start-latency gain with no measured turn-level rescue in 96 live turn starts. It stays opt-in off and drops off the defaults shortlist. SMOOTH_START has fired 0 times live across c880 and c882, so it is not credited either.
 - Next: the lag_tracks_handoff failures (2 in the last 144 runs on these seeds). Find why the echo-lag estimate does not follow the wifi-to-3G handoff in those runs, and whether that leaves echo un-cancelled after the handoff.
 
+
+## Cycle 884: lag_tracks_handoff failure class
+
+- Population, c87x-c88x handoff runs with a 3G phase (scripts/voice/c884_handoff_stats.py): 339 runs, 2 failures (c878 A r11, seed 15266; c882 B r6, seed 15416).
+- In both failures the echo-lag estimate sat at a non-3G value for most of the 3G phase: 3G-phase median 3 ms and 75 ms (n=206/207). Across 337 passing runs the minimum 3G median is 156 ms (p05 187, p50 226), and 0 passing runs are under 120 ms.
+- lag_jumps_blocked in the failures was 27 and 20, against passing p50 20 / p95 40 / max 55. So this is not a blocking storm. It is an occasional lock onto a wrong lag that ordinary tracking then keeps.
+- Impact in those 2 runs: turn 3 was transcribed, 0 post-turn-3 echo STT texts, 0 false barge-ins. No echo leak was observed; the probe check is what failed.
+- Reproduction: 16 traced reruns (run_cycle884.sh, VS_EC_LAG_TRACE=1, 8 per seed) all passed, with last lag 179-309 ms. It is timing-dependent, not seed-dependent.
+- In the traced passing runs, the lag never moved below 120 ms after first reaching 3G range (c884_lag_trace.py). ±40 ms tracking steps dominate (about 1,950 small moves vs about 80 jumps across 16 runs).
+- No code change. The cause of the wrong lock is not captured yet, and changing the estimator without a failing trace would be guessing.
+- Next: put VS_EC_LAG_TRACE=1 into every handoff batch script from now on, so the next occurrence carries its move/hold trail.
+
