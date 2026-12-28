@@ -7907,3 +7907,9 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
 - Honest scope: loopback WS, simulated network and acoustic echo; real CPU models (faster-whisper base.en, Qwen2.5-0.5B, piper, Silero).
 - Next gap: barge-in onset tail (max 488-745 ms across c891-c893 vs ~105-190 ms median for turn 1) and the recurring single-run classes (echo-drop lost t3, STT split t3, double dt_fast).
 
+
+### Cycle 895 — barge-in onset tail: where turn-2 time goes (diagnostic)
+- c891-c893 (142 runs with both barge-ins): b1 onset p50 106 / max 254 ms; b2 onset p50 395 / p90 426 / max 745 ms, every b2 >300. Minus EC lag median: b1 76 vs b2 169 ms p50. corr(3g EC lag, b2) = 0.11.
+- New trace-only `dt_span_whytail` (per-frame dt gate letters, VS_ACOUSTIC_DT_TRACE=1; 3 tests, pipecat 144 pass). c895 short batch (16 runs, c893 seeds/defaults): 16/16, v2v p50 279 / p90 388 / max 447, b2 p50 363 / max 430.
+- Pattern in all 16: turn-2 span opens with 11-23 'low' frames (bot audio not yet back through the ~230 ms 3g echo path), then ~25-30 lvl/corr-gated frames, then dt_fast fires on 3 stamped frames. Turn-1 spans: ~7-9 noerl then the same c/l run. Turn-2 near-end peaks 3.7k-8k RMS vs 11k-14k in turn 1, so the level gate (4 x ERL x echo env) takes longer to pass.
+- Next: confirm whether turn-2 near-end is quieter at the source (probe clip3 level / 3g path) or attenuated by the canceller; if the source, the probe under-states real users; if the canceller, try a near-end onset bypass for the level gate when corr is low.
