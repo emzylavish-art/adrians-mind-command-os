@@ -7734,3 +7734,19 @@ Code: opt-in VS_ACOUSTIC_FAST_DT_PEAK_MIN (default 0 = off) in AcousticBargeIn. 
 Batch: c855 config + floor 5400, on the same fresh seeds (300-360), 4x12. Result: 48/48. v2v n=96 p50=443.0 p90=487.2 max=585.3 over1s=0. bargein p50=365.1 max=460.2. lost_t3=0, splits=0, false=0. dt_fast emits 96; floor holds 0; start_grace 19; VAD floor/stale suppressions 0.
 Honest read: the new gate never fired, so the clean D r6 rerun was run-to-run variance, not the gate. The gate costs nothing in latency here (barge-in p50 365.1 vs 365.0 in c855), but this batch did not prove it works. Clean-batch count for the c855 combo + peak floor: 1.
 
+
+
+## Proposal (cycle 875): promote the echo-turn opt-ins to hands-free defaults
+
+Proposed additions to `HANDS_FREE_ECHO_DEFAULTS` (server/pipecat/ws_server.py). Not applied yet.
+- `VS_ACOUSTIC_VAD_EMPTY_DT_RESTART_MS=300` (c864): holds a dt_n=0 VAD barge-in that arrives less than 300 ms after a bot (re)start, which is the echo of a fresh TTS onset. Real dt_n=0 barge-ins came 693-1365 ms in.
+- `VS_ACOUSTIC_DROP_ECHO_TURN=1` (c871, fixed in c874): a VAD segment that any echo hold rejected is tagged `vs_echo_turn` at its stop, and FasterWhisperSTT discards it whole. Echo therefore can't become a user turn (c867 D r7, c870 C r4) and can't leak into the next real turn.
+
+Evidence. Probe network is simulated; CPU models are real (faster-whisper base.en, llama.cpp, piper, Silero):
+- c872, both on, 48 runs: 48/48, v2v p50 405 ms / max 500 ms, 96/96 barge-ins real.
+- c875, both on, c874 code, 48 runs: 47/48, v2v p50 433 ms / max 723 ms, 0 over 1 s, 0 false barge-ins, 0 echo STT turns.
+  - The 1 failure (A r10, seed 15256) is the known c862 lost-turn-3 class: four Silero start aborts at conf 0.21-0.79 under 4-lane load. No echo hold fired in that run.
+- c870, neither on: 31/32 (1 echo STT turn). c871, drop only: 31/32 (1 dt_n=0 restart echo barge-in, which the 300 ms hold targets).
+- Unit and pipeline tests: test_c864_empty_dt_restart, test_c871_drop_echo_turn, and test_c874_drop_echo_turn_pipeline. With the opt-in off, the echo is still transcribed; with it on, it is discarded with 0 echo samples in the next turn.
+
+Open risk: the drop path has not fired in a live probe run yet. Echo events are rare (about 1 in 32 runs) and depend on timing, not the seed (c873: 0/20 seed reruns). If a real user's speech gets held as echo, that turn is lost. The same risk already exists for the barge-in decision under the current defaults.
