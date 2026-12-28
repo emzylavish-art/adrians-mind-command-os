@@ -7978,3 +7978,13 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
 - B r11's distinguishing evidence is outside confidence: frame volume 0.97-0.99, after the bot stopped (tap_cut), with uplink gaps of 39-81 ms in the window.
 - Next: add an opt-in VAD-trace field giving the share of zero-filled (seq-gap) samples per VAD window, so a drop-aware or volume-gated start rule can be replayed against stored echo cases before any change to defaults.
 
+
+### Cycle 906: VAD trace logs the zero-fill share per window
+- server/whisper_loop/vad_trace.py: new pure helper zero_fill_share(audio). It returns the share of PCM16 samples sitting in runs of at least 64 exact zeros, which is what ws_server._seq_unwrap writes for lost uplink chunks. Every VS_VAD_TRACE start_abort line now ends with zf= per window. This only changes logging, not behaviour.
+- New test test_cycle906_zero_fill_share: whisper_loop 294 passed (293 before plus 1), pipecat 144, probes 147. dry_construct_all exit 0.
+- 4-run smoke (seed 16310, opt-in off, run_cycle906.sh): 4/4 ok.
+  - Lane A logged 1 start_abort: reached 5/6 at conf_thr 0.70 (outside the boost window).
+  - conf/zf per window: 0.01/1.00 0.85/0.00 0.89/0.00 0.94/0.00 0.98/0.00 0.83/0.62 0.16/1.00.
+  - The start died on a window that was 100% uplink zero fill (conf 0.16), one frame short. That is the first direct evidence that 3g uplink drops abort VAD starts. The run still passed because a later start succeeded.
+- Next: replay a drop-aware start rule (a window with zf >= 0.5 neither counts nor resets a STARTING run), with confidences and zf both captured. Check it against stored echo and lost-Turn-3 traces, and collect more zf-tagged aborts from a 48-run batch.
+

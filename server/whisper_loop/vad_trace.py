@@ -32,6 +32,23 @@ def summarize(rows, conf_thr: float, vol_thr: float) -> dict:
     return {"n": len(rows), "low_conf": low_c, "low_vol_only": low_v, "gap_max_ms": round(max(gaps), 1) if gaps else 0.0}
 
 
+ZF_MIN_RUN = 64  # cycle 906: exact-zero runs this long (4 ms at 16 kHz) are treated as seq-gap zero fill
+
+
+def zero_fill_share(audio: bytes, min_run: int = ZF_MIN_RUN) -> float:
+    """Cycle 906 (pure, unit-tested): share of PCM16 samples in runs of >= min_run exact zeros.
+    ws_server._seq_unwrap fills lost uplink chunks with exact silence; real (noisy) speech almost never
+    holds exact zero that long, so this marks windows the 3g UL drops chopped."""
+    a = np.frombuffer(audio[: len(audio) // 2 * 2], dtype=np.int16)
+    if a.size == 0:
+        return 0.0
+    z = np.concatenate(([0], (a == 0).astype(np.int8), [0]))
+    d = np.diff(z)
+    starts, ends = np.flatnonzero(d == 1), np.flatnonzero(d == -1)
+    runs = ends - starts
+    return float(runs[runs >= min_run].sum()) / float(a.size)
+
+
 def traced(base):
     class TracedVAD(base):  # type: ignore[misc, valid-type]
         def __init__(self, *a, **kw):
@@ -41,6 +58,7 @@ def traced(base):
             self.vs_near_miss_max = 0
             self.vs_stops = 0
             self.vs_win = 0
+            self.vs_zf = collections.deque(maxlen=TRACE_LEN)  # cycle 906: zero-fill share per window
 
         def voice_confidence(self, buffer) -> float:
             c = super().voice_confidence(buffer)
@@ -57,6 +75,10 @@ def traced(base):
             except Exception:  # noqa: BLE001
                 fv = float("nan")
             self.vs_trace.append((time.perf_counter(), self.vs_last_conf, fv))
+            try:
+                self.vs_zf.append(zero_fill_share(audio))
+            except Exception:  # noqa: BLE001
+                self.vs_zf.append(float("nan"))
             self.vs_win += 1
             return v
 
@@ -82,7 +104,7 @@ def traced(base):
                 self.vs_start_aborts = getattr(self, "vs_start_aborts", 0) + 1
                 rows = list(self.vs_trace)[-max(start_cnt + 2, 4):]
                 s = summarize(rows, p.confidence, p.min_volume)
-                logger.debug(f"VS-VADTRACE start_abort#{self.vs_start_aborts} reached={start_cnt}/{getattr(self, '_vad_start_frames', 0)} conf_thr={p.confidence:.2f} cause={s} trace(conf/vol)={_fmt(rows)}")
+                logger.debug(f"VS-VADTRACE start_abort#{self.vs_start_aborts} reached={start_cnt}/{getattr(self, '_vad_start_frames', 0)} conf_thr={p.confidence:.2f} cause={s} trace(conf/vol)={_fmt(rows)} zf={' '.join(f'{z:.2f}' for z in list(self.vs_zf)[-len(rows):])}")
             elif before == VADState.STOPPING and st == VADState.SPEAKING and stop_cnt > 0:
                 self.vs_near_miss_max = max(self.vs_near_miss_max, stop_cnt)
                 rows = list(self.vs_trace)[-(stop_cnt + 2):]

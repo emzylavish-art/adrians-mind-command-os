@@ -24,3 +24,17 @@ def test_traced_silero_constructs_and_records():
     buf = (np.zeros(16000, dtype=np.int16)).tobytes()
     a._run_analyzer(buf)
     assert len(a.vs_trace) > 0 and a.vs_stops == 0
+
+
+def test_cycle906_zero_fill_share():
+    import numpy as np
+    from vad_trace import zero_fill_share
+    rng = np.random.default_rng(0)
+    speech = rng.integers(-3000, 3000, 512).astype(np.int16)
+    speech[speech == 0] = 1
+    assert zero_fill_share(speech.tobytes()) == 0.0
+    chopped = speech.copy(); chopped[100:420] = 0  # one 20 ms 8 kHz chunk upsampled to 16 kHz = 320 samples
+    assert abs(zero_fill_share(chopped.tobytes()) - 320 / 512) < 1e-9
+    short = speech.copy(); short[10:40] = 0  # 30-sample run: not zero fill
+    assert zero_fill_share(short.tobytes()) == 0.0
+    assert zero_fill_share(b"") == 0.0
