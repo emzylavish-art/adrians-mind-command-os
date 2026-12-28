@@ -156,6 +156,22 @@ def _leading_silence_ms(clip: np.ndarray, wire_sr: int, chunk_samples: int) -> f
     return 0.0
 
 
+
+VOICED_ONSET_RMS = 1000.0  # cycle 896: ~-30 dBFS; 200 RMS (leading-silence) also catches probe_clip's 220 ms breath/noise floor
+
+
+def _voiced_onset_ms(clip: np.ndarray, wire_sr: int, chunk_samples: int, thr: float = VOICED_ONSET_RMS) -> float:
+    """Cycle 896: offset of the first chunk whose RMS >= thr (voiced speech), 0.0 if none."""
+    _validate_pos_int("wire_sr", wire_sr)
+    _validate_pos_int("chunk_samples", chunk_samples)
+    arr = np.asarray(clip, dtype=np.float32)
+    if arr.size > 0 and not np.all(np.isfinite(arr)):
+        raise ValueError("clip contains non-finite samples")
+    for off in range(0, len(arr) - chunk_samples + 1, chunk_samples):
+        if float(np.sqrt(np.mean(arr[off : off + chunk_samples] ** 2))) >= thr:
+            return round(off * 1000.0 / wire_sr, 2)
+    return 0.0
+
 def build_reverb_rir(sr: int, rt60_ms: float, seed: int = 77) -> np.ndarray:
     _validate_pos_int("sr", sr)
     _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
@@ -759,6 +775,10 @@ async def run_multiturn_net_case(
     b1_onset = round(b1_ms - c2_lead, 2) if b1_ms is not None else None
     b2_ms = round(max(0.0, (bargein2_inter_t - t3_speech_start_t) * 1000.0), 2) if (bargein2_inter_t is not None and t3_speech_start_t is not None) else None
     b2_onset = round(b2_ms - c3_lead, 2) if b2_ms is not None else None
+    c2_voiced = _voiced_onset_ms(clip2, wire_sr, chunk_samples)
+    c3_voiced = _voiced_onset_ms(clip3, wire_sr, chunk_samples)
+    b1_voiced = round(b1_ms - c2_voiced, 2) if b1_ms is not None else None  # cycle 896: diagnostic only, not a pass criterion
+    b2_voiced = round(b2_ms - c3_voiced, 2) if b2_ms is not None else None
     t2_v2v = round(max(0.0, (t2_first_audio_t - t2_stt_final_t) * 1000.0), 2) if (t2_first_audio_t is not None and t2_stt_final_t is not None) else None
     t3_v2v = round(max(0.0, (t3_first_audio_t - t3_stt_final_t) * 1000.0), 2) if (t3_first_audio_t is not None and t3_stt_final_t is not None) else None
 
@@ -811,6 +831,9 @@ async def run_multiturn_net_case(
         "turn2_v2v_ms": t2_v2v,
         "turn2_bleed_after_ack_bytes": t2_bleed_after_ack,
         "bargein2_from_speech_onset_ms": b2_onset,
+        "bargein1_from_voiced_onset_ms": b1_voiced,
+        "bargein2_from_voiced_onset_ms": b2_voiced,
+        "voiced_onset_rms": VOICED_ONSET_RMS,
         "turn3_stt_text": t3_stt_text,
         "turn3_audio_bytes": t3_audio_bytes,
         "turn3_v2v_ms": t3_v2v,
