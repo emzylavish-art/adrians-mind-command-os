@@ -1,0 +1,8 @@
+Cycle 919: 4-lane paired A/B VAD stop_secs 0.3 (off, hands-free default) vs VS_VAD_STOP_SECS=0.2 (s02)
+Fresh seeds 24010-24030 (lanes A/B) + 24610-24630 (C/D), mixed profiles, N=3 per lane, shared_box (whisper threads 4 since c918), wall 3m36s, all 12 runs exit 0.
+Simulated network/room; real local CPU models (faster-whisper base.en, Qwen2.5-0.5B, piper, Silero VAD).
+Probe (scripts/voice/c919_summary.py): off 24/24 v2v p50 344 p90 457 max 644; s02 24/24 p50 329 p90 434 max 618; paired n=36 mean -19.9 median -30.6 (s02 minus off; post-STT metric). 0 over 1 s, 0 false barge-ins, 0 turn-3 extras both arms.
+Stage breakdown (60 turns/arm, ms): STT p50 700 vs 678 (s02), p90 1142 vs 1068, max 1620 vs 2705; VAD-stop->first-audio p50 1110 vs 1054, p90 1664 vs 1519, max 1894 vs 2996 (s02 outlier laneB_s02_r3, 'What is the weather like in Lagos?' stt_ms=2705).
+Split survey (scripts/voice/c911_split_survey.py): s02 arm 1 turn-1 split in 12 three-turn cases (laneB_s02_r2: 'And so, my soul...' + 'American.'); off arm 0.
+Verdict: c918 stop condition requires no split rise -> VS_VAD_STOP_SECS=0.2 NOT promoted; hands-free default stays 0.3. No code change.
+Note: off-arm STT p90 1142 is above c918's th4 arm (832) on different seeds under the same 4-lane load; run-to-run variance is large at p90.

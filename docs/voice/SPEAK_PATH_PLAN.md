@@ -8087,3 +8087,9 @@ Simulated room and network, real CPU models (base.en). scripts/voice/probes/run_
 - STT decode p50 642 vs 835, p90 832 vs 993. VAD-stop->first-audio p50 973 vs 1201, p90 1248 vs 1414. LLM ttft p90 195 vs 312, max 460 vs 440 (no stall). Both arms 24/24 ok, 0 v2v over 1 s.
 - Promoted: loop_profile shared_box VS_WHISPER_THREADS=4 (LLM/TTS stay 2). Suite 297 passed.
 - Next: VS_VAD_STOP_SECS 0.2 vs 0.3 paired, to cut the end-of-speech hangover; then threads=6 probe.
+
+### Cycle 919 — VAD stop_secs 0.2 vs 0.3 (not promoted)
+Simulated room and network, real CPU models. scripts/voice/probes/run_cycle919.sh: 4 lanes, fresh seeds 24010-24030 / 24610-24630, paired 0.3 (default) vs VS_VAD_STOP_SECS=0.2.
+- Both 24/24 ok, 0 false barge-ins. Probe v2v paired mean -20 ms for 0.2. But 0.2 produced 1 turn-1 split (laneB_s02_r2) vs 0 at 0.3, and one STT outlier of 2705 ms.
+- Split rise fails the stop condition: default stays 0.3. No code change.
+- Next: VS_WHISPER_THREADS=6 vs 4 paired under 4-lane load (STT is still the largest stage).
