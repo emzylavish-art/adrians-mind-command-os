@@ -1,0 +1,12 @@
+Cycle 918: 4-lane contention paired A/B, shared_box whisper threads 2 (off) vs VS_WHISPER_THREADS=4 (th4)
+Fresh seeds 23010-23030 (lanes A/B) + 23610-23630 (lanes C/D), mixed profiles (handoff_wifi_to_3g_8k, handoff_3g_to_wifi_8k, ambient_bursts_reverb_16k), N=3 per lane, 4 lanes concurrent (load1 2.9-4.4), wall 3m36s.
+Simulated network/room; real local CPU models (faster-whisper base.en, Qwen2.5-0.5B, piper, Silero VAD).
+Stage breakdown (scripts/voice/c916_stage_breakdown.py), 60 turns per arm, ms:
+  stt decode            off p50 835 p90 993 max 1114 | th4 p50 642 p90 832 max 974
+  llm_ttft              off p50 150 p90 312 max 440  | th4 p50 138 p90 195 max 460
+  tok_to_clause         off p50 141 p90 203          | th4 p50 146 p90 216
+  tts_first_audio       off p50 36 p90 60            | th4 p50 38 p90 58
+  VAD-stop->first-audio off p50 1201 p90 1414 max 1765 | th4 p50 973 p90 1248 max 1564
+Probe v2v (stt_final->first_audio, scripts/voice/c918_summary.py): off 24/24 p50 354 p90 417 max 532; th4 24/24 p50 333 p90 463 max 472; paired n=36 mean +9.0 median +8.6 (post-STT metric, STT gain not included); 0 over 1 s, 0 false barge-ins.
+c917 stop condition met (lower STT p50, ok unchanged, no LLM ttft stall > 1 s). Promoted: shared_box VS_WHISPER_THREADS 2 -> 4 (LLM/TTS caps stay 2). whisper_loop suite 297 passed; dry_construct_all exit 0.
+Sub-1 s end-to-end still not met under 4-lane load: VAD-stop->first-audio p90 1248 + 0.3 s stop_secs hangover.

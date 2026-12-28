@@ -4,7 +4,7 @@
 (measured in docs/voice/SPEAK_PATH_PLAN.md cycles 034 to 038). "accurate" is "fast" plus the
 base.en Whisper model and the 120 ms speculative tail with promote (measured in cycles 776 to 779:
 WER 0/10 on JFK at ~406 ms VAD-stop-to-first-audio p50 vs intermittent tiny.en misses). Unset or "default" leaves all
-three off. "shared_box" (cycle 822) only caps whisper/llama.cpp/Piper threads at 2 each
+three off. "shared_box" (cycle 822) caps llama.cpp/Piper threads at 2 each and whisper at 4 (cycle 918)
 for boxes running more than one pipeline. An explicitly set individual variable always wins over the profile.
 """
 from __future__ import annotations
@@ -34,8 +34,10 @@ PROFILES: Mapping[str, Mapping[str, str]] = MappingProxyType(
         ),
         # Cycle 822: thread caps for a box shared by more than one pipeline (cycle 821 A/B under
         # contention: capped 2/2/2 4/4 ALL_OK, max v2v 664 ms vs default 1/4 failed, max 4332 ms).
+        # Cycle 918: whisper cap raised 2 -> 4 (4-lane paired fresh seeds: STT p50 642 vs 835,
+        # VAD-stop->first-audio p50 973 vs 1201, 24/24 ok both arms, LLM ttft max 460 vs 440).
         "shared_box": MappingProxyType(
-            {"VS_WHISPER_THREADS": "2", "VS_LLM_THREADS": "2", "VS_TTS_THREADS": "2"}
+            {"VS_WHISPER_THREADS": "4", "VS_LLM_THREADS": "2", "VS_TTS_THREADS": "2"}
         ),
     }
 )

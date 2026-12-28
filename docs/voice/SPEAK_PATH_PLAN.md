@@ -8081,3 +8081,9 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
 - 48/48 ok, 0 v2v over 1 s, 0 post-Turn-3 false barge-ins, 0 splits (survey now 3 split-count hits in 888 cases, unchanged).
 - Against earlier gate-off batches on other seeds: wifi_to_3g p90 445 vs 366 (c909), 3g_to_wifi 445 vs 575 (c910), ambient 429 vs 498 (c910). Mixed direction and different seeds, so no conclusion; the wifi_to_3g p90 rise blocks promotion under the c911 stop condition until checked on paired seeds.
 - Next: paired A/B on the same seeds (gate off vs VS_TURN_GRACE_MS=0) for handoff_wifi_to_3g_8k to see whether the gate costs any v2v.
+
+### Cycle 918 — shared_box whisper cap 2 -> 4 under 4-lane contention
+Simulated room and network, real CPU models (base.en). scripts/voice/probes/run_cycle918.sh: 4 concurrent lanes, fresh seeds 23010-23030 / 23610-23630, paired off (cap 2) vs VS_WHISPER_THREADS=4.
+- STT decode p50 642 vs 835, p90 832 vs 993. VAD-stop->first-audio p50 973 vs 1201, p90 1248 vs 1414. LLM ttft p90 195 vs 312, max 460 vs 440 (no stall). Both arms 24/24 ok, 0 v2v over 1 s.
+- Promoted: loop_profile shared_box VS_WHISPER_THREADS=4 (LLM/TTS stay 2). Suite 297 passed.
+- Next: VS_VAD_STOP_SECS 0.2 vs 0.3 paired, to cut the end-of-speech hangover; then threads=6 probe.

@@ -16,7 +16,7 @@ def test_shared_box_profile_caps_threads(monkeypatch):
     from local_llm import llm_threads
     from piper_tts import tts_threads
     from whisper_stt import stt_threads
-    assert (stt_threads(), llm_threads(), tts_threads()) == (2, 2, 2)
+    assert (stt_threads(), llm_threads(), tts_threads()) == (4, 2, 2)
     assert setting("VS_WHISPER_MODEL") == "" and setting("VS_WHISPER_PREFIX") == ""
 
 
