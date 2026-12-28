@@ -7849,3 +7849,10 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
   - Re-tagged: c886 r5 ×4, so 43/44 excluding stalls. c885 A r7 and B r7, whose lag_tracks_handoff fails were stalls, not lag wrong-locks. c880 A r12. c882: none.
 - The remaining c886 failure is B r10 (seed 15456). It is a double dt_fast emit on turn-1 barge-in (ids 821 and 832, 80 ms apart), so acoustic_interrupted_count was 3. This is a pre-existing rare class: c878 1, c885 1, c886 1 across 288 runs. A TTS chunk pushed 60 ms before the cut may raise its odds; not proven.
 - Verdict, per the c886 stop condition: FIRST_CLAUSE_WORDS=3 + STREAM_CLAUSES=1 together are a paired defaults candidate. Pass rate excluding stalls is 43/44 vs 47/48, and v2v p90 is 246 ms lower. Before flipping the defaults: one confirm batch on fresh seeds, and a check of the double-emit class.
+
+## Cycle 889: dt_fast refractory opt-in, plus interim c888 numbers
+
+- Cause found for the double dt_fast emit (inter=3; c878 1, c885 1, c886 1). After a dt_fast emit, AcousticBargeIn resets the streak. A TTS chunk that started about 60 ms before the cut keeps double-talk frames coming, so a fresh streak of fast_dt_frames fires a second emit about 80 ms later on the same barge-in.
+- New opt-in VS_ACOUSTIC_DT_REFRACTORY_MS (default 0 = off, behaviour unchanged). Within that many ms of the last dt_fast emit, a completed streak is held: it is reset and counted as fast_dt_refractory_held, with a "fast_dt_refractory_held" log line. Tests: test_c889_dt_refractory.py (3). Pipecat ws/dt suites: 92 passed.
+- The candidate value is 300 ms (real barge-ins are more than 1 s apart in the probe). It is untested in batch. It goes into the next batch only after c888 finishes, so the c888 confirm stays a clean paired read.
+- c888 interim (fresh seeds 1600-1660, c886 config), 16 of 48 done: 16/16 ok, v2v n=32, p50 310 / p90 360 / max 439 ms, 0 false barge-ins. Not final.

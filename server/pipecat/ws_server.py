@@ -1040,6 +1040,10 @@ class AcousticBargeIn(FrameProcessor):
         # above this RMS. Survey of c847-c855 traced runs: 705 real dt_fast barge-ins min span peak 5995 (next 7467);
         # the one dt_fast echo false barge-in (c855 D r6) peaked at 4939.
         self.fast_dt_peak_min: float = float(_parse_nonneg_float_env_c835("VS_ACOUSTIC_FAST_DT_PEAK_MIN", 0.0))
+        # Cycle 889 (opt-in, default 0 = off): suppress a second dt_fast emit within this many ms of the last one.
+        self.fast_dt_refractory_ms: float = float(_parse_nonneg_float_env_c835("VS_ACOUSTIC_DT_REFRACTORY_MS", 0.0))
+        self.fast_dt_refractory_held: int = 0
+        self._last_dt_fast_t: float | None = None
         # cycle 864 (opt-in, default off): hold a VAD barge-in that has no dt history at all when the bot (re)started
         # speaking less than this many ms ago (echo of a fresh TTS onset; real dt_n=0 barge-ins came 693-1365 ms in).
         self.vad_empty_dt_restart_ms: float = float(_parse_nonneg_float_env_c835("VS_ACOUSTIC_VAD_EMPTY_DT_RESTART_MS", 0.0))
@@ -1214,11 +1218,22 @@ class AcousticBargeIn(FrameProcessor):
                             self._dt_peak_held = True
                             self.fast_dt_peak_suppressed += 1
                             _bargein_log(f"fast_dt_peak_held peak={self._dt_streak_peak:.0f} min={self.fast_dt_peak_min:.0f}")
+                    elif (
+                        self._dt_streak >= self.fast_dt_frames
+                        and self.fast_dt_refractory_ms > 0.0
+                        and self._last_dt_fast_t is not None
+                        and (time.perf_counter() - self._last_dt_fast_t) * 1000.0 < self.fast_dt_refractory_ms
+                    ):
+                        self._dt_streak = 0
+                        self._dt_consec_hits = 0
+                        self.fast_dt_refractory_held += 1
+                        _bargein_log(f"fast_dt_refractory_held since_ms={(time.perf_counter() - self._last_dt_fast_t) * 1000.0:.0f} max={self.fast_dt_refractory_ms:.0f}")
                     elif self._dt_streak >= self.fast_dt_frames:
                         self._dt_streak = 0
                         self._dt_consec_hits = 0
                         self._dt_onset_grace_used = False
                         self.bargeins += 1
+                        self._last_dt_fast_t = time.perf_counter()
                         self.fast_dt_bargeins += 1
                         inter = self._make_acoustic_interruption()
                         inter.metadata["trigger"] = "dt_fast"
