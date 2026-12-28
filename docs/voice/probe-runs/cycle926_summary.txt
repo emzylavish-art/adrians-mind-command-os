@@ -1,0 +1,9 @@
+Cycle 926: spec-miss penalty, instrumented and tested an opt-in fix.
+Code (server/whisper_loop/whisper_stt.py): the VS-STT turn log now carries spec_used, prefix_jobs, stale_busy (a stale retired spec thread still running when the turn starts). Added opt-in VS_WHISPER_SPEC_PROMOTE_SPECONLY=1: in spec-only mode (no VS_WHISPER_PREFIX), a spec job whose range is followed by resumed speech is kept as a committed prefix instead of being retired. Default unchanged. Tests: +2 (test_c926_*), whisper_loop 301 passed.
+Probe: 4-lane fresh seeds 29010-29030 + 29610-29630, shared_box, base.en, pipecat_ws_handoff_ambient_acoustic_bargein. Arm spec = SPEC_MS=120 PROMOTE=1; arm prom = same + PROMOTE_SPECONLY=1. Simulated network/room; real local CPU models.
+ok 24/24 both; 0 splits both; 0 false barge-ins.
+VAD-stop->first-audio (n=60): spec p50 697 p90 1254 (13 over 1 s); prom p50 743 p90 1385 (17 over 1 s).
+v2v: spec p50 338 p90 490; prom p50 367 p90 530. WER t2 0.048 vs 0.071, t3 0.222 vs 0.278.
+By turn type: spec hit n53 p50 668; spec miss n7 p50 1346, and ALL 7 misses had stale_busy>0. prom hit n50 p50 661; prom miss (prefix used, no stale) n10 p50 1340.
+Finding: promotion removes the stale thread, but miss turns stay just as slow (1340 vs 1346) and misses rise 7 -> 10, so CPU contention from the stale thread is not the main cost. Every spec-arm miss coincided with a busy stale thread, which matches the launch gate in _track_pause: a busy stale thread skips the final spec launch, so the turn falls back to a full tail decode. Not promoted; the flag stays opt-in.
+Next: on a stale-gated skip, retry the spec launch as soon as the stale thread finishes (or let the final launch through when silence passes the VAD stop threshold), then repeat this A/B.

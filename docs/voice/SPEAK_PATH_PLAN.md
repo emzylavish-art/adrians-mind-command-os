@@ -8132,3 +8132,9 @@ Simulated room echo and 4G network, real CPU models, base.en, hands-free default
 - c924 VAD-stop->first-audio: spec p50 838 vs off 1141, p90 1795 vs 1666; over 1 s 25/60 vs 46/60.
 - Spec hits turn 2+: p50 679 p90 1208. Spec misses turn 2+: p50 1493 (12/12 >1 s) vs off 1113 -> a miss costs ~380 ms over off. Next: find and cut the miss penalty (the tail decode presumably waits on or redoes work after a failed spec) so misses fall back to off-level latency.
 - Summary: docs/voice/probe-runs/cycle925_summary.txt.
+
+### Cycle 926 (spec-miss penalty: instrumented, opt-in spec-only promotion tested, not promoted)
+- whisper_stt.py: VS-STT turn log adds spec_used/prefix_jobs/stale_busy; new opt-in VS_WHISPER_SPEC_PROMOTE_SPECONLY=1 (+2 tests, suite 301).
+- 4-lane fresh seeds: spec p50 697 p90 1254 vs prom p50 743 p90 1385 (VAD-stop->first-audio); 24/24 both, 0 splits; WER slightly worse with prom.
+- All 7 spec misses had a busy stale spec thread; promotion removed it but misses stayed ~1340 ms and rose to 10 -> the cost is the skipped final spec launch (stale gate), not the contention. Next: retry the gated launch when the stale thread finishes.
+- Summary: docs/voice/probe-runs/cycle926_summary.txt.

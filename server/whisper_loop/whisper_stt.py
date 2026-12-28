@@ -447,6 +447,11 @@ class FasterWhisperSTT(FrameProcessor):
         self.spec_promoted = 0
         self.spec_reused = 0  # spec job absorbed by a pause (prefix) commit over the same range
         self.spec_promote = setting("VS_WHISPER_SPEC_PROMOTE").strip() == "1"  # opt-in
+        # Cycle 926: opt-in promotion in spec-only mode (no VS_WHISPER_PREFIX). c925 measured spec-miss
+        # turns at VAD-stop->first-audio p50 1493 vs off 1113: the retired spec thread keeps the CPU
+        # while the full tail decodes. Promoting keeps that work as a committed prefix instead.
+        self.spec_promote_speconly = setting("VS_WHISPER_SPEC_PROMOTE_SPECONLY").strip() == "1"
+        self.spec_turn_stale_busy = 0  # turns that started their tail decode with a stale spec thread busy
         self._skip_noted = False
         self._stale: list[asyncio.Task] = []  # stale spec jobs whose thread may still be busy
         # Hallucination guard (opt-in via env vars or constructor args): drop Whisper segments
@@ -683,13 +688,18 @@ class FasterWhisperSTT(FrameProcessor):
         ms = len(x) * 1000.0 / self._rate
         if np.sqrt((x ** 2).mean()) >= self.silence_rms:
             if self._spec is not None:
-                if self.prefix and self.spec_promote and self._spec[0] == self._commit:
+                if self._spec[0] == self._commit and self.spec_promote and (
+                        self.prefix or self.spec_promote_speconly):
                     # Opt-in: the spec job ended on a real >= spec_ms gap, so keep it as a
                     # prefix commit at that gap instead of wasting it.
                     self._jobs.append(self._spec[2])
                     self._commit = self._spec[1]
                     self.prefix_commits += 1
                     self.spec_promoted += 1
+                    if not self.prefix:
+                        # spec-only: the next spec segment starts at the new commit and needs its
+                        # own min voiced audio (prefix mode resets this in _maybe_commit).
+                        self._voiced_ms = 0.0
                 else:
                     self.spec_misses += 1  # speech resumed: the speculative result is stale
                     self._retire(self._spec[2])
@@ -908,6 +918,10 @@ class FasterWhisperSTT(FrameProcessor):
                     self._retire(self._spec[2])
                 self._spec = None
                 jobs, self._jobs = self._jobs, []
+                self._stale = [t_ for t_ in self._stale if not t_.done()]
+                stale_busy = len(self._stale)
+                if stale_busy:
+                    self.spec_turn_stale_busy += 1
                 self._buf.clear()
                 self._commit, self._silent_ms, self._voiced, self._voiced_ms = 0, 0.0, False, 0.0
                 parts: list[str] = []
@@ -990,5 +1004,6 @@ class FasterWhisperSTT(FrameProcessor):
                     self.last_latency_ms = max(0.0, (time.perf_counter() - t0) * 1000.0)
                     self.transcripts.append(text)
                     # Cycle 819: log each pushed turn so a phantom turn (e.g. on a 3G echo tail) shows its text.
-                    logger.debug(f"VS-STT turn text={text[:80]!r} stt_ms={self.last_latency_ms:.0f}")
+                    logger.debug(f"VS-STT turn text={text[:80]!r} stt_ms={self.last_latency_ms:.0f} "
+                                 f"spec_used={used_spec} prefix_jobs={len(jobs)} stale_busy={stale_busy}")
         await self.push_frame(frame, direction)

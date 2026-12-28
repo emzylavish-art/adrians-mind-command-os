@@ -56,3 +56,43 @@ def test_c923_spec_segment_lead_trimmed(monkeypatch):
     asyncio.run(run())
     # untrimmed would be 2.6 s at 16 kHz; trimmed keeps <= 0.5 s preroll + 0.6 s
     assert seen and seen[0] <= int(16000 * 1.15)
+
+
+def test_c926_spec_only_promote_opt_in(monkeypatch):
+    """Cycle 926: VS_WHISPER_SPEC_PROMOTE_SPECONLY=1 keeps a spec job as a prefix when speech resumes
+    in spec-only mode; the turn then joins prefix + tail and no stale thread is left busy."""
+    monkeypatch.delenv("VS_WHISPER_PREFIX", raising=False)
+    monkeypatch.setenv("VS_WHISPER_SPEC_MS", "120")
+    monkeypatch.setenv("VS_WHISPER_SPEC_PROMOTE", "1")
+    monkeypatch.setenv("VS_WHISPER_SPEC_PROMOTE_SPECONLY", "1")
+    calls = []
+
+    async def run():
+        stt = whisper_stt.FasterWhisperSTT.__new__(whisper_stt.FasterWhisperSTT)
+        stt.__init__()
+        assert stt.prefix is False and stt.spec_promote_speconly
+        monkeypatch.setattr(stt, "_transcribe", lambda audio: calls.append(len(audio)) or f"p{len(calls)}")
+        stt._rate = 16000
+        for chunk in (_pcm(400, 8000), _pcm(200, 0)):
+            stt._buf.extend(chunk)
+            stt._track_pause(chunk)
+        assert stt._spec is not None
+        end = stt._spec[1]
+        await stt._spec[2]
+        stt._buf.extend(_pcm(40, 8000))
+        stt._track_pause(_pcm(40, 8000))
+        assert stt._spec is None and stt.spec_promoted == 1 and stt.spec_misses == 0
+        assert stt._commit == end and len(stt._jobs) == 1 and stt._stale == []
+        assert stt._voiced_ms == 40.0  # reset then counts only the resumed speech
+    asyncio.run(run())
+
+
+def test_c926_spec_only_default_still_misses(monkeypatch):
+    """Without the new flag the c921 spec-only behaviour is unchanged (miss, not promoted)."""
+    monkeypatch.delenv("VS_WHISPER_PREFIX", raising=False)
+    monkeypatch.delenv("VS_WHISPER_SPEC_PROMOTE_SPECONLY", raising=False)
+    monkeypatch.setenv("VS_WHISPER_SPEC_MS", "120")
+    monkeypatch.setenv("VS_WHISPER_SPEC_PROMOTE", "1")
+    stt = whisper_stt.FasterWhisperSTT.__new__(whisper_stt.FasterWhisperSTT)
+    stt.__init__()
+    assert stt.spec_promote_speconly is False and stt.spec_turn_stale_busy == 0
