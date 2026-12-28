@@ -1,0 +1,158 @@
+[
+ {
+  "run": "B_r2",
+  "reached": 1,
+  "need": 6,
+  "thr": 0.7,
+  "conf": [
+   0.02,
+   0.02,
+   0.75,
+   0.6
+  ],
+  "zf": [
+   1.0,
+   1.0,
+   0.12,
+   0.62
+  ],
+  "low": 3,
+  "low_zf": 3,
+  "drop_aware_best": 1,
+  "rescued_in_trace": false
+ },
+ {
+  "run": "B_r8",
+  "reached": 1,
+  "need": 6,
+  "thr": 0.7,
+  "conf": [
+   0.05,
+   0.32,
+   0.75,
+   0.26
+  ],
+  "zf": [
+   1.0,
+   0.38,
+   0.0,
+   0.75
+  ],
+  "low": 3,
+  "low_zf": 2,
+  "drop_aware_best": 1,
+  "rescued_in_trace": false
+ },
+ {
+  "run": "C_r3",
+  "reached": 1,
+  "need": 6,
+  "thr": 0.7,
+  "conf": [
+   0.99,
+   0.91,
+   0.74,
+   0.6
+  ],
+  "zf": [
+   0.0,
+   0.0,
+   0.63,
+   1.0
+  ],
+  "low": 1,
+  "low_zf": 1,
+  "drop_aware_best": 2,
+  "rescued_in_trace": false
+ },
+ {
+  "run": "D_r12",
+  "reached": 2,
+  "need": 6,
+  "thr": 0.7,
+  "conf": [
+   0.38,
+   0.77,
+   0.8,
+   0.29
+  ],
+  "zf": [
+   0.0,
+   0.0,
+   0.25,
+   1.0
+  ],
+  "low": 2,
+  "low_zf": 1,
+  "drop_aware_best": 2,
+  "rescued_in_trace": false
+ },
+ {
+  "run": "D_r12",
+  "reached": 1,
+  "need": 6,
+  "thr": 0.7,
+  "conf": [
+   0.01,
+   0.09,
+   0.84,
+   0.13
+  ],
+  "zf": [
+   1.0,
+   0.88,
+   0.5,
+   1.0
+  ],
+  "low": 3,
+  "low_zf": 3,
+  "drop_aware_best": 0,
+  "rescued_in_trace": false
+ },
+ {
+  "run": "D_r4",
+  "reached": 3,
+  "need": 6,
+  "thr": 0.7,
+  "conf": [
+   0.16,
+   0.74,
+   0.88,
+   0.94,
+   0.28
+  ],
+  "zf": [
+   0.0,
+   0.0,
+   0.0,
+   0.25,
+   1.0
+  ],
+  "low": 2,
+  "low_zf": 1,
+  "drop_aware_best": 3,
+  "rescued_in_trace": false
+ },
+ {
+  "run": "D_r9",
+  "reached": 1,
+  "need": 6,
+  "thr": 0.7,
+  "conf": [
+   0.11,
+   0.09,
+   0.7,
+   0.38
+  ],
+  "zf": [
+   0.0,
+   0.0,
+   0.0,
+   0.38
+  ],
+  "low": 3,
+  "low_zf": 0,
+  "drop_aware_best": 1,
+  "rescued_in_trace": false
+ }
+]

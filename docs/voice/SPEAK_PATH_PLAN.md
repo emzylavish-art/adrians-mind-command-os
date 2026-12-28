@@ -8002,3 +8002,25 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
 - Reading: the late Turn-3 onset plus the 1.5 s window is what binds. The c852 note already proposed a 2.5 s window.
 - Next: paired 48-run batch with VS_VAD_BOOST_MS=2500 on these seeds, watching false barge-ins during the Turn-3 reply.
 
+
+### Cycle 908: post-barge-in VAD window 2.5 s (VS_VAD_BOOST_MS=2500), paired with c907
+- 48 runs on the c900/c907 seeds, defaults plus VS_VAD_BOOST_MS=2500 (scripts/voice/run_cycle908.sh).
+- Results vs c907 (default 1.5 s window, same seeds):
+
+| Measure | c908 (2.5 s) | c907 (1.5 s) |
+|---|---|---|
+| Runs ok | 48/48 | 47/48 |
+| v2v p50 / p90 / max (ms) | 299 / 355 / 389 | 312 / 420 / 575 |
+| Barge-in p50 / max (ms) | 369 / 455 | 365 / 427 |
+| Lost Turn 3 | 0 | 1 (B r9) |
+| False barge-ins | 0 | 0 |
+| VAD-path emits | 0 | 0 |
+| Runs with extra Turn-3 STT or post-Turn-3 echo STT | 0 | 0 |
+| start_aborts at 0.55 | 0 | 0 |
+| start_aborts total | 7 in 6 runs | 19 in 10 runs |
+
+- c907 B r9 (lost Turn 3 at 1.5 s) passes: t3_v2v 355 ms.
+- The 7 remaining aborts all have zf dips and are at 0.70, outside the window.
+- This is one batch on the c900-family seeds. The stop condition is met here, but this is not yet enough to change a default.
+- Next: confirm on fresh seeds (lane offsets shifted) with 2.5 s. If clean, propose VS_VAD_BOOST_MS default 2500.
+

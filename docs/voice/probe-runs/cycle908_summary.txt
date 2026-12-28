@@ -1,0 +1,10 @@
+c907 n=48 ok=47 lost_t3=['B9'] false_bargeins=0 t3lag_true=47 v2v p50=312 p90=420 max=575 bargein p50=365 max=427 fails={'B9': ['lag_tracks_handoff_t3']}
+c908 n=48 ok=48 lost_t3=[] false_bargeins=0 t3lag_true=48 v2v p50=299 p90=355 max=389 bargein p50=369 max=455 fails={}
+aborts=7 runs_with_aborts=6 aborts_with_any_zf_dip=6 aborts_all_dips_zf=3 rescued_in_trace=0
+B_r2 1/6 0.7 conf [0.02, 0.02, 0.75, 0.6] zf [1.0, 1.0, 0.12, 0.62] best 1
+B_r8 1/6 0.7 conf [0.05, 0.32, 0.75, 0.26] zf [1.0, 0.38, 0.0, 0.75] best 1
+C_r3 1/6 0.7 conf [0.99, 0.91, 0.74, 0.6] zf [0.0, 0.0, 0.63, 1.0] best 2
+D_r12 2/6 0.7 conf [0.38, 0.77, 0.8, 0.29] zf [0.0, 0.0, 0.25, 1.0] best 2
+D_r12 1/6 0.7 conf [0.01, 0.09, 0.84, 0.13] zf [1.0, 0.88, 0.5, 1.0] best 0
+D_r4 3/6 0.7 conf [0.16, 0.74, 0.88, 0.94, 0.28] zf [0.0, 0.0, 0.0, 0.25, 1.0] best 3
+D_r9 1/6 0.7 conf [0.11, 0.09, 0.7, 0.38] zf [0.0, 0.0, 0.0, 0.38] best 1
