@@ -7756,3 +7756,19 @@ Open risk: the drop path has not fired in a live probe run yet. Echo events are 
 - c875 and c878 ran with `VS_ACOUSTIC_DROP_ECHO_TURN=1` only. Their env lines never set `VS_ACOUSTIC_VAD_EMPTY_DT_RESTART_MS=300`, and their logs have 0 `vad_empty_dt_suppressed` lines. Only c872 (48/48) had both opt-ins on.
 - The c878 B r12 false barge-in (seed 15476) was a VAD-trig emit with dt_n=0, 87 ms after the bot's turn-3 TTS start. That is exactly the signature the 300 ms hold targets, so it was missed only because that opt-in was off.
 - c880 reruns the c875 seeds with both echo opt-ins on, plus the c878 VAD opt-ins (START_FRAMES=4, SMOOTH_START=0.5). Those now log `VS-VADBOOST early_start` and `smooth_window` lines, so a recovered turn can be credited to them.
+
+## Cycle 881: c880 results (c875 seeds, both echo opt-ins + START_FRAMES=4/SMOOTH_START=0.5)
+
+Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle880_batch_summary.json. Network simulated, CPU models real.
+- c880: 47/48, lost turn 3 1, false barge-ins 0, v2v n=94 p50 400 ms / p90 490 ms / max 587 ms, 0 over 1 s; barge-in p50 367 ms / max 727 ms.
+- Same seeds, same script: c875 (drop only) 47/48, v2v p50 433 / max 723; c878 (drop + VAD opt-ins) 46/48, v2v p50 435 / max 637.
+- Only failure: A r12 (seed 15276). Turn-1 STT decode took 91,637 ms wall for 2.54 s of audio (proc_cpu 183,389 ms), so the run hit its timeout with no turns. That is box CPU starvation in the harness, not a speech-path failure; it says nothing about the opt-ins.
+- c875's A r10 failure (seed 15256, lost turn 3) and c878's two failures (A r11 seed 15266 lag_tracks_handoff; B r12 seed 15476 false barge-in) all passed in c880.
+- Attribution, measured from the logs:
+  - vad_empty_dt_suppressed (the 300 ms hold): 0 fires in 48 runs. echo_turn_dropped: 0 runs. So the c878 B r12 pass is timing variation, not the hold.
+  - VS-VADBOOST early_start: 94 lines in 47 runs, i.e. at both boost marks in every completed run. It fires on every post-barge-in start, so its presence cannot credit a rescue; it is a mode marker, not a rescue marker.
+  - VS-VADBOOST smooth_window: 0 lines. SMOOTH_START=0.5 never decided a start in this batch.
+- Correction to the cycle 880 note: run_cycle872.sh's env line also sets only VS_ACOUSTIC_DROP_ECHO_TURN=1 (the 300 ms value appears only in its header comment), and c872 logs have 0 vad_empty_dt lines. So c872 was drop-only too. Of the c86x-c88x batches, only c865, c873 and c880 actually ran with VS_ACOUSTIC_VAD_EMPTY_DT_RESTART_MS=300.
+- Verdict: c880 is not a defaults case. No failure was caused by the opt-ins, and none was rescued by them in a way the logs can show. All opt-ins stay off by default. v2v stayed under 1 s in all 94 measured turns.
+- Next: make early_start log only when the 4-frame rule starts speech earlier than the 6-frame baseline would have (a counterfactual credit), and record per-run CPU wall/proc ratios so starvation runs are tagged as harness failures.
+

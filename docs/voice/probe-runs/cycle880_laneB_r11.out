@@ -1,0 +1,138 @@
+2026-12-28 02:50:05.950 | INFO     | pipecat:<module>:54 - ᓚᘏᗢ Pipecat 1.15.0 (Python 3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]) ᓚᘏᗢ
+2026-12-28 02:50:07.768 | DEBUG    | pipecat.audio.vad.silero:__init__:169 - Loading Silero VAD model...
+2026-12-28 02:50:07.802 | DEBUG    | pipecat.audio.vad.silero:__init__:194 - Loaded Silero VAD
+2026-12-28 02:50:07.804 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#0::Source -> SingleClientWebsocketServerInputTransport#0
+2026-12-28 02:50:07.804 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SingleClientWebsocketServerInputTransport#0 -> EchoCancelIn#0
+2026-12-28 02:50:07.804 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking EchoCancelIn#0 -> VADProcessor#0
+2026-12-28 02:50:07.804 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking VADProcessor#0 -> AcousticBargeIn#0
+2026-12-28 02:50:07.804 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking AcousticBargeIn#0 -> FasterWhisperSTT#0
+2026-12-28 02:50:07.804 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#0 -> LocalLLM#0
+2026-12-28 02:50:07.804 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#0 -> PiperTTS#0
+2026-12-28 02:50:07.804 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#0 -> BotSpeechTap#0
+2026-12-28 02:50:07.804 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking BotSpeechTap#0 -> SpeakStateBridge#1
+2026-12-28 02:50:07.804 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#1 -> AudioFrameOut#0
+2026-12-28 02:50:07.804 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking AudioFrameOut#0 -> SpeakStateForwarder#0
+2026-12-28 02:50:07.804 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateForwarder#0 -> SingleClientWebsocketServerOutputTransport#0
+2026-12-28 02:50:07.804 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SingleClientWebsocketServerOutputTransport#0 -> Pipeline#0::Sink
+2026-12-28 02:50:07.805 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#0::Source -> Pipeline#0
+2026-12-28 02:50:07.805 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#0 -> PipelineWorker#0::Sink
+2026-12-28 02:50:07.805 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-d4bbc5c7': added worker 'PipelineWorker#0'
+2026-12-28 02:50:07.810 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-d4bbc5c7': started running
+2026-12-28 02:50:07.810 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-d4bbc5c7': starting worker 'PipelineWorker#0'
+2026-12-28 02:50:07.811 | DEBUG    | pipecat.audio.vad.vad_analyzer:set_params:157 - Setting VAD params to: confidence=0.7 start_secs=0.2 stop_secs=0.3 min_volume=0.6
+2026-12-28 02:50:07.811 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#0: Starting. Waiting for StartFrame#0 to reach the end of the pipeline...
+2026-12-28 02:50:07.811 | INFO     | pipecat.transports.websocket.server:_server_task_handler:236 - Starting websocket server on 127.0.0.1:35941
+2026-12-28 02:50:07.814 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#0' ready (local)
+2026-12-28 02:50:07.814 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-d4bbc5c7': broadcasting registry: ['PipelineWorker#0']
+2026-12-28 02:50:07.814 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#0': activated
+2026-12-28 02:50:07.814 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#0: StartFrame#0 reached the end of the pipeline, pipeline is now ready.
+2026-12-28 02:50:07.815 | INFO     | pipecat.transports.websocket.server:_client_handler:245 - New client connection from ('127.0.0.1', 47120)
+2026-12-28 02:50:08.522 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_started:73 - VADProcessor#0: User started speaking
+2026-12-28 02:50:10.342 | DEBUG    | vad_trace:_run_analyzer:78 - VS-VADTRACE stop#1 need=9 cause={'n': 9, 'low_conf': 9, 'low_vol_only': 0, 'gap_max_ms': 43.3} trace(conf/vol)=0.99/0.97 1.00/0.97 0.98/0.97 0.97/0.97 0.94/0.96 0.72/0.96 0.33/0.95 0.12/0.94 0.06/0.93 0.03/0.91 0.02/0.88 0.02/0.86 0.04/0.84 0.03/0.82 0.04/0.80
+2026-12-28 02:50:10.342 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_stopped:81 - VADProcessor#0: User stopped speaking
+2026-12-28 02:50:10.343 | DEBUG    | whisper_stt:_transcribe:577 - VS-STT decode#1 start audio=2.54s model=base.en
+2026-12-28 02:50:11.179 | DEBUG    | whisper_stt:_transcribe:608 - VS-STT decode#1 end 836ms text_len=29 stats={'wall_ms': 835.8, 'proc_cpu_ms': 1907.3, 'thread_cpu_ms': 9.0, 'tokens': 9, 'segments': 1, 'py_threads': 5, 'min_logprob': -0.719, 'max_nospeech': 0.031, 'max_cratio': 0.78}
+2026-12-28 02:50:11.180 | DEBUG    | whisper_stt:process_frame:986 - VS-STT turn text='And so am I fellow Americans!' stt_ms=837
+2026-12-28 02:50:11.180 | DEBUG    | loop_profile:stage_mark:101 - VS-STAGE llm_start src=333 t=455856.210
+2026-12-28 02:50:11.181 | DEBUG    | loop_profile:stage_mark:101 - VS-STAGE llm_lock src=333 t=455856.211
+2026-12-28 02:50:11.299 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.06 max_vol=0.80 span_ms=957
+2026-12-28 02:50:11.446 | DEBUG    | loop_profile:stage_mark:101 - VS-STAGE llm_first_tok src=333 t=455856.476
+2026-12-28 02:50:11.720 | DEBUG    | loop_profile:stage_mark:101 - VS-STAGE llm_first_clause src=333 t=455856.750
+2026-12-28 02:50:11.720 | DEBUG    | loop_profile:stage_mark:101 - VS-STAGE tts_start src=333 t=455856.750
+2026-12-28 02:50:11.720 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=333 t=455856.750 text="I'm glad to hear that!"
+2026-12-28 02:50:11.737 | DEBUG    | ws_server:_bargein_log:938 - VS-BARGEIN dt_quiet frames=196 max_rms=0 strong=0 max_streak=0 t=455856.767
+2026-12-28 02:50:11.778 | DEBUG    | loop_profile:stage_mark:101 - VS-STAGE tts_first_audio src=333 t=455856.808
+2026-12-28 02:50:11.781 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-28 02:50:12.221 | DEBUG    | loop_profile:stage_mark:101 - VS-STAGE tts_start src=333 t=455857.251
+2026-12-28 02:50:12.221 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=333 t=455857.251 text="Let's continue to work together and support each other."
+2026-12-28 02:50:12.279 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.05 max_vol=0.64 span_ms=960
+2026-12-28 02:50:12.305 | DEBUG    | loop_profile:stage_mark:101 - VS-STAGE tts_first_audio src=333 t=455857.336
+2026-12-28 02:50:12.642 | DEBUG    | ws_server:_bargein_log:938 - VS-BARGEIN emit trig=dt_fast id=1143 t=455857.672
+2026-12-28 02:50:12.642 | DEBUG    | vad_boost:mark_bargein:25 - VS-VADBOOST mark#1
+2026-12-28 02:50:12.643 | DEBUG    | ws_server:_bargein_log:938 - VS-BARGEIN tap_cut dir=down id=1143 src=acoustic trig=dt_fast t=455857.673
+2026-12-28 02:50:12.644 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-28 02:50:12.644 | DEBUG    | ws_server:_bargein_log:938 - VS-BARGEIN dt_span frames=46 max_rms=14091 strong=3 max_streak=3 need=3 min_rms=3500 t=455857.674
+2026-12-28 02:50:12.644 | DEBUG    | ws_server:_bargein_log:938 - VS-BARGEIN dt_span_vals -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,11512,14091,13736 t=455857.674
+2026-12-28 02:50:12.644 | DEBUG    | ws_server:_bargein_log:938 - VS-BARGEIN dt_span_why corr=14,lvl=21,noerl=8 t=455857.674
+2026-12-28 02:50:12.839 | DEBUG    | vad_boost:_boost_log:48 - VS-VADBOOST early_start frames=4/6 n=1
+2026-12-28 02:50:12.839 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_started:73 - VADProcessor#0: User started speaking
+2026-12-28 02:50:14.397 | DEBUG    | vad_trace:_run_analyzer:78 - VS-VADTRACE stop#2 need=9 cause={'n': 9, 'low_conf': 9, 'low_vol_only': 0, 'gap_max_ms': 41.3} trace(conf/vol)=1.00/0.97 1.00/0.96 0.99/0.96 0.89/0.96 0.74/0.95 0.61/0.93 0.40/0.92 0.22/0.92 0.13/0.90 0.15/0.89 0.11/0.87 0.07/0.85 0.06/0.82 0.05/0.78 0.04/0.75
+2026-12-28 02:50:14.398 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_stopped:81 - VADProcessor#0: User stopped speaking
+2026-12-28 02:50:14.398 | DEBUG    | whisper_stt:_transcribe:577 - VS-STT decode#2 start audio=2.32s model=base.en
+2026-12-28 02:50:15.246 | DEBUG    | whisper_stt:_transcribe:608 - VS-STT decode#2 end 847ms text_len=34 stats={'wall_ms': 847.3, 'proc_cpu_ms': 2031.6, 'thread_cpu_ms': 22.9, 'tokens': 11, 'segments': 1, 'py_threads': 6, 'min_logprob': -0.285, 'max_nospeech': 0.009, 'max_cratio': 0.85}
+2026-12-28 02:50:15.246 | DEBUG    | whisper_stt:process_frame:986 - VS-STT turn text='What is the weather like in Lagos?' stt_ms=848
+2026-12-28 02:50:15.247 | DEBUG    | loop_profile:stage_mark:101 - VS-STAGE llm_start src=1340 t=455860.277
+2026-12-28 02:50:15.247 | DEBUG    | loop_profile:stage_mark:101 - VS-STAGE llm_lock src=1340 t=455860.277
+2026-12-28 02:50:15.437 | DEBUG    | loop_profile:stage_mark:101 - VS-STAGE llm_first_tok src=1340 t=455860.467
+2026-12-28 02:50:15.481 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.04 max_vol=0.75 span_ms=1083
+2026-12-28 02:50:15.653 | DEBUG    | loop_profile:stage_mark:101 - VS-STAGE llm_first_clause src=1340 t=455860.683
+2026-12-28 02:50:15.654 | DEBUG    | loop_profile:stage_mark:101 - VS-STAGE tts_start src=1340 t=455860.684
+2026-12-28 02:50:15.654 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=1340 t=455860.684 text='The weather in Lagos is generally'
+2026-12-28 02:50:15.655 | DEBUG    | ws_server:_bargein_log:938 - VS-BARGEIN post_cut_pass kind=TTSStartedFrame fid=1457 src_id=1340 cut_below=1143 t=455860.685
+2026-12-28 02:50:15.657 | DEBUG    | ws_server:_bargein_log:938 - VS-BARGEIN dt_quiet frames=144 max_rms=15213 strong=43 max_streak=14 t=455860.687
+2026-12-28 02:50:15.737 | DEBUG    | loop_profile:stage_mark:101 - VS-STAGE tts_first_audio src=1340 t=455860.767
+2026-12-28 02:50:15.739 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-28 02:50:16.482 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.00 max_vol=0.00 span_ms=999
+2026-12-28 02:50:16.662 | DEBUG    | ws_server:_bargein_log:938 - VS-BARGEIN emit trig=dt_fast id=1849 t=455861.693
+2026-12-28 02:50:16.663 | DEBUG    | vad_boost:mark_bargein:25 - VS-VADBOOST mark#2
+2026-12-28 02:50:16.664 | DEBUG    | ws_server:_bargein_log:938 - VS-BARGEIN tap_cut dir=down id=1849 src=acoustic trig=dt_fast t=455861.694
+2026-12-28 02:50:16.664 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-28 02:50:16.665 | DEBUG    | ws_server:_bargein_log:938 - VS-BARGEIN dt_span frames=52 max_rms=8644 strong=4 max_streak=3 need=3 min_rms=3500 t=455861.695
+2026-12-28 02:50:16.665 | DEBUG    | ws_server:_bargein_log:938 - VS-BARGEIN dt_span_vals -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,7763,1233,5936,8644,8363 t=455861.696
+2026-12-28 02:50:16.665 | DEBUG    | ws_server:_bargein_log:938 - VS-BARGEIN dt_span_why corr=8,low=16,lvl=23 t=455861.696
+2026-12-28 02:50:16.943 | DEBUG    | vad_boost:_boost_log:48 - VS-VADBOOST early_start frames=4/6 n=2
+2026-12-28 02:50:16.943 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_started:73 - VADProcessor#0: User started speaking
+2026-12-28 02:50:18.779 | DEBUG    | vad_trace:_run_analyzer:78 - VS-VADTRACE stop#3 need=9 cause={'n': 9, 'low_conf': 9, 'low_vol_only': 0, 'gap_max_ms': 80.2} trace(conf/vol)=0.96/0.97 0.97/0.97 0.98/0.97 0.98/0.97 0.96/0.97 0.87/0.96 0.64/0.96 0.40/0.95 0.24/0.94 0.17/0.93 0.13/0.92 0.10/0.89 0.08/0.86 0.10/0.84 0.12/0.82
+2026-12-28 02:50:18.779 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_stopped:81 - VADProcessor#0: User stopped speaking
+2026-12-28 02:50:18.780 | DEBUG    | whisper_stt:_transcribe:577 - VS-STT decode#3 start audio=2.50s model=base.en
+2026-12-28 02:50:19.527 | DEBUG    | whisper_stt:_transcribe:608 - VS-STT decode#3 end 747ms text_len=28 stats={'wall_ms': 746.9, 'proc_cpu_ms': 1965.3, 'thread_cpu_ms': 7.4, 'tokens': 10, 'segments': 1, 'py_threads': 6, 'min_logprob': -0.591, 'max_nospeech': 0.125, 'max_cratio': 0.78}
+2026-12-28 02:50:19.528 | DEBUG    | whisper_stt:process_frame:986 - VS-STT turn text='And so am I, fellow America.' stt_ms=748
+2026-12-28 02:50:19.529 | DEBUG    | loop_profile:stage_mark:101 - VS-STAGE llm_start src=2065 t=455864.559
+2026-12-28 02:50:19.529 | DEBUG    | loop_profile:stage_mark:101 - VS-STAGE llm_lock src=2065 t=455864.559
+2026-12-28 02:50:19.669 | DEBUG    | loop_profile:stage_mark:101 - VS-STAGE llm_first_tok src=2065 t=455864.699
+2026-12-28 02:50:19.755 | DEBUG    | loop_profile:stage_mark:101 - VS-STAGE llm_first_clause src=2065 t=455864.785
+2026-12-28 02:50:19.755 | DEBUG    | loop_profile:stage_mark:101 - VS-STAGE tts_start src=2065 t=455864.786
+2026-12-28 02:50:19.755 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=2065 t=455864.786 text='Thank you,'
+2026-12-28 02:50:19.757 | DEBUG    | ws_server:_bargein_log:938 - VS-BARGEIN post_cut_pass kind=TTSStartedFrame fid=2160 src_id=2065 cut_below=1849 t=455864.787
+2026-12-28 02:50:19.758 | DEBUG    | ws_server:_bargein_log:938 - VS-BARGEIN dt_quiet frames=141 max_rms=13044 strong=52 max_streak=16 t=455864.788
+2026-12-28 02:50:19.778 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.13 max_vol=0.82 span_ms=998
+2026-12-28 02:50:19.782 | DEBUG    | loop_profile:stage_mark:101 - VS-STAGE tts_first_audio src=2065 t=455864.813
+2026-12-28 02:50:19.784 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-28 02:50:20.134 | DEBUG    | loop_profile:stage_mark:101 - VS-STAGE tts_start src=2065 t=455865.164
+2026-12-28 02:50:20.134 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=2065 t=455865.164 text="it's a pleasure to be here."
+2026-12-28 02:50:20.182 | DEBUG    | loop_profile:stage_mark:101 - VS-STAGE tts_first_audio src=2065 t=455865.212
+2026-12-28 02:50:20.470 | DEBUG    | pipecat.transports.base_output:_handle_frame:922 - Bot stopped speaking based on TTSStoppedFrame
+2026-12-28 02:50:20.470 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-28 02:50:20.470 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-28 02:50:20.864 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.22 max_vol=0.77 span_ms=1046
+2026-12-28 02:50:21.878 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.36 max_vol=0.74 span_ms=1014
+2026-12-28 02:50:21.951 | DEBUG    | pipecat.transports.base_output:_handle_frame:922 - Bot stopped speaking based on TTSStoppedFrame
+2026-12-28 02:50:21.951 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-28 02:50:22.021 | DEBUG    | ws_server:_bargein_log:938 - VS-BARGEIN dt_span frames=105 max_rms=1469 strong=0 max_streak=0 need=3 min_rms=3500 t=455867.051
+2026-12-28 02:50:22.021 | DEBUG    | ws_server:_bargein_log:938 - VS-BARGEIN dt_span_vals -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,315,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,1469,1140,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1 t=455867.052
+2026-12-28 02:50:22.021 | DEBUG    | ws_server:_bargein_log:938 - VS-BARGEIN dt_span_why corr=17,low=21,lvl=56,noerl=8 t=455867.052
+2026-12-28 02:50:22.981 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.35 max_vol=0.40 span_ms=1063
+2026-12-28 02:50:24.078 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.01 max_vol=0.01 span_ms=1079
+2026-12-28 02:50:25.120 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.00 max_vol=0.00 span_ms=982
+2026-12-28 02:50:26.179 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.01 max_vol=0.00 span_ms=1020
+2026-12-28 02:50:27.218 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.00 max_vol=0.00 span_ms=1018
+2026-12-28 02:50:28.338 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.01 max_vol=0.00 span_ms=1060
+2026-12-28 02:50:29.419 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.00 max_vol=0.00 span_ms=1000
+2026-12-28 02:50:30.458 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.01 max_vol=0.00 span_ms=1038
+2026-12-28 02:50:31.460 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.00 max_vol=0.00 span_ms=961
+2026-12-28 02:50:32.500 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.01 max_vol=0.00 span_ms=983
+2026-12-28 02:50:33.538 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.00 max_vol=0.00 span_ms=960
+2026-12-28 02:50:34.588 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.01 max_vol=0.00 span_ms=989
+2026-12-28 02:50:35.600 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.00 max_vol=0.00 span_ms=1011
+2026-12-28 02:50:35.821 | INFO     | pipecat.transports.websocket.server:_client_handler:303 - Client ('127.0.0.1', 47120) disconnected
+2026-12-28 02:50:35.821 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#0: Closing. Waiting for EndFrame#0(reason: None) to reach the end of the pipeline...
+2026-12-28 02:50:35.826 | DEBUG    | ws_server:_bargein_log:938 - VS-BARGEIN tap_cut dir=down id=4034 src=disconnect trig=None t=455880.856
+2026-12-28 02:50:35.827 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#0: EndFrame#0(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-28 02:50:35.827 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#0: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-28 02:50:35.829 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#0 is finishing...
+2026-12-28 02:50:35.829 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#0 has finished
+2026-12-28 02:50:35.830 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-d4bbc5c7': finished running
+{"profile": "handoff_wifi_to_3g_8k", "wire_sr": 8000, "rt60_ms": 400.0, "echo_db": -12.0, "echo_delay_ms": 40.0, "start_net": "wifi", "handoff_net": "3g", "final_net": "3g", "seed": 15466, "dl_drops": 3, "ul_drops": 62, "t3_ul_max_drop_run_chunks": 3, "t3_ul_max_drop_run_ms": 60.0, "t3_ul_max_send_gap_ms": 100.1, "ambient": false, "ambient_bursts": 0, "turn1_stt_text": "And so am I fellow Americans!", "turn1_audio_bytes": 14720, "acoustic_interrupted_count": 2, "lag_trace_by_net_ms": {"wifi": {"n": 34, "median": 38.0, "min": 36.0, "max": 42.0}, "3g": {"n": 205, "median": 275.0, "min": 38.0, "max": 294.0}}, "echo_cancel_stats": {"frames": 1333, "gated": 0, "level_gated": 142, "corr_gated": 39, "last_lag_ms": 275.0, "lag_jumps_blocked": 16}, "name": "handoff_wifi_to_3g_8k__back_to_back_3turn", "ok": true, "turn1_bleed_after_ack_bytes": 0, "bargein1_from_speech_onset_ms": 107.06, "turn2_stt_text": "What is the weather like in Lagos?", "turn2_audio_bytes": 16000, "turn2_v2v_ms": 492.62, "turn2_bleed_after_ack_bytes": 0, "bargein2_from_speech_onset_ms": 408.28, "turn3_stt_text": "And so am I, fellow America.", "turn3_audio_bytes": 35200, "turn3_v2v_ms": 260.43, "post_turn3_false_bargeins": 0, "turn3_extra_stt_texts": [], "post_turn3_echo_stt_texts": [], "lag_tracks_handoff": true}
+WROTE /tmp/c880_B_r11.json
+ALL_OK=True (1/1) preload_ms=1510.45
+  handoff_wifi_to_3g_8k__back_to_back_3turn: ok=True b1=107.06ms t2_v2v=492.62ms t2_stt='What is the weather like in Lagos?' b2=408.28ms t3_v2v=260.43ms t3_stt='And so am I, fellow America.' bleed=0/0B post_t3_false=0 inter=2 drops=dl:3/ul:62 lag_by_net={'wifi': {'n': 34, 'median': 38.0, 'min': 36.0, 'max': 42.0}, '3g': {'n': 205, 'median': 275.0, 'min': 38.0, 'max': 294.0}} ec={'frames': 1333, 'gated': 0, 'level_gated': 142, 'corr_gated': 39, 'last_lag_ms': 275.0, 'lag_jumps_blocked': 16}

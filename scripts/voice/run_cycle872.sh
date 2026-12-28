@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Cycle 872: 48-run traced handoff batch with BOTH opt-ins: VS_ACOUSTIC_DROP_ECHO_TURN=1 VS_ACOUSTIC_VAD_EMPTY_DT_RESTART_MS=300 + VS_ACOUSTIC_VAD_EMPTY_DT_RESTART_MS=300
+# Correction (cycle 881): the env line below sets only DROP_ECHO_TURN=1; VAD_EMPTY_DT_RESTART_MS=300 was NOT on in c872.
 set -u
 cd /workspace/voice-stream
 D=docs/voice/probe-runs
