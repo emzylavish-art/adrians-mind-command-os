@@ -7959,3 +7959,14 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
 - c902 B r11's exact lost-Turn-3 failure did not repeat. On this seed, though, the opt-in brings in VAD start_aborts and one false barge-in that the baseline does not show. n=6 per arm is too small to conclude.
 - Next: read the dt_releases_echo_turn path in ws_server.py next to the VAD boost or reset after a dt_fast mark, to find out why releasing the echo turn lowers Silero start confidence or leaves residual echo through.
 
+
+### Cycle 904: correction to c902/c903, and a trace of the lost-Turn-3 onset
+- Correction: the opt-in release branch (ws_server.py, line ~1260, echo_turn_released_by_dt_fast) logged 0 times across all 48 c902 runs and all 12 c903 runs. It only fires when an echo turn is open at a dt_fast barge-in, and none was. So the opt-in ran no different code in c902/c903.
+  - c902's C r12 pass vs c900 and c903's arm split (opt-in 5/6 with start_aborts vs baseline 6/6) are timing noise, not effects of the opt-in. I withdraw the c903 "opt-in brings in start_aborts" reading.
+  - start_aborts also appear without the opt-in: c900 had 4 in 2 runs; c902 had 10 in 6 runs.
+- c902 B r11 onset trace: the VAD boost window was active (conf_thr 0.55, mark#2 at the dt_fast barge-in). The 3 start_aborts each reached only 1/4 frames.
+  - Silero conf/vol per frame: 0.06/0.53 0.32/0.61 0.57/0.67 0.22/0.72 | 0.27/0.98 0.18/0.99 0.66/0.99 0.47/0.99 | 0.15/0.97 0.15/0.97 0.57/0.97 0.42/0.97.
+  - Mean of 4 frames 0.29/0.40/0.32, all under smooth_start 0.5. Volume near full, conf oscillating, uplink gap_max 39-81 ms (3g UL drops).
+  - Hunch to verify: 3g uplink drop gaps (zero-filled frames) chop the onset so Silero sees it as non-speech even though the level is high.
+- Next: replay this onset (lag_trace/VAD trace) offline and compare a drop-aware conf history (skip frames that are uplink-drop fill) against the current one. Check echo false barge-ins on c900/c902 stored traces before any probe batch.
+
