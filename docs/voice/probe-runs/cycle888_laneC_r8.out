@@ -266,3 +266,20 @@
 2026-12-28 04:51:00.914 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.01 max_vol=0.00 span_ms=1000
 2026-12-28 04:51:01.953 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.00 max_vol=0.00 span_ms=999
 2026-12-28 04:51:02.957 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.01 max_vol=0.00 span_ms=982
+2026-12-28 04:51:04.015 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.00 max_vol=0.00 span_ms=1021
+2026-12-28 04:51:05.014 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.01 max_vol=0.00 span_ms=998
+2026-12-28 04:51:05.995 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.00 max_vol=0.00 span_ms=961
+2026-12-28 04:51:07.094 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.01 max_vol=0.00 span_ms=1060
+2026-12-28 04:51:08.113 | DEBUG    | vad_trace:_run_analyzer:99 - VS-VADTRACE quiet windows=31 max_conf=0.00 max_vol=0.00 span_ms=1018
+2026-12-28 04:51:08.593 | INFO     | pipecat.transports.websocket.server:_client_handler:303 - Client ('127.0.0.1', 36736) disconnected
+2026-12-28 04:51:08.593 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#0: Closing. Waiting for EndFrame#0(reason: None) to reach the end of the pipeline...
+2026-12-28 04:51:08.596 | DEBUG    | ws_server:_bargein_log:938 - VS-BARGEIN tap_cut dir=down id=3978 src=disconnect trig=None t=459867.633
+2026-12-28 04:51:08.597 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#0: EndFrame#0(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-28 04:51:08.597 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#0: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-28 04:51:08.599 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#0 is finishing...
+2026-12-28 04:51:08.599 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#0 has finished
+2026-12-28 04:51:08.599 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-1155363d': finished running
+{"profile": "handoff_wifi_to_3g_8k", "wire_sr": 8000, "rt60_ms": 400.0, "echo_db": -12.0, "echo_delay_ms": 40.0, "start_net": "wifi", "handoff_net": "3g", "final_net": "3g", "seed": 16636, "dl_drops": 3, "ul_drops": 41, "t3_ul_max_drop_run_chunks": 1, "t3_ul_max_drop_run_ms": 20.0, "t3_ul_max_send_gap_ms": 79.5, "ambient": false, "ambient_bursts": 0, "turn1_stt_text": "And so am I fellow Americans!", "turn1_audio_bytes": 14720, "acoustic_interrupted_count": 2, "lag_trace_by_net_ms": {"wifi": {"n": 35, "median": 38.0, "min": 33.0, "max": 44.0}, "3g": {"n": 183, "median": 274.0, "min": 38.0, "max": 274.0}}, "echo_cancel_stats": {"frames": 1354, "gated": 0, "level_gated": 163, "corr_gated": 42, "last_lag_ms": 274.0, "lag_jumps_blocked": 14}, "name": "handoff_wifi_to_3g_8k__back_to_back_3turn", "ok": true, "turn1_bleed_after_ack_bytes": 0, "bargein1_from_speech_onset_ms": 113.11, "turn2_stt_text": "What is the weather like in Lagos?", "turn2_audio_bytes": 15360, "turn2_v2v_ms": 499.55, "turn2_bleed_after_ack_bytes": 0, "bargein2_from_speech_onset_ms": 386.1, "turn3_stt_text": "And so my fellow Americans.", "turn3_audio_bytes": 38400, "turn3_v2v_ms": 407.46, "post_turn3_false_bargeins": 0, "turn3_extra_stt_texts": [], "post_turn3_echo_stt_texts": [], "lag_tracks_handoff": true}
+WROTE /tmp/c888_C_r8.json
+ALL_OK=True (1/1) preload_ms=2001.37
+  handoff_wifi_to_3g_8k__back_to_back_3turn: ok=True b1=113.11ms t2_v2v=499.55ms t2_stt='What is the weather like in Lagos?' b2=386.1ms t3_v2v=407.46ms t3_stt='And so my fellow Americans.' bleed=0/0B post_t3_false=0 inter=2 drops=dl:3/ul:41 lag_by_net={'wifi': {'n': 35, 'median': 38.0, 'min': 33.0, 'max': 44.0}, '3g': {'n': 183, 'median': 274.0, 'min': 38.0, 'max': 274.0}} ec={'frames': 1354, 'gated': 0, 'level_gated': 163, 'corr_gated': 42, 'last_lag_ms': 274.0, 'lag_jumps_blocked': 14}

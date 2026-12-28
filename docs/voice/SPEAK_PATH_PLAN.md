@@ -7856,3 +7856,17 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
 - New opt-in VS_ACOUSTIC_DT_REFRACTORY_MS (default 0 = off, behaviour unchanged). Within that many ms of the last dt_fast emit, a completed streak is held: it is reset and counted as fast_dt_refractory_held, with a "fast_dt_refractory_held" log line. Tests: test_c889_dt_refractory.py (3). Pipecat ws/dt suites: 92 passed.
 - The candidate value is 300 ms (real barge-ins are more than 1 s apart in the probe). It is untested in batch. It goes into the next batch only after c888 finishes, so the c888 confirm stays a clean paired read.
 - c888 interim (fresh seeds 1600-1660, c886 config), 16 of 48 done: 16/16 ok, v2v n=32, p50 310 / p90 360 / max 439 ms, 0 false barge-ins. Not final.
+
+## Cycle 890: c888 confirm result (does not meet the stop condition), and c890 refractory batch started
+
+- c888 (c886 config: FIRST_CLAUSE_WORDS=3 + STREAM_CLAUSES=1; fresh seeds 1600-1660): 45/48, 0 harness-stall tags, 0 false barge-ins.
+  - v2v n=95: p50 430 / p90 608 / max 894 ms.
+  - By run index: r1-r4 p50 300-315 ms (max 439). From r5 on, p50 440-667 ms.
+  - r5-r10 ran at load1 3.9-6.0, partly from my own pytest run in cycle 889, which was a harness mistake. r11-r12 stayed slower (p50 about 490) at load1 2.4-2.7, so the cause is not fully explained.
+- Failures:
+  - A r6 (seed 16216): lag_tracks_handoff, at high load.
+  - C r12 (16676): inter=3. This is the double dt_fast emit class again; refractory was off in c888.
+  - D r9 (16846): turn 3 lost, cause not yet read.
+- Verdict: the stop condition (47/48 excluding stalls) is not met, so the clause defaults are NOT flipped and both stay opt-ins. Latency under clean load (r1-r4) agrees with c886. The pass rate is limited by the inter=3 class plus load-sensitive failures.
+- Rule from here: Voice Stream runs no tests or other CPU work while a batch is running.
+- c890 started 05:05 UTC: c888 config + VS_ACOUSTIC_DT_REFRACTORY_MS=300, on the same seeds as c888 (paired). Script: scripts/voice/run_cycle890.sh.
