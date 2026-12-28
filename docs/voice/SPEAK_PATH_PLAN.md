@@ -8053,3 +8053,16 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
   - The split is a VAD stop inside the 0.4 s in-window stop time, not a lost turn. Not yet known whether it predates c909.
 - Next: check splits across c900-c910 logs (stt turns per Turn 3), and whether a stop-to-restart merge or a longer in-window stop removes them without adding v2v.
 
+
+## Cycle 911 (2026-12-28): Turn-3 split survey + zero-wait TurnGate merge (VS_TURN_GRACE_MS=0)
+
+- Survey (scripts/voice/c911_split_survey.py): counted STT turns per back-to-back 3-turn case in cycle880-cycle910 lane logs; more than 3 STT turns = split.
+  - 848 cases, 2 comma-pause splits of Turn 3: cycle892 laneB r12 ('and so am I' / 'my fellow America.', 1.5 s window era) and cycle910 laneC r3. (cycle903 laneA r1 also counts 4 STT turns but its 4th is echo text, not a split.)
+  - So the split predates the 2.5 s boost window (c909). Rate about 0.24% of cases.
+- Fix candidate, no code change: the existing TurnGate (turn_gate.py) in hold mode with VS_TURN_GRACE_MS=0. A final that arrives while the VAD says the user is speaking again is held and merged with the next final. A final that arrives in silence goes out at once (timer of 0 ms), so no added wait.
+  - In c910 C r3 the fragment's final (50.065) came after the speech restart (49.645), which is exactly the case this merges.
+  - New test server/whisper_loop/test_c911_grace0_merge.py replays that event order: one merged transcript 'and so much My fellow America.', merged_turns 1; a quiet final is released unmerged.
+- Live batch (scripts/voice/run_cycle911.sh): handoff_3g_to_wifi_8k, c909 defaults + VS_TURN_GRACE_MS=0, 4 lanes x N=4, seed offsets 19010-19640. TurnGate present in all 16 logs.
+  - 16/16 ok. v2v (32 samples) p50 326 / p90 405 / max 475 ms, 0 over 1 s. Barge-in p50 283 / max 306 ms. 0 post-Turn-3 false barge-ins.
+  - 0 splits occurred, so the merge path itself was not exercised live; only the unit replay covers it. Different seeds from c910, so the lower v2v is not a measured improvement.
+- Next: run a larger mixed batch (wifi_to_3g + 3g_to_wifi + ambient) with VS_TURN_GRACE_MS=0 to check for regressions before promoting it to HANDS_FREE_ECHO_DEFAULTS, and make the probe's Turn-3 v2v use the last STT final when turns merge.
