@@ -1,0 +1,79 @@
+{
+ "runs": 48,
+ "ok": 42,
+ "lost_t3": 3,
+ "false_bargeins": 0,
+ "v2v_n": 91,
+ "v2v_p50": 299.7,
+ "v2v_p90": 426.9,
+ "v2v_max": 1601.2,
+ "v2v_over_1s": 1,
+ "bargein_p50": 254.0,
+ "bargein_max": 744.8,
+ "held_runs": 1,
+ "held_lines": 1,
+ "echo_drop_runs": 1,
+ "early_start_runs": 48,
+ "early_start_lines": 95,
+ "smooth_runs": 0,
+ "cf_rescue_runs": 2,
+ "cf_latency_only_lines": 93,
+ "harness_starved": [
+  "laneB_r8",
+  "laneC_r8",
+  "laneD_r8"
+ ],
+ "ok_excl_starved": "42/45",
+ "fails": [
+  [
+   "laneA_r12",
+   16276,
+   [],
+   null,
+   0,
+   null
+  ],
+  [
+   "laneB_r12",
+   16476,
+   [],
+   "and so am I",
+   0,
+   null
+  ],
+  [
+   "laneB_r8",
+   16436,
+   [],
+   "And so am I, fellow America!",
+   0,
+   null
+  ],
+  [
+   "laneC_r8",
+   16636,
+   [],
+   null,
+   0,
+   null
+  ],
+  [
+   "laneD_r10",
+   16856,
+   [],
+   "And so my fellow America!",
+   0,
+   null
+  ],
+  [
+   "laneD_r8",
+   16836,
+   [
+    "lag_tracks_handoff"
+   ],
+   null,
+   0,
+   null
+  ]
+ ]
+}
