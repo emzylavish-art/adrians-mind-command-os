@@ -1,0 +1,40 @@
+{
+ "runs": [],
+ "echo": [
+  {
+   "run": "laneC_r4",
+   "file": "stt_0004.npy",
+   "secs": 2.24,
+   "text": "Thank you for your support.",
+   "min_lp": -0.894,
+   "max_nsp": 0.117
+  }
+ ],
+ "summary": {
+  "runs": 32,
+  "ok": 31,
+  "fails": [
+   [
+    "laneC_r4",
+    [],
+    [
+     "Thank you for your support."
+    ]
+   ]
+  ],
+  "v2v_n": 64,
+  "v2v_p50": 413.3,
+  "v2v_max": 603.33,
+  "v2v_over_1s": 0,
+  "real_n": 96,
+  "real_lp_min_p50": [
+   -1.236,
+   -0.713
+  ],
+  "real_nsp_p50_max": [
+   0.036,
+   0.362
+  ],
+  "echo_n": 1
+ }
+}
