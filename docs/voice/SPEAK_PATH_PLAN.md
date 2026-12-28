@@ -8198,3 +8198,12 @@ Probe A/B: 3 paired lanes, N=3, fresh offsets 35010-35030, shared_box, base.en, 
   v2v p50 346 / 366 / 366.
 Verdict: the pad fixes the clipped word-final fricative (29% -> 74% at 200 ms) but fails the latency gate (p50 +124 ms, limit +30 ms). STT->first-audio also rose, which the pad does not touch, so part of the gap may be 3-lane load. It stays opt-in.
 Next: 2-lane paired rmv vs pad80 and pad120 to find the smallest pad that keeps ≥60% retention, and check whether VAD-stop->STT really rises by more than 30 ms when only 2 lanes run.
+
+
+## Cycle 933 (spec pad 80/120 on 2 lanes; turn-1 barge-in miss census)
+Probe A/B: two sequential 2-lane paired rounds, N=3, shared_box, base.en, load1 1.3-2.1. Round 1, offsets 36010-36030: rmv vs rmv+PAD_MS=80. Round 2, offsets 37010-37030: rmv vs rmv+PAD_MS=120. Simulated network/room; real local CPU models. Script scripts/voice/probes/run_cycle933.sh; summary scripts/voice/c933_summary.sh -> docs/voice/probe-runs/cycle933_summary.txt.
+  Round 1: VAD-stop->first-audio p50 533 vs 559 (+26), p90 672 vs 723. t3 "Americans" kept on spec turns 1/20 vs 8/20. ok 12/12 vs 11/12.
+  Round 2: p50 621 vs 642 (+21), p90 733 vs 761. "Americans" 3/20 vs 11/20 (55%). ok 12/12 vs 12/12. 0 false barge-ins in any arm; 0 turns over 1 s.
+  Summary across c932+c933: retention rises roughly with pad length (80: 40%, 120: 55%, 200: 74%, 300: 62%). The latency cost on 2 lanes is about +20-26 ms at 80-120 ms of pad. No pad passed both gates (≥60% retention and ≤ +30 ms p50), so the pad stays opt-in. Untested candidate: 150-160 ms on 2 lanes.
+Defect found: the pad80 failure (seed 36187, handoff_3g_to_wifi_8k) was turn-1 barge-in never firing (b1=None), the same mode as c928 seed 31176. Census of probe logs c924-c933: 7 b1=None in 291 barge-in cases, across spec, tmv, rmv and pad80 arms. 5 were handoff_3g_to_wifi_8k, 4 were in c928 (load ~7-13) and 2 in c927. So it is pre-existing, load-correlated, and not caused by spec or pad. It hits the instant-barge-in goal directly.
+Next: instrument turn-1 barge-in on handoff_3g_to_wifi_8k (VAD/acoustic-gate trace around TTS playback) and reproduce under synthetic CPU load, ahead of more pad tuning.

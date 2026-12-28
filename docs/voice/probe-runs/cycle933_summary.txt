@@ -1,0 +1,12 @@
+A_rmv: n_stt=30 n_audio=30 spec_hits=30 | VADstop->STT p50 262 p90 429 | STT->firstAudio p50 270 p90 387 | VADstop->firstAudio p50 533 p90 672 max 863 over1s 0
+B_pad80: n_stt=28 n_audio=28 spec_hits=28 | VADstop->STT p50 296 p90 446 | STT->firstAudio p50 273 p90 366 | VADstop->firstAudio p50 559 p90 723 max 868 over1s 0
+C_rmv: n_stt=30 n_audio=30 spec_hits=30 | VADstop->STT p50 325 p90 426 | STT->firstAudio p50 291 p90 380 | VADstop->firstAudio p50 621 p90 733 max 836 over1s 0
+D_pad120: n_stt=30 n_audio=30 spec_hits=30 | VADstop->STT p50 329 p90 436 | STT->firstAudio p50 314 p90 411 | VADstop->firstAudio p50 642 p90 761 max 964 over1s 0
+A_rmv t3 spec-sourced Americans=1/20 | t2 exact-ish 'the weather like in lagos' 7/8
+B_pad80 t3 spec-sourced Americans=8/20 | t2 exact-ish 'the weather like in lagos' 7/8
+C_rmv t3 spec-sourced Americans=3/20 | t2 exact-ish 'the weather like in lagos' 6/8
+D_pad120 t3 spec-sourced Americans=11/20 | t2 exact-ish 'the weather like in lagos' 6/8
+A_rmv ok 12/12 falseBI 0
+B_pad80 ok 11/12 falseBI 0
+C_rmv ok 12/12 falseBI 0
+D_pad120 ok 12/12 falseBI 0

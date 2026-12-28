@@ -1,0 +1,892 @@
+2026-12-28 16:55:39.662 | INFO     | pipecat:<module>:54 - ᓚᘏᗢ Pipecat 1.15.0 (Python 3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]) ᓚᘏᗢ
+2026-12-28 16:55:41.413 | DEBUG    | pipecat.audio.vad.silero:__init__:169 - Loading Silero VAD model...
+2026-12-28 16:55:41.449 | DEBUG    | pipecat.audio.vad.silero:__init__:194 - Loaded Silero VAD
+2026-12-28 16:55:41.451 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#0::Source -> SingleClientWebsocketServerInputTransport#0
+2026-12-28 16:55:41.451 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SingleClientWebsocketServerInputTransport#0 -> EchoCancelIn#0
+2026-12-28 16:55:41.451 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking EchoCancelIn#0 -> VADProcessor#0
+2026-12-28 16:55:41.451 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking VADProcessor#0 -> AcousticBargeIn#0
+2026-12-28 16:55:41.451 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking AcousticBargeIn#0 -> FasterWhisperSTT#0
+2026-12-28 16:55:41.451 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#0 -> LocalLLM#0
+2026-12-28 16:55:41.451 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#0 -> PiperTTS#0
+2026-12-28 16:55:41.451 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#0 -> BotSpeechTap#0
+2026-12-28 16:55:41.451 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking BotSpeechTap#0 -> SpeakStateBridge#1
+2026-12-28 16:55:41.451 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#1 -> AudioFrameOut#0
+2026-12-28 16:55:41.451 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking AudioFrameOut#0 -> SpeakStateForwarder#0
+2026-12-28 16:55:41.451 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateForwarder#0 -> SingleClientWebsocketServerOutputTransport#0
+2026-12-28 16:55:41.451 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SingleClientWebsocketServerOutputTransport#0 -> Pipeline#0::Sink
+2026-12-28 16:55:41.452 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#0::Source -> Pipeline#0
+2026-12-28 16:55:41.452 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#0 -> PipelineWorker#0::Sink
+2026-12-28 16:55:41.452 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-2a79f5ab': added worker 'PipelineWorker#0'
+2026-12-28 16:55:41.458 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-2a79f5ab': started running
+2026-12-28 16:55:41.458 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-2a79f5ab': starting worker 'PipelineWorker#0'
+2026-12-28 16:55:41.459 | DEBUG    | pipecat.audio.vad.vad_analyzer:set_params:157 - Setting VAD params to: confidence=0.7 start_secs=0.2 stop_secs=0.3 min_volume=0.6
+2026-12-28 16:55:41.459 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#0: Starting. Waiting for StartFrame#0 to reach the end of the pipeline...
+2026-12-28 16:55:41.459 | INFO     | pipecat.transports.websocket.server:_server_task_handler:236 - Starting websocket server on 127.0.0.1:43167
+2026-12-28 16:55:41.462 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#0' ready (local)
+2026-12-28 16:55:41.462 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-2a79f5ab': broadcasting registry: ['PipelineWorker#0']
+2026-12-28 16:55:41.462 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#0': activated
+2026-12-28 16:55:41.462 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#0: StartFrame#0 reached the end of the pipeline, pipeline is now ready.
+2026-12-28 16:55:41.463 | INFO     | pipecat.transports.websocket.server:_client_handler:245 - New client connection from ('127.0.0.1', 57572)
+2026-12-28 16:55:42.167 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_started:73 - VADProcessor#0: User started speaking
+2026-12-28 16:55:43.747 | DEBUG    | whisper_stt:_transcribe:600 - VS-STT decode#1 start audio=2.30s model=base.en
+2026-12-28 16:55:43.987 | DEBUG    | vad_trace:_run_analyzer:100 - VS-VADTRACE stop#1 need=9 cause={'n': 9, 'low_conf': 9, 'low_vol_only': 0, 'gap_max_ms': 44.4} trace(conf/vol)=0.99/0.97 1.00/0.97 0.98/0.97 0.97/0.97 0.94/0.96 0.72/0.96 0.33/0.95 0.12/0.94 0.06/0.93 0.03/0.91 0.02/0.88 0.02/0.86 0.04/0.84 0.03/0.82 0.04/0.80
+2026-12-28 16:55:43.988 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_stopped:81 - VADProcessor#0: User stopped speaking
+2026-12-28 16:55:44.269 | DEBUG    | whisper_stt:_transcribe:631 - VS-STT decode#1 end 522ms text_len=28 stats={'wall_ms': 522.2, 'proc_cpu_ms': 2224.5, 'thread_cpu_ms': 3.9, 'tokens': 10, 'segments': 1, 'py_threads': 5, 'min_logprob': -0.611, 'max_nospeech': 0.038, 'max_cratio': 0.78}
+2026-12-28 16:55:44.269 | DEBUG    | whisper_stt:process_frame:1002 - VS-STT spec hit#1 misses=0 skipped=0
+2026-12-28 16:55:44.270 | DEBUG    | whisper_stt:process_frame:1050 - VS-STT turn text='And so am I, fellow America!' stt_ms=282 spec_used=True prefix_jobs=0 stale_busy=0
+2026-12-28 16:55:44.270 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_start src=333 t=487521.345
+2026-12-28 16:55:44.270 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_lock src=333 t=487521.345
+2026-12-28 16:55:44.444 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_first_tok src=333 t=487521.518
+2026-12-28 16:55:44.547 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_first_clause src=333 t=487521.621
+2026-12-28 16:55:44.547 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_start src=333 t=487521.621
+2026-12-28 16:55:44.547 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=333 t=487521.621 text='Thank you!'
+2026-12-28 16:55:44.566 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_quiet frames=155 max_rms=0 strong=0 max_streak=0 t=487521.640
+2026-12-28 16:55:44.596 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_first_audio src=333 t=487521.671
+2026-12-28 16:55:44.599 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-28 16:55:44.868 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=na to_ms=27 est_ms=27 best=0.72 erl=none dt=0 blocked=0
+2026-12-28 16:55:44.907 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=44 est_ms=44 best=0.73 erl=set dt=0 blocked=0
+2026-12-28 16:55:44.927 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=44 to_ms=40 est_ms=40 best=0.66 erl=set dt=0 blocked=0
+2026-12-28 16:55:44.946 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=40 to_ms=27 est_ms=27 best=0.76 erl=set dt=0 blocked=0
+2026-12-28 16:55:44.948 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.06 max_vol=0.80 span_ms=961
+2026-12-28 16:55:44.965 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_start src=333 t=487522.039
+2026-12-28 16:55:44.965 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=333 t=487522.039 text="I'm glad you're here too."
+2026-12-28 16:55:44.967 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=32 est_ms=32 best=0.74 erl=set dt=0 blocked=0
+2026-12-28 16:55:44.987 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=32 to_ms=27 est_ms=27 best=0.75 erl=set dt=0 blocked=0
+2026-12-28 16:55:45.027 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=28 est_ms=28 best=0.81 erl=set dt=0 blocked=0
+2026-12-28 16:55:45.049 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_first_audio src=333 t=487522.123
+2026-12-28 16:55:45.069 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=28 to_ms=42 est_ms=42 best=0.62 erl=set dt=0 blocked=0
+2026-12-28 16:55:45.087 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=42 to_ms=49 est_ms=49 best=0.55 erl=set dt=0 blocked=0
+2026-12-28 16:55:45.127 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=49 to_ms=27 est_ms=27 best=0.53 erl=set dt=0 blocked=0
+2026-12-28 16:55:45.147 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=28 est_ms=28 best=0.58 erl=set dt=0 blocked=0
+2026-12-28 16:55:45.167 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=28 to_ms=27 est_ms=27 best=0.73 erl=set dt=0 blocked=0
+2026-12-28 16:55:45.187 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=37 est_ms=37 best=0.51 erl=set dt=0 blocked=0
+2026-12-28 16:55:45.208 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=28 est_ms=28 best=0.54 erl=set dt=0 blocked=0
+2026-12-28 16:55:45.227 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=28 to_ms=27 est_ms=27 best=0.73 erl=set dt=0 blocked=0
+2026-12-28 16:55:45.268 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=50 est_ms=50 best=0.50 erl=set dt=0 blocked=0
+2026-12-28 16:55:45.287 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=50 to_ms=28 est_ms=28 best=0.76 erl=set dt=0 blocked=0
+2026-12-28 16:55:45.326 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=28 to_ms=27 est_ms=27 best=0.72 erl=set dt=0 blocked=0
+2026-12-28 16:55:45.346 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_start src=333 t=487522.421
+2026-12-28 16:55:45.346 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=333 t=487522.421 text="Let's continue our conversation."
+2026-12-28 16:55:45.349 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=29 est_ms=29 best=0.62 erl=set dt=0 blocked=0
+2026-12-28 16:55:45.440 | DEBUG    | pipecat.transports.base_output:_handle_frame:922 - Bot stopped speaking based on TTSStoppedFrame
+2026-12-28 16:55:45.440 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-28 16:55:45.441 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-28 16:55:45.447 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN emit trig=dt_fast id=841 t=487522.522
+2026-12-28 16:55:45.448 | DEBUG    | vad_boost:mark_bargein:25 - VS-VADBOOST mark#1
+2026-12-28 16:55:45.456 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN tap_cut dir=down id=841 src=acoustic trig=dt_fast t=487522.530
+2026-12-28 16:55:45.456 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-28 16:55:45.457 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span frames=45 max_rms=13901 strong=3 max_streak=3 need=3 min_rms=3500 t=487522.532
+2026-12-28 16:55:45.457 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_vals -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,836,11439,13901,13292 t=487522.532
+2026-12-28 16:55:45.457 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_why corr=12,lvl=15,noerl=14 t=487522.532
+2026-12-28 16:55:45.457 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_whytail nnnnnnnnnnnnnncccclccllllllllcclcccclllll+### t=487522.532
+2026-12-28 16:55:45.608 | DEBUG    | vad_boost:_boost_log:48 - VS-VADBOOST early_start frames=4/6 n=1
+2026-12-28 16:55:45.609 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_started:73 - VADProcessor#0: User started speaking
+2026-12-28 16:55:45.648 | DEBUG    | vad_boost:_boost_log:48 - VS-VADBOOST early_start_cf baseline_would_start=1 frames_saved=2 n=1
+2026-12-28 16:55:46.887 | DEBUG    | whisper_stt:_transcribe:600 - VS-STT decode#2 start audio=2.90s model=base.en
+2026-12-28 16:55:47.307 | DEBUG    | vad_trace:_run_analyzer:100 - VS-VADTRACE stop#2 need=12 cause={'n': 12, 'low_conf': 12, 'low_vol_only': 0, 'gap_max_ms': 42.0} trace(conf/vol)=1.00/0.97 1.00/0.96 0.99/0.96 0.91/0.95 0.81/0.94 0.70/0.93 0.45/0.92 0.20/0.91 0.16/0.90 0.11/0.88 0.08/0.87 0.05/0.84 0.05/0.81 0.04/0.78 0.04/0.75 0.04/0.72 0.03/0.69 0.03/0.65
+2026-12-28 16:55:47.307 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_stopped:81 - VADProcessor#0: User stopped speaking
+2026-12-28 16:55:47.501 | DEBUG    | whisper_stt:_transcribe:631 - VS-STT decode#2 end 614ms text_len=34 stats={'wall_ms': 613.6, 'proc_cpu_ms': 2441.3, 'thread_cpu_ms': 5.5, 'tokens': 11, 'segments': 1, 'py_threads': 5, 'min_logprob': -0.424, 'max_nospeech': 0.03, 'max_cratio': 0.85}
+2026-12-28 16:55:47.501 | DEBUG    | whisper_stt:process_frame:1002 - VS-STT spec hit#2 misses=0 skipped=0
+2026-12-28 16:55:47.501 | DEBUG    | whisper_stt:process_frame:1050 - VS-STT turn text='What is the weather like in Lagos?' stt_ms=194 spec_used=True prefix_jobs=0 stale_busy=0
+2026-12-28 16:55:47.502 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_start src=1048 t=487524.576
+2026-12-28 16:55:47.502 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_lock src=1048 t=487524.576
+2026-12-28 16:55:47.591 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_first_tok src=1048 t=487524.666
+2026-12-28 16:55:47.733 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_first_clause src=1048 t=487524.807
+2026-12-28 16:55:47.733 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_start src=1048 t=487524.808
+2026-12-28 16:55:47.733 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=1048 t=487524.808 text='The weather in'
+2026-12-28 16:55:47.734 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN post_cut_pass kind=TTSStartedFrame fid=1083 src_id=1048 cut_below=841 t=487524.809
+2026-12-28 16:55:47.768 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_first_audio src=1048 t=487524.842
+2026-12-28 16:55:47.768 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_quiet frames=108 max_rms=15216 strong=43 max_streak=14 t=487524.842
+2026-12-28 16:55:47.771 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-28 16:55:48.017 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_start src=1048 t=487525.092
+2026-12-28 16:55:48.017 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=1048 t=487525.092 text='Lagos is generally warm and sunny,'
+2026-12-28 16:55:48.068 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG hold from_ms=29 to_ms=29 est_ms=216 best=0.80 erl=set dt=0 blocked=1
+2026-12-28 16:55:48.071 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=29 to_ms=199 est_ms=199 best=0.92 erl=set dt=0 blocked=1
+2026-12-28 16:55:48.073 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=199 to_ms=176 est_ms=176 best=0.79 erl=set dt=0 blocked=1
+2026-12-28 16:55:48.088 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=176 to_ms=177 est_ms=177 best=0.80 erl=set dt=0 blocked=1
+2026-12-28 16:55:48.103 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_first_audio src=1048 t=487525.177
+2026-12-28 16:55:48.109 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=177 to_ms=183 est_ms=183 best=0.68 erl=set dt=0 blocked=1
+2026-12-28 16:55:48.148 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=183 to_ms=196 est_ms=196 best=0.75 erl=set dt=0 blocked=1
+2026-12-28 16:55:48.152 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=196 to_ms=179 est_ms=179 best=0.35 erl=set dt=0 blocked=1
+2026-12-28 16:55:48.187 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=179 to_ms=193 est_ms=193 best=0.46 erl=set dt=0 blocked=1
+2026-12-28 16:55:48.212 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=193 to_ms=179 est_ms=179 best=0.35 erl=set dt=0 blocked=1
+2026-12-28 16:55:48.248 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=179 to_ms=196 est_ms=196 best=0.46 erl=set dt=0 blocked=1
+2026-12-28 16:55:48.289 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=196 to_ms=217 est_ms=217 best=0.36 erl=set dt=0 blocked=1
+2026-12-28 16:55:48.309 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=217 to_ms=200 est_ms=200 best=0.39 erl=set dt=0 blocked=1
+2026-12-28 16:55:48.328 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=200 to_ms=196 est_ms=196 best=0.37 erl=set dt=0 blocked=1
+2026-12-28 16:55:48.347 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=196 to_ms=199 est_ms=199 best=0.44 erl=set dt=0 blocked=1
+2026-12-28 16:55:48.368 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=199 to_ms=216 est_ms=216 best=0.31 erl=set dt=0 blocked=1
+2026-12-28 16:55:48.370 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=216 to_ms=182 est_ms=182 best=0.32 erl=set dt=0 blocked=1
+2026-12-28 16:55:48.387 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=182 to_ms=179 est_ms=179 best=0.38 erl=set dt=0 blocked=1
+2026-12-28 16:55:48.408 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.03 max_vol=0.65 span_ms=1101
+2026-12-28 16:55:48.448 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=179 to_ms=216 est_ms=216 best=0.43 erl=set dt=0 blocked=1
+2026-12-28 16:55:48.458 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=216 to_ms=199 est_ms=199 best=0.31 erl=set dt=0 blocked=1
+2026-12-28 16:55:48.488 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=199 to_ms=216 est_ms=216 best=0.39 erl=set dt=0 blocked=1
+2026-12-28 16:55:48.507 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=216 to_ms=199 est_ms=199 best=0.30 erl=set dt=0 blocked=1
+2026-12-28 16:55:48.547 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG hold from_ms=199 to_ms=199 est_ms=240 best=0.29 erl=set dt=0 blocked=2
+2026-12-28 16:55:48.549 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=199 to_ms=202 est_ms=202 best=0.30 erl=set dt=0 blocked=2
+2026-12-28 16:55:48.551 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=202 to_ms=184 est_ms=184 best=0.30 erl=set dt=0 blocked=2
+2026-12-28 16:55:48.587 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=184 to_ms=205 est_ms=205 best=0.30 erl=set dt=0 blocked=2
+2026-12-28 16:55:48.613 | DEBUG    | pipecat.transports.base_output:_handle_frame:922 - Bot stopped speaking based on TTSStoppedFrame
+2026-12-28 16:55:48.613 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-28 16:55:48.613 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-28 16:55:48.690 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN emit trig=dt_fast id=1615 t=487525.765
+2026-12-28 16:55:48.690 | DEBUG    | vad_boost:mark_bargein:25 - VS-VADBOOST mark#2
+2026-12-28 16:55:48.691 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN tap_cut dir=down id=1615 src=acoustic trig=dt_fast t=487525.766
+2026-12-28 16:55:48.692 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-28 16:55:48.693 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span frames=44 max_rms=7544 strong=3 max_streak=3 need=3 min_rms=3500 t=487525.768
+2026-12-28 16:55:48.694 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_vals -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,3734,5820,7544 t=487525.768
+2026-12-28 16:55:48.694 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_why corr=10,low=14,lvl=17 t=487525.768
+2026-12-28 16:55:48.694 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_whytail wwwwwwwwwwwwwwlccllclllllccclclcllllllccl### t=487525.768
+2026-12-28 16:55:48.888 | DEBUG    | vad_boost:_boost_log:48 - VS-VADBOOST early_start frames=4/6 n=2
+2026-12-28 16:55:48.889 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_started:73 - VADProcessor#0: User started speaking
+2026-12-28 16:55:48.929 | DEBUG    | vad_boost:_boost_log:48 - VS-VADBOOST early_start_cf baseline_would_start=1 frames_saved=2 n=2
+2026-12-28 16:55:50.586 | DEBUG    | whisper_stt:_transcribe:600 - VS-STT decode#3 start audio=2.34s model=base.en
+2026-12-28 16:55:50.888 | DEBUG    | vad_trace:_run_analyzer:100 - VS-VADTRACE stop#3 need=12 cause={'n': 12, 'low_conf': 12, 'low_vol_only': 0, 'gap_max_ms': 59.9} trace(conf/vol)=0.98/0.97 0.98/0.97 0.96/0.97 0.92/0.97 0.84/0.97 0.65/0.96 0.32/0.96 0.16/0.96 0.09/0.95 0.06/0.95 0.04/0.94 0.04/0.92 0.06/0.89 0.06/0.87 0.06/0.84 0.06/0.82 0.07/0.80 0.07/0.78
+2026-12-28 16:55:50.889 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_stopped:81 - VADProcessor#0: User stopped speaking
+2026-12-28 16:55:51.145 | DEBUG    | whisper_stt:_transcribe:631 - VS-STT decode#3 end 558ms text_len=28 stats={'wall_ms': 558.3, 'proc_cpu_ms': 2324.7, 'thread_cpu_ms': 4.1, 'tokens': 8, 'segments': 1, 'py_threads': 5, 'min_logprob': -0.657, 'max_nospeech': 0.2, 'max_cratio': 0.78}
+2026-12-28 16:55:51.149 | DEBUG    | whisper_stt:process_frame:1002 - VS-STT spec hit#3 misses=0 skipped=0
+2026-12-28 16:55:51.154 | DEBUG    | whisper_stt:process_frame:1050 - VS-STT turn text='And so might follow America!' stt_ms=265 spec_used=True prefix_jobs=0 stale_busy=0
+2026-12-28 16:55:51.156 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_start src=1846 t=487528.230
+2026-12-28 16:55:51.156 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_lock src=1846 t=487528.230
+2026-12-28 16:55:51.239 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_first_tok src=1846 t=487528.313
+2026-12-28 16:55:51.289 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_first_clause src=1846 t=487528.363
+2026-12-28 16:55:51.289 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_start src=1846 t=487528.364
+2026-12-28 16:55:51.289 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=1846 t=487528.364 text='America!'
+2026-12-28 16:55:51.290 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN post_cut_pass kind=TTSStartedFrame fid=1889 src_id=1846 cut_below=1615 t=487528.364
+2026-12-28 16:55:51.307 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_quiet frames=123 max_rms=13027 strong=56 max_streak=26 t=487528.382
+2026-12-28 16:55:51.321 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_first_audio src=1846 t=487528.395
+2026-12-28 16:55:51.323 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-28 16:55:51.590 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG hold from_ms=205 to_ms=205 est_ms=155 best=0.62 erl=set dt=0 blocked=3
+2026-12-28 16:55:51.592 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG hold from_ms=205 to_ms=205 est_ms=119 best=0.45 erl=set dt=0 blocked=4
+2026-12-28 16:55:51.650 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=205 to_ms=146 est_ms=146 best=0.39 erl=set dt=0 blocked=4
+2026-12-28 16:55:51.669 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=146 to_ms=137 est_ms=137 best=0.35 erl=set dt=0 blocked=4
+2026-12-28 16:55:51.671 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG hold from_ms=137 to_ms=137 est_ms=187 best=0.45 erl=set dt=0 blocked=5
+2026-12-28 16:55:51.689 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=137 to_ms=197 est_ms=197 best=0.49 erl=set dt=0 blocked=5
+2026-12-28 16:55:51.707 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=197 to_ms=187 est_ms=187 best=0.50 erl=set dt=0 blocked=5
+2026-12-28 16:55:51.727 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=187 to_ms=172 est_ms=172 best=0.51 erl=set dt=0 blocked=5
+2026-12-28 16:55:51.768 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=172 to_ms=187 est_ms=187 best=0.53 erl=set dt=0 blocked=5
+2026-12-28 16:55:51.771 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=187 to_ms=173 est_ms=173 best=0.40 erl=set dt=0 blocked=5
+2026-12-28 16:55:51.809 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=173 to_ms=191 est_ms=191 best=0.45 erl=set dt=0 blocked=5
+2026-12-28 16:55:51.812 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=191 to_ms=174 est_ms=174 best=0.47 erl=set dt=0 blocked=5
+2026-12-28 16:55:51.827 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=174 to_ms=166 est_ms=166 best=0.45 erl=set dt=0 blocked=5
+2026-12-28 16:55:51.849 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=166 to_ms=167 est_ms=167 best=0.39 erl=set dt=0 blocked=5
+2026-12-28 16:55:51.851 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.07 max_vol=0.78 span_ms=963
+2026-12-28 16:55:51.888 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=167 to_ms=166 est_ms=166 best=0.31 erl=set dt=0 blocked=5
+2026-12-28 16:55:51.927 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=166 to_ms=168 est_ms=168 best=0.26 erl=set dt=0 blocked=5
+2026-12-28 16:55:51.947 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=168 to_ms=166 est_ms=166 best=0.36 erl=set dt=0 blocked=5
+2026-12-28 16:55:51.949 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=166 to_ms=152 est_ms=152 best=0.30 erl=set dt=0 blocked=5
+2026-12-28 16:55:52.008 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=152 to_ms=187 est_ms=187 best=0.32 erl=set dt=0 blocked=5
+2026-12-28 16:55:52.027 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=187 to_ms=186 est_ms=186 best=0.34 erl=set dt=0 blocked=5
+2026-12-28 16:55:52.029 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=186 to_ms=165 est_ms=165 best=0.32 erl=set dt=0 blocked=5
+2026-12-28 16:55:52.032 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=165 to_ms=151 est_ms=151 best=0.36 erl=set dt=0 blocked=5
+2026-12-28 16:55:52.068 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=151 to_ms=167 est_ms=167 best=0.35 erl=set dt=0 blocked=5
+2026-12-28 16:55:52.087 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=167 to_ms=159 est_ms=159 best=0.38 erl=set dt=0 blocked=5
+2026-12-28 16:55:52.089 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=159 to_ms=145 est_ms=145 best=0.32 erl=set dt=0 blocked=5
+2026-12-28 16:55:52.090 | DEBUG    | pipecat.transports.base_output:_handle_frame:922 - Bot stopped speaking based on TTSStoppedFrame
+2026-12-28 16:55:52.090 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-28 16:55:52.189 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG hold from_ms=145 to_ms=145 est_ms=244 best=0.35 erl=set dt=0 blocked=6
+2026-12-28 16:55:52.195 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG hold from_ms=145 to_ms=145 est_ms=226 best=0.28 erl=set dt=0 blocked=7
+2026-12-28 16:55:52.198 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span frames=43 max_rms=305 strong=0 max_streak=0 need=3 min_rms=3500 t=487529.272
+2026-12-28 16:55:52.198 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_vals 265,287,305,242,188,264,268,255,261,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1 t=487529.273
+2026-12-28 16:55:52.198 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_why corr=2,low=4,lvl=28 t=487529.273
+2026-12-28 16:55:52.198 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_whytail +++++++++wwwwllllllcllcllllllllllllllllllll t=487529.273
+2026-12-28 16:55:52.208 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG hold from_ms=145 to_ms=145 est_ms=223 best=0.37 erl=set dt=0 blocked=8
+2026-12-28 16:55:52.247 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=145 to_ms=242 est_ms=242 best=0.38 erl=set dt=0 blocked=8
+2026-12-28 16:55:52.866 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.05 max_vol=0.58 span_ms=997
+2026-12-28 16:55:53.948 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.01 max_vol=0.13 span_ms=1042
+2026-12-28 16:55:55.008 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.00 max_vol=0.00 span_ms=1020
+2026-12-28 16:55:56.067 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.01 max_vol=0.00 span_ms=1058
+2026-12-28 16:55:57.088 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.00 max_vol=0.00 span_ms=1001
+2026-12-28 16:55:58.126 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.01 max_vol=0.00 span_ms=1037
+2026-12-28 16:55:59.207 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.00 max_vol=0.00 span_ms=1040
+2026-12-28 16:56:00.248 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.01 max_vol=0.00 span_ms=981
+2026-12-28 16:56:01.307 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.00 max_vol=0.00 span_ms=1000
+2026-12-28 16:56:02.349 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.01 max_vol=0.00 span_ms=1003
+2026-12-28 16:56:03.327 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.00 max_vol=0.00 span_ms=976
+2026-12-28 16:56:04.369 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.01 max_vol=0.00 span_ms=1001
+2026-12-28 16:56:05.448 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.00 max_vol=0.00 span_ms=1041
+2026-12-28 16:56:06.467 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.01 max_vol=0.00 span_ms=1018
+2026-12-28 16:56:07.567 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.00 max_vol=0.00 span_ms=1059
+2026-12-28 16:56:08.647 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.01 max_vol=0.00 span_ms=1078
+2026-12-28 16:56:09.466 | INFO     | pipecat.transports.websocket.server:_client_handler:303 - Client ('127.0.0.1', 57572) disconnected
+2026-12-28 16:56:09.467 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#0: Closing. Waiting for EndFrame#0(reason: None) to reach the end of the pipeline...
+2026-12-28 16:56:09.469 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN tap_cut dir=down id=3742 src=disconnect trig=None t=487546.543
+2026-12-28 16:56:09.469 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#0: EndFrame#0(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-28 16:56:09.469 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#0: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-28 16:56:09.470 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#0 is finishing...
+2026-12-28 16:56:09.471 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#0 has finished
+2026-12-28 16:56:09.471 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-2a79f5ab': finished running
+{"profile": "handoff_wifi_to_3g_8k", "wire_sr": 8000, "rt60_ms": 400.0, "echo_db": -12.0, "echo_delay_ms": 40.0, "start_net": "wifi", "handoff_net": "3g", "final_net": "3g", "seed": 36186, "dl_drops": 2, "ul_drops": 62, "t3_ul_max_drop_run_chunks": 2, "t3_ul_max_drop_run_ms": 40.0, "t3_ul_max_send_gap_ms": 79.3, "ambient": false, "ambient_bursts": 0, "turn1_stt_text": "And so am I, fellow America!", "turn1_audio_bytes": 14720, "acoustic_interrupted_count": 2, "lag_trace_by_net_ms": {"wifi": {"n": 26, "median": 29.0, "min": 27.0, "max": 29.0}, "3g": {"n": 219, "median": 242.0, "min": 29.0, "max": 242.0}}, "echo_cancel_stats": {"frames": 1333, "gated": 0, "level_gated": 85, "corr_gated": 24, "last_lag_ms": 242.0, "lag_jumps_blocked": 8}, "name": "handoff_wifi_to_3g_8k__back_to_back_3turn", "ok": true, "turn1_bleed_after_ack_bytes": 0, "bargein1_from_speech_onset_ms": 112.88, "turn2_stt_text": "What is the weather like in Lagos?", "turn2_audio_bytes": 15360, "turn2_v2v_ms": 269.16, "turn2_bleed_after_ack_bytes": 0, "bargein2_from_speech_onset_ms": 408.47, "bargein1_from_voiced_onset_ms": 52.88, "bargein2_from_voiced_onset_ms": 188.47, "voiced_onset_rms": 1000.0, "turn3_stt_text": "And so might follow America!", "turn3_audio_bytes": 12800, "turn3_v2v_ms": 163.61, "post_turn3_false_bargeins": 0, "turn3_extra_stt_texts": [], "post_turn3_echo_stt_texts": [], "lag_tracks_handoff": true, "lag_t2_reply_median_ms": 104.0, "lag_t2_reply_n": 12, "lag_tracks_handoff_reply": false, "lag_t3_reply_median_ms": 188.5, "lag_t3_reply_n": 6, "lag_tracks_handoff_t3": true, "lag_pass_criterion": "t3_reply"}
+2026-12-28 16:56:09.473 | DEBUG    | pipecat.audio.vad.silero:__init__:169 - Loading Silero VAD model...
+2026-12-28 16:56:09.504 | DEBUG    | pipecat.audio.vad.silero:__init__:194 - Loaded Silero VAD
+2026-12-28 16:56:09.505 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#2::Source -> SingleClientWebsocketServerInputTransport#1
+2026-12-28 16:56:09.505 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SingleClientWebsocketServerInputTransport#1 -> EchoCancelIn#1
+2026-12-28 16:56:09.506 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking EchoCancelIn#1 -> VADProcessor#1
+2026-12-28 16:56:09.506 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking VADProcessor#1 -> AcousticBargeIn#1
+2026-12-28 16:56:09.506 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking AcousticBargeIn#1 -> FasterWhisperSTT#1
+2026-12-28 16:56:09.506 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#1 -> LocalLLM#1
+2026-12-28 16:56:09.506 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#1 -> PiperTTS#1
+2026-12-28 16:56:09.506 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#1 -> BotSpeechTap#1
+2026-12-28 16:56:09.506 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking BotSpeechTap#1 -> SpeakStateBridge#3
+2026-12-28 16:56:09.506 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#3 -> AudioFrameOut#1
+2026-12-28 16:56:09.506 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking AudioFrameOut#1 -> SpeakStateForwarder#1
+2026-12-28 16:56:09.506 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateForwarder#1 -> SingleClientWebsocketServerOutputTransport#1
+2026-12-28 16:56:09.506 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SingleClientWebsocketServerOutputTransport#1 -> Pipeline#2::Sink
+2026-12-28 16:56:09.506 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#1::Source -> Pipeline#2
+2026-12-28 16:56:09.506 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#2 -> PipelineWorker#1::Sink
+2026-12-28 16:56:09.506 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-abf76d1b': added worker 'PipelineWorker#1'
+2026-12-28 16:56:09.507 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-abf76d1b': started running
+2026-12-28 16:56:09.507 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-abf76d1b': starting worker 'PipelineWorker#1'
+2026-12-28 16:56:09.507 | DEBUG    | pipecat.audio.vad.vad_analyzer:set_params:157 - Setting VAD params to: confidence=0.7 start_secs=0.2 stop_secs=0.3 min_volume=0.6
+2026-12-28 16:56:09.508 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#1: Starting. Waiting for StartFrame#1 to reach the end of the pipeline...
+2026-12-28 16:56:09.508 | INFO     | pipecat.transports.websocket.server:_server_task_handler:236 - Starting websocket server on 127.0.0.1:60491
+2026-12-28 16:56:09.510 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#1' ready (local)
+2026-12-28 16:56:09.510 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-abf76d1b': broadcasting registry: ['PipelineWorker#1']
+2026-12-28 16:56:09.510 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#1': activated
+2026-12-28 16:56:09.510 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#1: StartFrame#1 reached the end of the pipeline, pipeline is now ready.
+2026-12-28 16:56:09.511 | INFO     | pipecat.transports.websocket.server:_client_handler:245 - New client connection from ('127.0.0.1', 34278)
+2026-12-28 16:56:10.376 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_started:73 - VADProcessor#1: User started speaking
+2026-12-28 16:56:11.914 | DEBUG    | whisper_stt:_transcribe:600 - VS-STT decode#1 start audio=2.16s model=base.en
+2026-12-28 16:56:12.175 | DEBUG    | vad_trace:_run_analyzer:100 - VS-VADTRACE stop#1 need=9 cause={'n': 9, 'low_conf': 9, 'low_vol_only': 0, 'gap_max_ms': 64.7} trace(conf/vol)=0.96/0.97 0.96/0.97 0.92/0.97 0.91/0.97 0.88/0.96 0.74/0.96 0.40/0.96 0.22/0.95 0.13/0.94 0.09/0.93 0.05/0.90 0.04/0.87 0.06/0.85 0.06/0.83 0.07/0.81
+2026-12-28 16:56:12.175 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_stopped:81 - VADProcessor#1: User stopped speaking
+2026-12-28 16:56:12.427 | DEBUG    | whisper_stt:_transcribe:631 - VS-STT decode#1 end 513ms text_len=29 stats={'wall_ms': 513.0, 'proc_cpu_ms': 2213.5, 'thread_cpu_ms': 3.4, 'tokens': 10, 'segments': 1, 'py_threads': 5, 'min_logprob': -0.742, 'max_nospeech': 0.033, 'max_cratio': 0.78}
+2026-12-28 16:56:12.427 | DEBUG    | whisper_stt:process_frame:1002 - VS-STT spec hit#1 misses=0 skipped=0
+2026-12-28 16:56:12.428 | DEBUG    | whisper_stt:process_frame:1050 - VS-STT turn text='And so am I, fellow American!' stt_ms=252 spec_used=True prefix_jobs=0 stale_busy=0
+2026-12-28 16:56:12.428 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_start src=4061 t=487549.503
+2026-12-28 16:56:12.428 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_lock src=4061 t=487549.503
+2026-12-28 16:56:12.512 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_first_tok src=4061 t=487549.586
+2026-12-28 16:56:12.619 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_first_clause src=4061 t=487549.693
+2026-12-28 16:56:12.619 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_start src=4061 t=487549.694
+2026-12-28 16:56:12.619 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=4061 t=487549.694 text='Thank you!'
+2026-12-28 16:56:12.654 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_quiet frames=142 max_rms=0 strong=0 max_streak=0 t=487549.728
+2026-12-28 16:56:12.684 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_first_audio src=4061 t=487549.758
+2026-12-28 16:56:12.686 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-28 16:56:13.022 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_start src=4061 t=487550.097
+2026-12-28 16:56:13.022 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=4061 t=487550.097 text="I'm glad you're here too."
+2026-12-28 16:56:13.074 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_first_audio src=4061 t=487550.148
+2026-12-28 16:56:13.137 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.07 max_vol=0.81 span_ms=962
+2026-12-28 16:56:13.175 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=na to_ms=208 est_ms=208 best=0.96 erl=none dt=0 blocked=0
+2026-12-28 16:56:13.215 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=208 to_ms=212 est_ms=212 best=0.83 erl=set dt=0 blocked=0
+2026-12-28 16:56:13.217 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=212 to_ms=211 est_ms=211 best=0.51 erl=set dt=0 blocked=0
+2026-12-28 16:56:13.256 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=211 to_ms=216 est_ms=216 best=0.51 erl=set dt=0 blocked=0
+2026-12-28 16:56:13.297 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=216 to_ms=250 est_ms=250 best=0.55 erl=set dt=0 blocked=0
+2026-12-28 16:56:13.301 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=250 to_ms=235 est_ms=235 best=0.32 erl=set dt=0 blocked=0
+2026-12-28 16:56:13.337 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=235 to_ms=246 est_ms=246 best=0.43 erl=set dt=0 blocked=0
+2026-12-28 16:56:13.345 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=246 to_ms=237 est_ms=237 best=0.29 erl=set dt=0 blocked=0
+2026-12-28 16:56:13.351 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=237 to_ms=220 est_ms=220 best=0.41 erl=set dt=0 blocked=0
+2026-12-28 16:56:13.355 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=220 to_ms=209 est_ms=209 best=0.27 erl=set dt=0 blocked=0
+2026-12-28 16:56:13.375 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=209 to_ms=208 est_ms=208 best=0.29 erl=set dt=0 blocked=0
+2026-12-28 16:56:13.397 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=208 to_ms=209 est_ms=209 best=0.31 erl=set dt=0 blocked=0
+2026-12-28 16:56:13.435 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=209 to_ms=228 est_ms=228 best=0.37 erl=set dt=0 blocked=0
+2026-12-28 16:56:13.455 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=228 to_ms=230 est_ms=230 best=0.29 erl=set dt=0 blocked=0
+2026-12-28 16:56:13.495 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=230 to_ms=248 est_ms=248 best=0.38 erl=set dt=0 blocked=0
+2026-12-28 16:56:13.515 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=248 to_ms=250 est_ms=250 best=0.28 erl=set dt=0 blocked=0
+2026-12-28 16:56:13.517 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=250 to_ms=223 est_ms=223 best=0.28 erl=set dt=0 blocked=0
+2026-12-28 16:56:13.534 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=223 to_ms=220 est_ms=220 best=0.30 erl=set dt=0 blocked=0
+2026-12-28 16:56:13.536 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=220 to_ms=210 est_ms=210 best=0.40 erl=set dt=0 blocked=0
+2026-12-28 16:56:13.555 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=210 to_ms=208 est_ms=208 best=0.31 erl=set dt=0 blocked=0
+2026-12-28 16:56:13.568 | DEBUG    | pipecat.transports.base_output:_handle_frame:922 - Bot stopped speaking based on TTSStoppedFrame
+2026-12-28 16:56:13.568 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-28 16:56:13.568 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-28 16:56:13.635 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN emit trig=dt_fast id=4571 t=487550.710
+2026-12-28 16:56:13.635 | DEBUG    | vad_boost:mark_bargein:25 - VS-VADBOOST mark#3
+2026-12-28 16:56:13.636 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN tap_cut dir=down id=4571 src=acoustic trig=dt_fast t=487550.711
+2026-12-28 16:56:13.637 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-28 16:56:13.638 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span frames=50 max_rms=13811 strong=3 max_streak=3 need=3 min_rms=3500 t=487550.712
+2026-12-28 16:56:13.638 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_vals -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,11346,13099,13811 t=487550.712
+2026-12-28 16:56:13.638 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_why corr=6,lvl=15,noerl=26 t=487550.712
+2026-12-28 16:56:13.638 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_whytail nnnnnnnnnnnnnnnnnnnnnnnnnncccllclcllllllcllllll### t=487550.712
+2026-12-28 16:56:13.697 | DEBUG    | vad_boost:_boost_log:48 - VS-VADBOOST smooth_window raw=0.23 mean4=0.51 n=1
+2026-12-28 16:56:13.794 | DEBUG    | vad_boost:_boost_log:48 - VS-VADBOOST early_start frames=4/6 n=3
+2026-12-28 16:56:13.795 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_started:73 - VADProcessor#1: User started speaking
+2026-12-28 16:56:13.815 | DEBUG    | vad_boost:_boost_log:48 - VS-VADBOOST early_start_cf baseline_would_start=0 rescue short_by=1 n=1
+2026-12-28 16:56:13.894 | DEBUG    | vad_trace:_run_analyzer:112 - VS-VADTRACE recover stopping=1/12 near_miss_max=1 cause={'n': 3, 'low_conf': 1, 'low_vol_only': 0, 'gap_max_ms': 78.9} new_windows=0
+2026-12-28 16:56:14.436 | DEBUG    | vad_trace:_run_analyzer:112 - VS-VADTRACE recover stopping=1/12 near_miss_max=1 cause={'n': 3, 'low_conf': 1, 'low_vol_only': 0, 'gap_max_ms': 58.8} new_windows=0
+2026-12-28 16:56:15.122 | DEBUG    | whisper_stt:_transcribe:600 - VS-STT decode#2 start audio=2.90s model=base.en
+2026-12-28 16:56:15.555 | DEBUG    | vad_trace:_run_analyzer:100 - VS-VADTRACE stop#2 need=12 cause={'n': 12, 'low_conf': 12, 'low_vol_only': 0, 'gap_max_ms': 82.8} trace(conf/vol)=1.00/0.97 1.00/0.96 0.99/0.96 0.95/0.96 0.83/0.95 0.64/0.94 0.50/0.92 0.29/0.92 0.13/0.90 0.09/0.89 0.06/0.87 0.04/0.85 0.03/0.82 0.03/0.79 0.03/0.76 0.02/0.73 0.02/0.70 0.02/0.66
+2026-12-28 16:56:15.555 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_stopped:81 - VADProcessor#1: User stopped speaking
+2026-12-28 16:56:15.666 | DEBUG    | whisper_stt:_transcribe:631 - VS-STT decode#2 end 543ms text_len=34 stats={'wall_ms': 543.0, 'proc_cpu_ms': 2250.0, 'thread_cpu_ms': 3.5, 'tokens': 11, 'segments': 1, 'py_threads': 5, 'min_logprob': -0.359, 'max_nospeech': 0.152, 'max_cratio': 0.85}
+2026-12-28 16:56:15.666 | DEBUG    | whisper_stt:process_frame:1002 - VS-STT spec hit#2 misses=0 skipped=0
+2026-12-28 16:56:15.666 | DEBUG    | whisper_stt:process_frame:1050 - VS-STT turn text='What is the weather like in Lagos?' stt_ms=111 spec_used=True prefix_jobs=0 stale_busy=0
+2026-12-28 16:56:15.667 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_start src=4776 t=487552.741
+2026-12-28 16:56:15.667 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_lock src=4776 t=487552.741
+2026-12-28 16:56:15.767 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_first_tok src=4776 t=487552.842
+2026-12-28 16:56:15.909 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_first_clause src=4776 t=487552.984
+2026-12-28 16:56:15.910 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_start src=4776 t=487552.984
+2026-12-28 16:56:15.910 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=4776 t=487552.984 text='The weather in'
+2026-12-28 16:56:15.910 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN post_cut_pass kind=TTSStartedFrame fid=4821 src_id=4776 cut_below=4571 t=487552.985
+2026-12-28 16:56:15.913 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_quiet frames=112 max_rms=15215 strong=45 max_streak=13 t=487552.987
+2026-12-28 16:56:15.940 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_first_audio src=4776 t=487553.014
+2026-12-28 16:56:15.942 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-28 16:56:16.034 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG hold from_ms=208 to_ms=208 est_ms=27 best=0.60 erl=set dt=0 blocked=1
+2026-12-28 16:56:16.054 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=208 to_ms=12 est_ms=12 best=0.59 erl=set dt=0 blocked=1
+2026-12-28 16:56:16.074 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=12 to_ms=31 est_ms=31 best=0.91 erl=set dt=0 blocked=1
+2026-12-28 16:56:16.094 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=27 est_ms=27 best=0.74 erl=set dt=0 blocked=1
+2026-12-28 16:56:16.115 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=51 est_ms=51 best=0.71 erl=set dt=0 blocked=1
+2026-12-28 16:56:16.176 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=51 to_ms=32 est_ms=32 best=0.58 erl=set dt=0 blocked=1
+2026-12-28 16:56:16.195 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=32 to_ms=28 est_ms=28 best=0.41 erl=set dt=0 blocked=1
+2026-12-28 16:56:16.196 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_start src=4776 t=487553.270
+2026-12-28 16:56:16.196 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=4776 t=487553.270 text='Lagos is generally warm and sunny,'
+2026-12-28 16:56:16.215 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=28 to_ms=32 est_ms=32 best=0.81 erl=set dt=0 blocked=1
+2026-12-28 16:56:16.256 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=32 to_ms=33 est_ms=33 best=0.83 erl=set dt=0 blocked=1
+2026-12-28 16:56:16.275 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=33 to_ms=35 est_ms=35 best=0.51 erl=set dt=0 blocked=1
+2026-12-28 16:56:16.276 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_first_audio src=4776 t=487553.351
+2026-12-28 16:56:16.295 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=35 to_ms=33 est_ms=33 best=0.60 erl=set dt=0 blocked=1
+2026-12-28 16:56:16.314 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=33 to_ms=31 est_ms=31 best=0.76 erl=set dt=0 blocked=1
+2026-12-28 16:56:16.334 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=28 est_ms=28 best=0.52 erl=set dt=0 blocked=1
+2026-12-28 16:56:16.355 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=28 to_ms=32 est_ms=32 best=0.59 erl=set dt=0 blocked=1
+2026-12-28 16:56:16.374 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=32 to_ms=31 est_ms=31 best=0.75 erl=set dt=0 blocked=1
+2026-12-28 16:56:16.396 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=32 est_ms=32 best=0.60 erl=set dt=0 blocked=1
+2026-12-28 16:56:16.414 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=32 to_ms=35 est_ms=35 best=0.51 erl=set dt=0 blocked=1
+2026-12-28 16:56:16.455 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=35 to_ms=32 est_ms=32 best=0.81 erl=set dt=0 blocked=1
+2026-12-28 16:56:16.456 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.11 max_vol=0.66 span_ms=902
+2026-12-28 16:56:16.497 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=32 to_ms=33 est_ms=33 best=0.73 erl=set dt=0 blocked=1
+2026-12-28 16:56:16.515 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=33 to_ms=35 est_ms=35 best=0.52 erl=set dt=0 blocked=1
+2026-12-28 16:56:16.534 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=35 to_ms=31 est_ms=31 best=0.65 erl=set dt=0 blocked=1
+2026-12-28 16:56:16.576 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=36 est_ms=36 best=0.44 erl=set dt=0 blocked=1
+2026-12-28 16:56:16.594 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=36 to_ms=31 est_ms=31 best=0.79 erl=set dt=0 blocked=1
+2026-12-28 16:56:16.615 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=32 est_ms=32 best=0.52 erl=set dt=0 blocked=1
+2026-12-28 16:56:16.655 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=32 to_ms=33 est_ms=33 best=0.45 erl=set dt=0 blocked=1
+2026-12-28 16:56:16.704 | DEBUG    | pipecat.transports.base_output:_handle_frame:922 - Bot stopped speaking based on TTSStoppedFrame
+2026-12-28 16:56:16.704 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-28 16:56:16.704 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-28 16:56:16.736 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN emit trig=dt_fast id=5339 t=487553.811
+2026-12-28 16:56:16.737 | DEBUG    | vad_boost:mark_bargein:25 - VS-VADBOOST mark#4
+2026-12-28 16:56:16.737 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN tap_cut dir=down id=5339 src=acoustic trig=dt_fast t=487553.812
+2026-12-28 16:56:16.739 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-28 16:56:16.740 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span frames=42 max_rms=7528 strong=3 max_streak=3 need=3 min_rms=3500 t=487553.814
+2026-12-28 16:56:16.740 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_vals -1,-1,-1,-1,-1,-1,161,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,1104,3600,5762,7528 t=487553.814
+2026-12-28 16:56:16.740 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_why corr=19,low=6,lvl=12 t=487553.814
+2026-12-28 16:56:16.740 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_whytail wwwwww+cccccllcllcccclllcllccclcclclcc+### t=487553.814
+2026-12-28 16:56:16.896 | DEBUG    | vad_boost:_boost_log:48 - VS-VADBOOST early_start frames=4/6 n=4
+2026-12-28 16:56:16.896 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_started:73 - VADProcessor#1: User started speaking
+2026-12-28 16:56:16.936 | DEBUG    | vad_boost:_boost_log:48 - VS-VADBOOST early_start_cf baseline_would_start=1 frames_saved=2 n=3
+2026-12-28 16:56:18.635 | DEBUG    | whisper_stt:_transcribe:600 - VS-STT decode#3 start audio=2.48s model=base.en
+2026-12-28 16:56:18.975 | DEBUG    | vad_trace:_run_analyzer:100 - VS-VADTRACE stop#3 need=12 cause={'n': 12, 'low_conf': 12, 'low_vol_only': 0, 'gap_max_ms': 44.9} trace(conf/vol)=1.00/0.97 0.99/0.97 0.99/0.97 0.98/0.97 0.93/0.96 0.66/0.96 0.26/0.95 0.10/0.94 0.05/0.93 0.05/0.90 0.03/0.88 0.04/0.85 0.05/0.83 0.05/0.81 0.05/0.79 0.06/0.77 0.06/0.75 0.03/0.74
+2026-12-28 16:56:18.975 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_stopped:81 - VADProcessor#1: User stopped speaking
+2026-12-28 16:56:19.143 | DEBUG    | whisper_stt:_transcribe:631 - VS-STT decode#3 end 508ms text_len=25 stats={'wall_ms': 507.8, 'proc_cpu_ms': 2203.3, 'thread_cpu_ms': 5.3, 'tokens': 8, 'segments': 1, 'py_threads': 5, 'min_logprob': -0.89, 'max_nospeech': 0.074, 'max_cratio': 0.76}
+2026-12-28 16:56:19.144 | DEBUG    | whisper_stt:process_frame:1002 - VS-STT spec hit#3 misses=0 skipped=0
+2026-12-28 16:56:19.144 | DEBUG    | whisper_stt:process_frame:1050 - VS-STT turn text='and so my fellow America.' stt_ms=169 spec_used=True prefix_jobs=0 stale_busy=0
+2026-12-28 16:56:19.145 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_start src=5588 t=487556.219
+2026-12-28 16:56:19.145 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_lock src=5588 t=487556.219
+2026-12-28 16:56:19.242 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_first_tok src=5588 t=487556.316
+2026-12-28 16:56:19.433 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_first_clause src=5588 t=487556.508
+2026-12-28 16:56:19.434 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_start src=5588 t=487556.508
+2026-12-28 16:56:19.434 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=5588 t=487556.508 text="That's a wonderful"
+2026-12-28 16:56:19.434 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN post_cut_pass kind=TTSStartedFrame fid=5639 src_id=5588 cut_below=5339 t=487556.509
+2026-12-28 16:56:19.453 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_quiet frames=135 max_rms=13243 strong=57 max_streak=15 t=487556.527
+2026-12-28 16:56:19.474 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_first_audio src=5588 t=487556.548
+2026-12-28 16:56:19.477 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-28 16:56:19.491 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_start src=5588 t=487556.565
+2026-12-28 16:56:19.491 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=5588 t=487556.565 text='statement!'
+2026-12-28 16:56:19.519 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_first_audio src=5588 t=487556.593
+2026-12-28 16:56:19.615 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=33 to_ms=38 est_ms=38 best=0.81 erl=set dt=0 blocked=1
+2026-12-28 16:56:19.635 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=32 est_ms=32 best=0.51 erl=set dt=0 blocked=1
+2026-12-28 16:56:19.656 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=32 to_ms=36 est_ms=36 best=0.40 erl=set dt=0 blocked=1
+2026-12-28 16:56:19.675 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=36 to_ms=37 est_ms=37 best=0.67 erl=set dt=0 blocked=1
+2026-12-28 16:56:19.696 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=43 est_ms=43 best=0.44 erl=set dt=0 blocked=1
+2026-12-28 16:56:19.714 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=43 to_ms=39 est_ms=39 best=0.43 erl=set dt=0 blocked=1
+2026-12-28 16:56:19.736 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=39 to_ms=38 est_ms=38 best=0.54 erl=set dt=0 blocked=1
+2026-12-28 16:56:19.754 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=39 est_ms=39 best=0.37 erl=set dt=0 blocked=1
+2026-12-28 16:56:19.765 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_start src=5588 t=487556.839
+2026-12-28 16:56:19.765 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=5588 t=487556.839 text="Let's continue the conversation."
+2026-12-28 16:56:19.774 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=39 to_ms=37 est_ms=37 best=0.53 erl=set dt=0 blocked=1
+2026-12-28 16:56:19.831 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_first_audio src=5588 t=487556.905
+2026-12-28 16:56:19.856 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=38 est_ms=38 best=0.66 erl=set dt=0 blocked=1
+2026-12-28 16:56:19.874 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=39 est_ms=39 best=0.46 erl=set dt=0 blocked=1
+2026-12-28 16:56:19.895 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=39 to_ms=40 est_ms=40 best=0.48 erl=set dt=0 blocked=1
+2026-12-28 16:56:19.914 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=40 to_ms=37 est_ms=37 best=0.74 erl=set dt=0 blocked=1
+2026-12-28 16:56:19.937 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.04 max_vol=0.74 span_ms=963
+2026-12-28 16:56:19.976 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=38 est_ms=38 best=0.80 erl=set dt=0 blocked=1
+2026-12-28 16:56:19.994 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=33 est_ms=33 best=0.63 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.016 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=33 to_ms=35 est_ms=35 best=0.64 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.035 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=35 to_ms=37 est_ms=37 best=0.77 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.056 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=38 est_ms=38 best=0.64 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.074 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=40 est_ms=40 best=0.64 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.135 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=40 to_ms=37 est_ms=37 best=0.85 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.154 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=40 est_ms=40 best=0.62 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.174 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=40 to_ms=37 est_ms=37 best=0.71 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.195 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=41 est_ms=41 best=0.62 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.215 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=41 to_ms=38 est_ms=38 best=0.84 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.235 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=37 est_ms=37 best=0.85 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.255 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=39 est_ms=39 best=0.56 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.275 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=39 to_ms=37 est_ms=37 best=0.84 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.296 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=42 est_ms=42 best=0.54 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.315 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=42 to_ms=37 est_ms=37 best=0.85 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.336 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=38 est_ms=38 best=0.54 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.355 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=37 est_ms=37 best=0.75 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.416 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=38 est_ms=38 best=0.60 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.434 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=37 est_ms=37 best=0.57 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.456 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=38 est_ms=38 best=0.59 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.514 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=37 est_ms=37 best=0.51 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.558 | DEBUG    | pipecat.transports.base_output:_handle_frame:922 - Bot stopped speaking based on TTSStoppedFrame
+2026-12-28 16:56:20.558 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-28 16:56:20.558 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-28 16:56:20.736 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=38 est_ms=38 best=0.77 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.754 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=37 est_ms=37 best=0.55 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.776 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=35 est_ms=35 best=0.77 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.795 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=35 to_ms=36 est_ms=36 best=0.71 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.816 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=36 to_ms=38 est_ms=38 best=0.80 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.834 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=37 est_ms=37 best=0.78 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.856 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=40 est_ms=40 best=0.64 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.895 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=40 to_ms=37 est_ms=37 best=0.74 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.914 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=40 est_ms=40 best=0.69 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.936 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=40 to_ms=38 est_ms=38 best=0.76 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.937 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.04 max_vol=0.48 span_ms=960
+2026-12-28 16:56:20.976 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=40 est_ms=40 best=0.59 erl=set dt=0 blocked=1
+2026-12-28 16:56:20.995 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=40 to_ms=37 est_ms=37 best=0.76 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.055 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=38 est_ms=38 best=0.72 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.074 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=37 est_ms=37 best=0.50 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.096 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=38 est_ms=38 best=0.61 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.114 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=37 est_ms=37 best=0.67 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.136 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=38 est_ms=38 best=0.77 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.154 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=37 est_ms=37 best=0.60 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.176 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=38 est_ms=38 best=0.58 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.195 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=45 est_ms=45 best=0.67 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.198 | DEBUG    | pipecat.transports.base_output:_handle_frame:922 - Bot stopped speaking based on TTSStoppedFrame
+2026-12-28 16:56:21.198 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-28 16:56:21.198 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-28 16:56:21.214 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=45 to_ms=37 est_ms=37 best=0.68 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.416 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=38 est_ms=38 best=0.77 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.454 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=36 est_ms=36 best=0.36 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.475 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=36 to_ms=37 est_ms=37 best=0.66 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.496 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=38 est_ms=38 best=0.42 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.514 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=36 est_ms=36 best=0.27 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.536 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=36 to_ms=38 est_ms=38 best=0.71 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.595 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=37 est_ms=37 best=0.73 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.616 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=38 est_ms=38 best=0.41 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.635 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=37 est_ms=37 best=0.73 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.696 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=38 est_ms=38 best=0.40 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.756 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=41 est_ms=41 best=0.47 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.815 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=41 to_ms=34 est_ms=34 best=0.69 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.835 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=34 to_ms=37 est_ms=37 best=0.83 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.854 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=33 est_ms=33 best=0.81 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.875 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=33 to_ms=41 est_ms=41 best=0.82 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.896 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=41 to_ms=38 est_ms=38 best=0.90 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.915 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=41 est_ms=41 best=0.87 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.917 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.16 max_vol=0.45 span_ms=961
+2026-12-28 16:56:21.954 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=41 to_ms=40 est_ms=40 best=0.83 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.976 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=40 to_ms=42 est_ms=42 best=0.85 erl=set dt=0 blocked=1
+2026-12-28 16:56:21.994 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=42 to_ms=37 est_ms=37 best=0.89 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.056 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=38 est_ms=38 best=0.81 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.075 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=39 est_ms=39 best=0.80 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.096 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=39 to_ms=42 est_ms=42 best=0.78 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.114 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=42 to_ms=37 est_ms=37 best=0.87 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.135 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=38 est_ms=38 best=0.80 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.155 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=37 est_ms=37 best=0.86 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.176 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=38 est_ms=38 best=0.67 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.195 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=39 est_ms=39 best=0.70 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.235 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=39 to_ms=38 est_ms=38 best=0.68 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.275 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=37 est_ms=37 best=0.77 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.296 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=38 est_ms=38 best=0.76 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.314 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=37 est_ms=37 best=0.61 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.335 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=38 est_ms=38 best=0.76 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.394 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=39 est_ms=39 best=0.48 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.416 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=39 to_ms=41 est_ms=41 best=0.44 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.435 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=41 to_ms=40 est_ms=40 best=0.43 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.454 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=40 to_ms=39 est_ms=39 best=0.42 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.475 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=39 to_ms=37 est_ms=37 best=0.72 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.496 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=38 est_ms=38 best=0.57 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.514 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=31 est_ms=31 best=0.44 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.536 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=38 est_ms=38 best=0.72 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.554 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=31 est_ms=31 best=0.59 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.576 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=38 est_ms=38 best=0.59 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.594 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=31 est_ms=31 best=0.55 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.616 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=27 est_ms=27 best=0.48 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.656 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=38 est_ms=38 best=0.68 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.675 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=37 est_ms=37 best=0.65 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.738 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=33 est_ms=33 best=0.50 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.755 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=33 to_ms=38 est_ms=38 best=0.60 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.838 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=42 est_ms=42 best=0.44 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.854 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=42 to_ms=41 est_ms=41 best=0.53 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.897 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=41 to_ms=38 est_ms=38 best=0.59 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.916 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=37 est_ms=37 best=0.52 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.918 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.21 max_vol=0.41 span_ms=962
+2026-12-28 16:56:22.936 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=38 est_ms=38 best=0.62 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.955 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=37 est_ms=37 best=0.64 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.974 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=36 est_ms=36 best=0.64 erl=set dt=0 blocked=1
+2026-12-28 16:56:22.995 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=36 to_ms=37 est_ms=37 best=0.65 erl=set dt=0 blocked=1
+2026-12-28 16:56:23.014 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=36 est_ms=36 best=0.49 erl=set dt=0 blocked=1
+2026-12-28 16:56:23.034 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=36 to_ms=37 est_ms=37 best=0.50 erl=set dt=0 blocked=1
+2026-12-28 16:56:23.118 | DEBUG    | pipecat.transports.base_output:_handle_frame:922 - Bot stopped speaking based on TTSStoppedFrame
+2026-12-28 16:56:23.118 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-28 16:56:23.175 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span frames=186 max_rms=307 strong=0 max_streak=0 need=3 min_rms=3500 t=487560.249
+2026-12-28 16:56:23.175 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_vals 307,255,268,274,233,66,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1 t=487560.250
+2026-12-28 16:56:23.175 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_why corr=63,low=20,lvl=97 t=487560.250
+2026-12-28 16:56:23.175 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_whytail cccclllccccllllllllccllcllccllllllccclllllllllcccccclllwwwww t=487560.250
+2026-12-28 16:56:23.894 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.02 max_vol=0.50 span_ms=956
+2026-12-28 16:56:24.493 | INFO     | pipecat.transports.websocket.server:_client_handler:303 - Client ('127.0.0.1', 34278) disconnected
+2026-12-28 16:56:24.493 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#1: Closing. Waiting for EndFrame#1(reason: None) to reach the end of the pipeline...
+2026-12-28 16:56:24.495 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN tap_cut dir=down id=6754 src=disconnect trig=None t=487561.570
+2026-12-28 16:56:24.497 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#1: EndFrame#1(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-28 16:56:24.497 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#1: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-28 16:56:24.498 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#1 is finishing...
+2026-12-28 16:56:24.498 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#1 has finished
+2026-12-28 16:56:24.499 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-abf76d1b': finished running
+{"profile": "handoff_3g_to_wifi_8k", "wire_sr": 8000, "rt60_ms": 400.0, "echo_db": -12.0, "echo_delay_ms": 40.0, "start_net": "3g", "handoff_net": "wifi", "final_net": "wifi", "seed": 36187, "dl_drops": 2, "ul_drops": 16, "t3_ul_max_drop_run_chunks": 0, "t3_ul_max_drop_run_ms": 0.0, "t3_ul_max_send_gap_ms": 22.1, "ambient": false, "ambient_bursts": 0, "turn1_stt_text": "And so am I, fellow American!", "turn1_audio_bytes": 16000, "acoustic_interrupted_count": 2, "lag_trace_by_net_ms": {"3g": {"n": 25, "median": 208.0, "min": 208.0, "max": 248.0}, "wifi": {"n": 88, "median": 37.0, "min": 27.0, "max": 208.0}}, "echo_cancel_stats": {"frames": 733, "gated": 0, "level_gated": 212, "corr_gated": 88, "last_lag_ms": 37.0, "lag_jumps_blocked": 1}, "name": "handoff_3g_to_wifi_8k__back_to_back_3turn", "ok": true, "turn1_bleed_after_ack_bytes": 0, "bargein1_from_speech_onset_ms": 205.81, "turn2_stt_text": "What is the weather like in Lagos?", "turn2_audio_bytes": 13440, "turn2_v2v_ms": 275.2, "turn2_bleed_after_ack_bytes": 0, "bargein2_from_speech_onset_ms": 287.39, "bargein1_from_voiced_onset_ms": 145.81, "bargein2_from_voiced_onset_ms": 67.39, "voiced_onset_rms": 1000.0, "turn3_stt_text": "and so my fellow America.", "turn3_audio_bytes": 58880, "turn3_v2v_ms": 331.62, "post_turn3_false_bargeins": 0, "turn3_extra_stt_texts": [], "post_turn3_echo_stt_texts": [], "lag_tracks_handoff": true, "lag_t2_reply_median_ms": 33.0, "lag_t2_reply_n": 11, "lag_tracks_handoff_reply": true, "lag_t3_reply_median_ms": 38.0, "lag_t3_reply_n": 35, "lag_tracks_handoff_t3": true, "lag_pass_criterion": "t3_reply"}
+2026-12-28 16:56:24.501 | DEBUG    | pipecat.audio.vad.silero:__init__:169 - Loading Silero VAD model...
+2026-12-28 16:56:24.548 | DEBUG    | pipecat.audio.vad.silero:__init__:194 - Loaded Silero VAD
+2026-12-28 16:56:24.550 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#4::Source -> SingleClientWebsocketServerInputTransport#2
+2026-12-28 16:56:24.550 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SingleClientWebsocketServerInputTransport#2 -> EchoCancelIn#2
+2026-12-28 16:56:24.550 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking EchoCancelIn#2 -> VADProcessor#2
+2026-12-28 16:56:24.550 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking VADProcessor#2 -> AcousticBargeIn#2
+2026-12-28 16:56:24.550 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking AcousticBargeIn#2 -> FasterWhisperSTT#2
+2026-12-28 16:56:24.550 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#2 -> LocalLLM#2
+2026-12-28 16:56:24.550 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#2 -> PiperTTS#2
+2026-12-28 16:56:24.550 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#2 -> BotSpeechTap#2
+2026-12-28 16:56:24.550 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking BotSpeechTap#2 -> SpeakStateBridge#5
+2026-12-28 16:56:24.550 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#5 -> AudioFrameOut#2
+2026-12-28 16:56:24.550 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking AudioFrameOut#2 -> SpeakStateForwarder#2
+2026-12-28 16:56:24.550 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateForwarder#2 -> SingleClientWebsocketServerOutputTransport#2
+2026-12-28 16:56:24.550 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SingleClientWebsocketServerOutputTransport#2 -> Pipeline#4::Sink
+2026-12-28 16:56:24.551 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#2::Source -> Pipeline#4
+2026-12-28 16:56:24.551 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#4 -> PipelineWorker#2::Sink
+2026-12-28 16:56:24.551 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-14745d77': added worker 'PipelineWorker#2'
+2026-12-28 16:56:24.552 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-14745d77': started running
+2026-12-28 16:56:24.552 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-14745d77': starting worker 'PipelineWorker#2'
+2026-12-28 16:56:24.553 | DEBUG    | pipecat.audio.vad.vad_analyzer:set_params:157 - Setting VAD params to: confidence=0.7 start_secs=0.2 stop_secs=0.3 min_volume=0.6
+2026-12-28 16:56:24.553 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#2: Starting. Waiting for StartFrame#2 to reach the end of the pipeline...
+2026-12-28 16:56:24.554 | INFO     | pipecat.transports.websocket.server:_server_task_handler:236 - Starting websocket server on 127.0.0.1:52359
+2026-12-28 16:56:24.557 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#2' ready (local)
+2026-12-28 16:56:24.557 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-14745d77': broadcasting registry: ['PipelineWorker#2']
+2026-12-28 16:56:24.557 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#2': activated
+2026-12-28 16:56:24.557 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#2: StartFrame#2 reached the end of the pipeline, pipeline is now ready.
+2026-12-28 16:56:24.558 | INFO     | pipecat.transports.websocket.server:_client_handler:245 - New client connection from ('127.0.0.1', 57540)
+2026-12-28 16:56:25.264 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_started:73 - VADProcessor#2: User started speaking
+2026-12-28 16:56:26.962 | DEBUG    | whisper_stt:_transcribe:600 - VS-STT decode#1 start audio=2.42s model=base.en
+2026-12-28 16:56:27.043 | DEBUG    | vad_trace:_run_analyzer:100 - VS-VADTRACE stop#1 need=9 cause={'n': 9, 'low_conf': 9, 'low_vol_only': 0, 'gap_max_ms': 48.9} trace(conf/vol)=1.00/0.97 1.00/0.97 1.00/0.97 0.97/0.97 0.90/0.97 0.88/0.96 0.65/0.96 0.26/0.95 0.08/0.94 0.03/0.93 0.02/0.91 0.01/0.88 0.01/0.86 0.03/0.84 0.02/0.82
+2026-12-28 16:56:27.043 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_stopped:81 - VADProcessor#2: User stopped speaking
+2026-12-28 16:56:27.493 | DEBUG    | whisper_stt:_transcribe:631 - VS-STT decode#1 end 531ms text_len=25 stats={'wall_ms': 530.9, 'proc_cpu_ms': 2256.8, 'thread_cpu_ms': 3.5, 'tokens': 8, 'segments': 1, 'py_threads': 5, 'min_logprob': -0.665, 'max_nospeech': 0.022, 'max_cratio': 0.76}
+2026-12-28 16:56:27.493 | DEBUG    | whisper_stt:process_frame:1002 - VS-STT spec hit#1 misses=0 skipped=0
+2026-12-28 16:56:27.493 | DEBUG    | whisper_stt:process_frame:1050 - VS-STT turn text='And so my fellow America!' stt_ms=450 spec_used=True prefix_jobs=0 stale_busy=0
+2026-12-28 16:56:27.494 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_start src=7085 t=487564.569
+2026-12-28 16:56:27.494 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_lock src=7085 t=487564.569
+2026-12-28 16:56:27.587 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_first_tok src=7085 t=487564.662
+2026-12-28 16:56:27.687 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_first_clause src=7085 t=487564.762
+2026-12-28 16:56:27.688 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_start src=7085 t=487564.762
+2026-12-28 16:56:27.688 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=7085 t=487564.762 text='Thank you,'
+2026-12-28 16:56:27.703 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_quiet frames=157 max_rms=0 strong=0 max_streak=0 t=487564.777
+2026-12-28 16:56:27.714 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_first_audio src=7085 t=487564.789
+2026-12-28 16:56:27.717 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-28 16:56:27.801 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=na to_ms=19 est_ms=19 best=0.60 erl=set dt=1 blocked=0
+2026-12-28 16:56:27.822 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=19 to_ms=27 est_ms=27 best=0.82 erl=set dt=0 blocked=0
+2026-12-28 16:56:27.842 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=19 est_ms=19 best=0.85 erl=set dt=0 blocked=0
+2026-12-28 16:56:27.863 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=19 to_ms=20 est_ms=20 best=0.79 erl=set dt=0 blocked=0
+2026-12-28 16:56:27.882 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=20 to_ms=27 est_ms=27 best=0.82 erl=set dt=0 blocked=0
+2026-12-28 16:56:27.903 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=20 est_ms=20 best=0.81 erl=set dt=0 blocked=0
+2026-12-28 16:56:27.922 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=20 to_ms=23 est_ms=23 best=0.82 erl=set dt=0 blocked=0
+2026-12-28 16:56:27.963 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=23 to_ms=31 est_ms=31 best=0.65 erl=set dt=0 blocked=0
+2026-12-28 16:56:27.982 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=27 est_ms=27 best=0.70 erl=set dt=0 blocked=0
+2026-12-28 16:56:28.002 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=31 est_ms=31 best=0.64 erl=set dt=0 blocked=0
+2026-12-28 16:56:28.004 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.05 max_vol=0.82 span_ms=961
+2026-12-28 16:56:28.022 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=27 est_ms=27 best=0.74 erl=set dt=0 blocked=0
+2026-12-28 16:56:28.103 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=24 est_ms=24 best=0.69 erl=set dt=0 blocked=0
+2026-12-28 16:56:28.123 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=24 to_ms=26 est_ms=26 best=0.54 erl=set dt=0 blocked=0
+2026-12-28 16:56:28.142 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=26 to_ms=23 est_ms=23 best=0.72 erl=set dt=0 blocked=0
+2026-12-28 16:56:28.163 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_start src=7085 t=487565.237
+2026-12-28 16:56:28.163 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=7085 t=487565.237 text="it's a pleasure to hear from you."
+2026-12-28 16:56:28.183 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=23 to_ms=26 est_ms=26 best=0.54 erl=set dt=0 blocked=0
+2026-12-28 16:56:28.202 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=26 to_ms=23 est_ms=23 best=0.65 erl=set dt=0 blocked=0
+2026-12-28 16:56:28.224 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_first_audio src=7085 t=487565.299
+2026-12-28 16:56:28.245 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=23 to_ms=25 est_ms=25 best=0.72 erl=set dt=0 blocked=0
+2026-12-28 16:56:28.262 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=25 to_ms=23 est_ms=23 best=0.70 erl=set dt=0 blocked=0
+2026-12-28 16:56:28.319 | DEBUG    | pipecat.transports.base_output:_handle_frame:922 - Bot stopped speaking based on TTSStoppedFrame
+2026-12-28 16:56:28.319 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-28 16:56:28.319 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-28 16:56:28.323 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=23 to_ms=24 est_ms=24 best=0.53 erl=set dt=0 blocked=0
+2026-12-28 16:56:28.522 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=24 to_ms=23 est_ms=23 best=0.65 erl=set dt=0 blocked=0
+2026-12-28 16:56:28.642 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=23 to_ms=27 est_ms=27 best=0.44 erl=set dt=0 blocked=0
+2026-12-28 16:56:28.663 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=24 est_ms=24 best=0.59 erl=set dt=0 blocked=0
+2026-12-28 16:56:28.702 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=24 to_ms=23 est_ms=23 best=0.72 erl=set dt=0 blocked=0
+2026-12-28 16:56:28.743 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=23 to_ms=28 est_ms=28 best=0.36 erl=set dt=0 blocked=0
+2026-12-28 16:56:28.763 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=28 to_ms=23 est_ms=23 best=0.44 erl=set dt=0 blocked=0
+2026-12-28 16:56:28.783 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=23 to_ms=24 est_ms=24 best=0.48 erl=set dt=0 blocked=0
+2026-12-28 16:56:28.823 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=24 to_ms=23 est_ms=23 best=0.34 erl=set dt=0 blocked=0
+2026-12-28 16:56:28.903 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=23 to_ms=24 est_ms=24 best=0.46 erl=set dt=0 blocked=0
+2026-12-28 16:56:28.942 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=24 to_ms=23 est_ms=23 best=0.61 erl=set dt=0 blocked=0
+2026-12-28 16:56:28.963 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=23 to_ms=24 est_ms=24 best=0.59 erl=set dt=0 blocked=0
+2026-12-28 16:56:28.983 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=24 to_ms=36 est_ms=36 best=0.35 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.002 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=36 to_ms=23 est_ms=23 best=0.41 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.004 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.03 max_vol=0.66 span_ms=960
+2026-12-28 16:56:29.022 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=23 to_ms=39 est_ms=39 best=0.31 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.043 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=39 to_ms=30 est_ms=30 best=0.44 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.082 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=30 to_ms=29 est_ms=29 best=0.47 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.103 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=29 to_ms=30 est_ms=30 best=0.39 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.122 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=30 to_ms=29 est_ms=29 best=0.39 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.182 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=29 to_ms=23 est_ms=23 best=0.60 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.203 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=23 to_ms=31 est_ms=31 best=0.34 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.224 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=24 est_ms=24 best=0.59 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.262 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=24 to_ms=23 est_ms=23 best=0.48 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.282 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=23 to_ms=28 est_ms=28 best=0.50 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.402 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=28 to_ms=23 est_ms=23 best=0.80 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.423 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=23 to_ms=27 est_ms=27 best=0.52 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.443 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=23 est_ms=23 best=0.77 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.463 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=23 to_ms=30 est_ms=30 best=0.49 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.482 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=30 to_ms=23 est_ms=23 best=0.76 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.503 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=23 to_ms=24 est_ms=24 best=0.61 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.522 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=24 to_ms=27 est_ms=27 best=0.54 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.623 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=23 est_ms=23 best=0.75 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.643 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=23 to_ms=35 est_ms=35 best=0.50 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.663 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=35 to_ms=24 est_ms=24 best=0.74 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.683 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=24 to_ms=35 est_ms=35 best=0.51 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.702 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=35 to_ms=23 est_ms=23 best=0.66 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.722 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=23 to_ms=35 est_ms=35 best=0.49 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.742 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=35 to_ms=23 est_ms=23 best=0.70 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.762 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=23 to_ms=34 est_ms=34 best=0.52 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.784 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=34 to_ms=25 est_ms=25 best=0.46 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.804 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=25 to_ms=24 est_ms=24 best=0.60 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.863 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=24 to_ms=23 est_ms=23 best=0.53 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.884 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=23 to_ms=24 est_ms=24 best=0.53 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.903 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=24 to_ms=23 est_ms=23 best=0.63 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.923 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=23 to_ms=24 est_ms=24 best=0.53 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.942 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=24 to_ms=25 est_ms=25 best=0.54 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.958 | DEBUG    | pipecat.transports.base_output:_handle_frame:922 - Bot stopped speaking based on TTSStoppedFrame
+2026-12-28 16:56:29.958 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-28 16:56:29.962 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=25 to_ms=16 est_ms=16 best=0.51 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.982 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=16 to_ms=23 est_ms=23 best=0.64 erl=set dt=0 blocked=0
+2026-12-28 16:56:29.984 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.01 max_vol=0.54 span_ms=960
+2026-12-28 16:56:30.024 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span frames=116 max_rms=407 strong=0 max_streak=0 need=3 min_rms=3500 t=487567.099
+2026-12-28 16:56:30.025 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_vals -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,407,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1 t=487567.099
+2026-12-28 16:56:30.025 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_why corr=33,low=5,lvl=73,noerl=4 t=487567.099
+2026-12-28 16:56:30.025 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_whytail lcllllllllllllllcclclllcccccccccllllllllcllclllllllcclllllll t=487567.099
+2026-12-28 16:56:30.984 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.08 max_vol=0.67 span_ms=958
+2026-12-28 16:56:31.340 | INFO     | pipecat.transports.websocket.server:_client_handler:303 - Client ('127.0.0.1', 57540) disconnected
+2026-12-28 16:56:31.340 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#2: Closing. Waiting for EndFrame#2(reason: None) to reach the end of the pipeline...
+2026-12-28 16:56:31.343 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN tap_cut dir=down id=7900 src=disconnect trig=None t=487568.417
+2026-12-28 16:56:31.343 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#2: EndFrame#2(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-28 16:56:31.343 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#2: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-28 16:56:31.345 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#2 is finishing...
+2026-12-28 16:56:31.345 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#2 has finished
+2026-12-28 16:56:31.346 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-14745d77': finished running
+{"profile": "ambient_bursts_reverb_16k", "wire_sr": 16000, "rt60_ms": 400.0, "echo_db": -12.0, "echo_delay_ms": 40.0, "start_net": "wifi", "handoff_net": null, "final_net": "wifi", "seed": 36188, "dl_drops": 0, "ul_drops": 0, "t3_ul_max_drop_run_chunks": 0, "t3_ul_max_drop_run_ms": 0.0, "t3_ul_max_send_gap_ms": 0.0, "ambient": true, "ambient_bursts": 15, "turn1_stt_text": "And so my fellow America!", "turn1_audio_bytes": 72960, "acoustic_interrupted_count": 0, "lag_trace_by_net_ms": {"wifi": {"n": 35, "median": 23.0, "min": 19.0, "max": 35.0}}, "echo_cancel_stats": {"frames": 339, "gated": 0, "level_gated": 105, "corr_gated": 33, "last_lag_ms": 23.0, "lag_jumps_blocked": 0}, "name": "ambient_bursts_reverb_16k__echo_only", "ok": true, "echo_only_extra_stt_texts": []}
+2026-12-28 16:56:31.347 | DEBUG    | pipecat.audio.vad.silero:__init__:169 - Loading Silero VAD model...
+2026-12-28 16:56:31.393 | DEBUG    | pipecat.audio.vad.silero:__init__:194 - Loaded Silero VAD
+2026-12-28 16:56:31.394 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#6::Source -> SingleClientWebsocketServerInputTransport#3
+2026-12-28 16:56:31.394 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SingleClientWebsocketServerInputTransport#3 -> EchoCancelIn#3
+2026-12-28 16:56:31.395 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking EchoCancelIn#3 -> VADProcessor#3
+2026-12-28 16:56:31.395 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking VADProcessor#3 -> AcousticBargeIn#3
+2026-12-28 16:56:31.395 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking AcousticBargeIn#3 -> FasterWhisperSTT#3
+2026-12-28 16:56:31.395 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking FasterWhisperSTT#3 -> LocalLLM#3
+2026-12-28 16:56:31.395 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking LocalLLM#3 -> PiperTTS#3
+2026-12-28 16:56:31.395 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PiperTTS#3 -> BotSpeechTap#3
+2026-12-28 16:56:31.395 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking BotSpeechTap#3 -> SpeakStateBridge#7
+2026-12-28 16:56:31.395 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateBridge#7 -> AudioFrameOut#3
+2026-12-28 16:56:31.395 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking AudioFrameOut#3 -> SpeakStateForwarder#3
+2026-12-28 16:56:31.395 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SpeakStateForwarder#3 -> SingleClientWebsocketServerOutputTransport#3
+2026-12-28 16:56:31.395 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking SingleClientWebsocketServerOutputTransport#3 -> Pipeline#6::Sink
+2026-12-28 16:56:31.395 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking PipelineWorker#3::Source -> Pipeline#6
+2026-12-28 16:56:31.395 | DEBUG    | pipecat.processors.frame_processor:link:705 - Linking Pipeline#6 -> PipelineWorker#3::Sink
+2026-12-28 16:56:31.395 | DEBUG    | pipecat.workers.runner:add_workers:230 - WorkerRunner 'runner-f44487d4': added worker 'PipelineWorker#3'
+2026-12-28 16:56:31.396 | DEBUG    | pipecat.workers.runner:run:273 - WorkerRunner 'runner-f44487d4': started running
+2026-12-28 16:56:31.396 | DEBUG    | pipecat.workers.runner:_start_worker:459 - WorkerRunner 'runner-f44487d4': starting worker 'PipelineWorker#3'
+2026-12-28 16:56:31.397 | DEBUG    | pipecat.audio.vad.vad_analyzer:set_params:157 - Setting VAD params to: confidence=0.7 start_secs=0.2 stop_secs=0.3 min_volume=0.6
+2026-12-28 16:56:31.398 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1327 - PipelineWorker#3: Starting. Waiting for StartFrame#3 to reach the end of the pipeline...
+2026-12-28 16:56:31.398 | INFO     | pipecat.transports.websocket.server:_server_task_handler:236 - Starting websocket server on 127.0.0.1:32841
+2026-12-28 16:56:31.402 | DEBUG    | pipecat.registry.registry:register:132 - Worker 'PipelineWorker#3' ready (local)
+2026-12-28 16:56:31.402 | DEBUG    | pipecat.workers.runner:_send_registry:511 - WorkerRunner 'runner-f44487d4': broadcasting registry: ['PipelineWorker#3']
+2026-12-28 16:56:31.402 | DEBUG    | pipecat.workers.base_worker:_maybe_activate:1284 - Worker 'PipelineWorker#3': activated
+2026-12-28 16:56:31.402 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_start:1344 - PipelineWorker#3: StartFrame#3 reached the end of the pipeline, pipeline is now ready.
+2026-12-28 16:56:31.403 | INFO     | pipecat.transports.websocket.server:_client_handler:245 - New client connection from ('127.0.0.1', 46236)
+2026-12-28 16:56:32.108 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_started:73 - VADProcessor#3: User started speaking
+2026-12-28 16:56:33.806 | DEBUG    | whisper_stt:_transcribe:600 - VS-STT decode#1 start audio=2.42s model=base.en
+2026-12-28 16:56:33.893 | DEBUG    | vad_trace:_run_analyzer:100 - VS-VADTRACE stop#1 need=9 cause={'n': 9, 'low_conf': 9, 'low_vol_only': 0, 'gap_max_ms': 43.3} trace(conf/vol)=1.00/0.97 1.00/0.97 1.00/0.97 0.97/0.97 0.90/0.97 0.88/0.96 0.65/0.96 0.26/0.95 0.08/0.94 0.03/0.93 0.02/0.91 0.01/0.88 0.01/0.86 0.03/0.84 0.02/0.82
+2026-12-28 16:56:33.894 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_stopped:81 - VADProcessor#3: User stopped speaking
+2026-12-28 16:56:34.322 | DEBUG    | whisper_stt:_transcribe:631 - VS-STT decode#1 end 516ms text_len=25 stats={'wall_ms': 515.5, 'proc_cpu_ms': 2205.2, 'thread_cpu_ms': 3.8, 'tokens': 8, 'segments': 1, 'py_threads': 5, 'min_logprob': -0.665, 'max_nospeech': 0.022, 'max_cratio': 0.76}
+2026-12-28 16:56:34.322 | DEBUG    | whisper_stt:process_frame:1002 - VS-STT spec hit#1 misses=0 skipped=0
+2026-12-28 16:56:34.323 | DEBUG    | whisper_stt:process_frame:1050 - VS-STT turn text='And so my fellow America!' stt_ms=429 spec_used=True prefix_jobs=0 stale_busy=0
+2026-12-28 16:56:34.323 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_start src=8231 t=487571.398
+2026-12-28 16:56:34.324 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_lock src=8231 t=487571.398
+2026-12-28 16:56:34.377 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_first_tok src=8231 t=487571.451
+2026-12-28 16:56:34.472 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_first_clause src=8231 t=487571.546
+2026-12-28 16:56:34.472 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_start src=8231 t=487571.546
+2026-12-28 16:56:34.472 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=8231 t=487571.546 text='Thank you,'
+2026-12-28 16:56:34.486 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_quiet frames=154 max_rms=0 strong=0 max_streak=0 t=487571.560
+2026-12-28 16:56:34.497 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_first_audio src=8231 t=487571.572
+2026-12-28 16:56:34.499 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-28 16:56:34.607 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=na to_ms=25 est_ms=25 best=0.86 erl=none dt=0 blocked=0
+2026-12-28 16:56:34.648 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=25 to_ms=33 est_ms=33 best=0.83 erl=set dt=0 blocked=0
+2026-12-28 16:56:34.687 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=33 to_ms=29 est_ms=29 best=0.72 erl=set dt=0 blocked=0
+2026-12-28 16:56:34.707 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=29 to_ms=25 est_ms=25 best=0.74 erl=set dt=0 blocked=0
+2026-12-28 16:56:34.727 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=25 to_ms=22 est_ms=22 best=0.73 erl=set dt=0 blocked=0
+2026-12-28 16:56:34.747 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=22 to_ms=29 est_ms=29 best=0.68 erl=set dt=0 blocked=0
+2026-12-28 16:56:34.767 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=29 to_ms=22 est_ms=22 best=0.72 erl=set dt=0 blocked=0
+2026-12-28 16:56:34.787 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=22 to_ms=25 est_ms=25 best=0.73 erl=set dt=0 blocked=0
+2026-12-28 16:56:34.829 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=25 to_ms=29 est_ms=29 best=0.65 erl=set dt=0 blocked=0
+2026-12-28 16:56:34.848 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.05 max_vol=0.82 span_ms=955
+2026-12-28 16:56:34.907 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=29 to_ms=18 est_ms=18 best=0.60 erl=set dt=0 blocked=0
+2026-12-28 16:56:34.910 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_start src=8231 t=487571.984
+2026-12-28 16:56:34.910 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=8231 t=487571.984 text="it's a pleasure to hear from you."
+2026-12-28 16:56:34.947 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=18 to_ms=25 est_ms=25 best=0.75 erl=set dt=0 blocked=0
+2026-12-28 16:56:34.969 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_first_audio src=8231 t=487572.043
+2026-12-28 16:56:34.988 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=25 to_ms=23 est_ms=23 best=0.53 erl=set dt=0 blocked=0
+2026-12-28 16:56:35.007 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=23 to_ms=18 est_ms=18 best=0.57 erl=set dt=0 blocked=0
+2026-12-28 16:56:35.029 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=18 to_ms=26 est_ms=26 best=0.66 erl=set dt=0 blocked=0
+2026-12-28 16:56:35.047 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=26 to_ms=25 est_ms=25 best=0.63 erl=set dt=0 blocked=0
+2026-12-28 16:56:35.063 | DEBUG    | pipecat.transports.base_output:_handle_frame:922 - Bot stopped speaking based on TTSStoppedFrame
+2026-12-28 16:56:35.063 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-28 16:56:35.063 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-28 16:56:35.287 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=25 to_ms=26 est_ms=26 best=0.47 erl=set dt=0 blocked=0
+2026-12-28 16:56:35.348 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN emit trig=dt_fast id=8728 t=487572.422
+2026-12-28 16:56:35.348 | DEBUG    | vad_boost:mark_bargein:25 - VS-VADBOOST mark#5
+2026-12-28 16:56:35.349 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN tap_cut dir=down id=8728 src=acoustic trig=dt_fast t=487572.423
+2026-12-28 16:56:35.349 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-28 16:56:35.350 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span frames=44 max_rms=13852 strong=3 max_streak=3 need=3 min_rms=3500 t=487572.425
+2026-12-28 16:56:35.350 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_vals -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,11655,13852,12638 t=487572.425
+2026-12-28 16:56:35.350 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_why corr=11,low=1,lvl=23,noerl=6 t=487572.425
+2026-12-28 16:56:35.350 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_whytail nnnnnncccclcclllllcllclcclllllllllwllclll### t=487572.425
+2026-12-28 16:56:35.468 | DEBUG    | vad_boost:_boost_log:48 - VS-VADBOOST early_start frames=4/6 n=5
+2026-12-28 16:56:35.469 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_started:73 - VADProcessor#3: User started speaking
+2026-12-28 16:56:35.507 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG hold from_ms=26 to_ms=26 est_ms=224 best=0.26 erl=set dt=1 blocked=1
+2026-12-28 16:56:35.508 | DEBUG    | vad_boost:_boost_log:48 - VS-VADBOOST early_start_cf baseline_would_start=1 frames_saved=2 n=4
+2026-12-28 16:56:35.527 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=26 to_ms=7 est_ms=7 best=0.29 erl=set dt=0 blocked=1
+2026-12-28 16:56:35.667 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG hold from_ms=7 to_ms=7 est_ms=219 best=0.26 erl=set dt=1 blocked=2
+2026-12-28 16:56:35.727 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG hold from_ms=7 to_ms=7 est_ms=233 best=0.27 erl=set dt=1 blocked=3
+2026-12-28 16:56:36.926 | DEBUG    | whisper_stt:_transcribe:600 - VS-STT decode#2 start audio=3.04s model=base.en
+2026-12-28 16:56:37.288 | DEBUG    | vad_trace:_run_analyzer:100 - VS-VADTRACE stop#2 need=12 cause={'n': 12, 'low_conf': 12, 'low_vol_only': 0, 'gap_max_ms': 44.0} trace(conf/vol)=1.00/0.96 1.00/0.95 1.00/0.94 1.00/0.93 1.00/0.92 0.79/0.91 0.18/0.90 0.07/0.89 0.05/0.88 0.04/0.87 0.05/0.86 0.17/0.85 0.12/0.84 0.07/0.82 0.04/0.79 0.03/0.77 0.02/0.74 0.03/0.73
+2026-12-28 16:56:37.288 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_stopped:81 - VADProcessor#3: User stopped speaking
+2026-12-28 16:56:37.516 | DEBUG    | whisper_stt:_transcribe:631 - VS-STT decode#2 end 590ms text_len=34 stats={'wall_ms': 589.8, 'proc_cpu_ms': 2440.5, 'thread_cpu_ms': 5.6, 'tokens': 11, 'segments': 1, 'py_threads': 5, 'min_logprob': -0.392, 'max_nospeech': 0.008, 'max_cratio': 0.85}
+2026-12-28 16:56:37.517 | DEBUG    | whisper_stt:process_frame:1002 - VS-STT spec hit#2 misses=0 skipped=0
+2026-12-28 16:56:37.517 | DEBUG    | whisper_stt:process_frame:1050 - VS-STT turn text='What is the weather like in Lagos?' stt_ms=228 spec_used=True prefix_jobs=0 stale_busy=0
+2026-12-28 16:56:37.517 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_start src=8945 t=487574.592
+2026-12-28 16:56:37.517 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_lock src=8945 t=487574.592
+2026-12-28 16:56:37.603 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_first_tok src=8945 t=487574.678
+2026-12-28 16:56:37.757 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_first_clause src=8945 t=487574.831
+2026-12-28 16:56:37.757 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_start src=8945 t=487574.832
+2026-12-28 16:56:37.757 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=8945 t=487574.832 text='The weather in'
+2026-12-28 16:56:37.758 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN post_cut_pass kind=TTSStartedFrame fid=8996 src_id=8945 cut_below=8728 t=487574.832
+2026-12-28 16:56:37.766 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_quiet frames=120 max_rms=14508 strong=45 max_streak=14 t=487574.841
+2026-12-28 16:56:37.792 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_first_audio src=8945 t=487574.866
+2026-12-28 16:56:37.794 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-28 16:56:38.048 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=7 to_ms=31 est_ms=31 best=0.68 erl=set dt=0 blocked=3
+2026-12-28 16:56:38.049 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_start src=8945 t=487575.123
+2026-12-28 16:56:38.049 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=8945 t=487575.123 text='Lagos is generally warm and sunny,'
+2026-12-28 16:56:38.087 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=30 est_ms=30 best=0.76 erl=set dt=0 blocked=3
+2026-12-28 16:56:38.128 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=30 to_ms=25 est_ms=25 best=0.68 erl=set dt=0 blocked=3
+2026-12-28 16:56:38.133 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_first_audio src=8945 t=487575.208
+2026-12-28 16:56:38.207 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=25 to_ms=31 est_ms=31 best=0.47 erl=set dt=0 blocked=3
+2026-12-28 16:56:38.247 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=37 est_ms=37 best=0.48 erl=set dt=0 blocked=3
+2026-12-28 16:56:38.248 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.08 max_vol=0.73 span_ms=960
+2026-12-28 16:56:38.307 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=23 est_ms=23 best=0.46 erl=set dt=0 blocked=3
+2026-12-28 16:56:38.348 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=23 to_ms=35 est_ms=35 best=0.75 erl=set dt=0 blocked=3
+2026-12-28 16:56:38.368 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=35 to_ms=31 est_ms=31 best=0.63 erl=set dt=0 blocked=3
+2026-12-28 16:56:38.387 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=37 est_ms=37 best=0.46 erl=set dt=0 blocked=3
+2026-12-28 16:56:38.407 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=31 est_ms=31 best=0.83 erl=set dt=0 blocked=3
+2026-12-28 16:56:38.467 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=33 est_ms=33 best=0.45 erl=set dt=0 blocked=3
+2026-12-28 16:56:38.489 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=33 to_ms=31 est_ms=31 best=0.68 erl=set dt=0 blocked=3
+2026-12-28 16:56:38.508 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=37 est_ms=37 best=0.35 erl=set dt=0 blocked=3
+2026-12-28 16:56:38.528 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=31 est_ms=31 best=0.68 erl=set dt=0 blocked=3
+2026-12-28 16:56:38.588 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN emit trig=dt_fast id=9533 t=487575.663
+2026-12-28 16:56:38.589 | DEBUG    | vad_boost:mark_bargein:25 - VS-VADBOOST mark#6
+2026-12-28 16:56:38.589 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN tap_cut dir=down id=9533 src=acoustic trig=dt_fast t=487575.664
+2026-12-28 16:56:38.590 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-28 16:56:38.591 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span frames=42 max_rms=7860 strong=3 max_streak=3 need=3 min_rms=3500 t=487575.665
+2026-12-28 16:56:38.591 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_vals 60,61,59,56,62,59,57,59,123,402,85,56,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,3849,5852,7860 t=487575.665
+2026-12-28 16:56:38.591 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_why corr=13,low=2,lvl=12 t=487575.665
+2026-12-28 16:56:38.591 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_whytail ++++++++++++wwcccllllccllcccccclcclllll### t=487575.666
+2026-12-28 16:56:38.749 | DEBUG    | vad_boost:_boost_log:48 - VS-VADBOOST early_start frames=4/6 n=6
+2026-12-28 16:56:38.749 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_started:73 - VADProcessor#3: User started speaking
+2026-12-28 16:56:38.789 | DEBUG    | vad_boost:_boost_log:48 - VS-VADBOOST early_start_cf baseline_would_start=1 frames_saved=2 n=5
+2026-12-28 16:56:40.488 | DEBUG    | whisper_stt:_transcribe:600 - VS-STT decode#3 start audio=3.20s model=base.en
+2026-12-28 16:56:40.808 | DEBUG    | vad_trace:_run_analyzer:100 - VS-VADTRACE stop#3 need=12 cause={'n': 12, 'low_conf': 12, 'low_vol_only': 0, 'gap_max_ms': 41.1} trace(conf/vol)=0.99/0.97 0.98/0.97 0.96/0.97 0.92/0.97 0.87/0.96 0.69/0.96 0.38/0.95 0.20/0.95 0.10/0.94 0.05/0.92 0.06/0.90 0.04/0.87 0.19/0.85 0.07/0.83 0.03/0.81 0.05/0.79 0.07/0.77 0.03/0.76
+2026-12-28 16:56:40.808 | DEBUG    | pipecat.processors.audio.vad_processor:on_speech_stopped:81 - VADProcessor#3: User stopped speaking
+2026-12-28 16:56:41.110 | DEBUG    | whisper_stt:_transcribe:631 - VS-STT decode#3 end 622ms text_len=27 stats={'wall_ms': 621.6, 'proc_cpu_ms': 2533.9, 'thread_cpu_ms': 7.4, 'tokens': 8, 'segments': 1, 'py_threads': 6, 'min_logprob': -0.711, 'max_nospeech': 0.099, 'max_cratio': 0.77}
+2026-12-28 16:56:41.110 | DEBUG    | whisper_stt:process_frame:1002 - VS-STT spec hit#3 misses=0 skipped=0
+2026-12-28 16:56:41.110 | DEBUG    | whisper_stt:process_frame:1050 - VS-STT turn text='And so my fellow Americans.' stt_ms=301 spec_used=True prefix_jobs=0 stale_busy=0
+2026-12-28 16:56:41.111 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_start src=9780 t=487578.185
+2026-12-28 16:56:41.111 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_lock src=9780 t=487578.185
+2026-12-28 16:56:41.204 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_first_tok src=9780 t=487578.279
+2026-12-28 16:56:41.306 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE llm_first_clause src=9780 t=487578.381
+2026-12-28 16:56:41.306 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_start src=9780 t=487578.381
+2026-12-28 16:56:41.306 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=9780 t=487578.381 text='Thank you,'
+2026-12-28 16:56:41.307 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN post_cut_pass kind=TTSStartedFrame fid=9835 src_id=9780 cut_below=9533 t=487578.382
+2026-12-28 16:56:41.326 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_quiet frames=136 max_rms=12880 strong=57 max_streak=15 t=487578.400
+2026-12-28 16:56:41.347 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_first_audio src=9780 t=487578.422
+2026-12-28 16:56:41.354 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-28 16:56:41.487 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=27 est_ms=27 best=0.84 erl=set dt=0 blocked=3
+2026-12-28 16:56:41.509 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=31 est_ms=31 best=0.90 erl=set dt=0 blocked=3
+2026-12-28 16:56:41.528 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=27 est_ms=27 best=0.87 erl=set dt=0 blocked=3
+2026-12-28 16:56:41.548 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=39 est_ms=39 best=0.84 erl=set dt=0 blocked=3
+2026-12-28 16:56:41.567 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=39 to_ms=35 est_ms=35 best=0.83 erl=set dt=0 blocked=3
+2026-12-28 16:56:41.607 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=35 to_ms=31 est_ms=31 best=0.83 erl=set dt=0 blocked=3
+2026-12-28 16:56:41.628 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=35 est_ms=35 best=0.83 erl=set dt=0 blocked=3
+2026-12-28 16:56:41.649 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=35 to_ms=31 est_ms=31 best=0.84 erl=set dt=0 blocked=3
+2026-12-28 16:56:41.672 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=32 est_ms=32 best=0.74 erl=set dt=0 blocked=3
+2026-12-28 16:56:41.687 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=32 to_ms=31 est_ms=31 best=0.72 erl=set dt=0 blocked=3
+2026-12-28 16:56:41.748 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=39 est_ms=39 best=0.68 erl=set dt=0 blocked=3
+2026-12-28 16:56:41.767 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=39 to_ms=38 est_ms=38 best=0.67 erl=set dt=0 blocked=3
+2026-12-28 16:56:41.768 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.04 max_vol=0.76 span_ms=960
+2026-12-28 16:56:41.787 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=38 to_ms=31 est_ms=31 best=0.74 erl=set dt=0 blocked=3
+2026-12-28 16:56:41.808 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=35 est_ms=35 best=0.67 erl=set dt=0 blocked=3
+2026-12-28 16:56:41.827 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=35 to_ms=31 est_ms=31 best=0.66 erl=set dt=0 blocked=3
+2026-12-28 16:56:41.867 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=39 est_ms=39 best=0.65 erl=set dt=0 blocked=3
+2026-12-28 16:56:41.870 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_start src=9780 t=487578.945
+2026-12-28 16:56:41.870 | DEBUG    | piper_tts:_speak:197 - VS-TTS text src=9780 t=487578.945 text="it's a pleasure to speak with you."
+2026-12-28 16:56:41.876 | DEBUG    | pipecat.transports.base_output:_handle_frame:922 - Bot stopped speaking based on TTSStoppedFrame
+2026-12-28 16:56:41.876 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-28 16:56:41.887 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=39 to_ms=31 est_ms=31 best=0.73 erl=set dt=0 blocked=3
+2026-12-28 16:56:41.909 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=32 est_ms=32 best=0.66 erl=set dt=0 blocked=3
+2026-12-28 16:56:41.927 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=32 to_ms=31 est_ms=31 best=0.66 erl=set dt=0 blocked=3
+2026-12-28 16:56:41.955 | DEBUG    | loop_profile:stage_mark:108 - VS-STAGE tts_first_audio src=9780 t=487579.030
+2026-12-28 16:56:41.958 | DEBUG    | pipecat.transports.base_output:_bot_started_speaking:751 - Bot started speaking
+2026-12-28 16:56:41.970 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=33 est_ms=33 best=0.55 erl=set dt=0 blocked=3
+2026-12-28 16:56:42.007 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=33 to_ms=31 est_ms=31 best=0.60 erl=set dt=0 blocked=3
+2026-12-28 16:56:42.207 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG hold from_ms=31 to_ms=31 est_ms=128 best=0.44 erl=set dt=1 blocked=4
+2026-12-28 16:56:42.247 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=31 to_ms=27 est_ms=27 best=0.80 erl=set dt=0 blocked=4
+2026-12-28 16:56:42.289 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=33 est_ms=33 best=0.60 erl=set dt=0 blocked=4
+2026-12-28 16:56:42.328 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=33 to_ms=27 est_ms=27 best=0.62 erl=set dt=0 blocked=4
+2026-12-28 16:56:42.507 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=37 est_ms=37 best=0.35 erl=set dt=0 blocked=4
+2026-12-28 16:56:42.547 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=37 to_ms=27 est_ms=27 best=0.52 erl=set dt=0 blocked=4
+2026-12-28 16:56:42.649 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=22 est_ms=22 best=0.46 erl=set dt=0 blocked=4
+2026-12-28 16:56:42.667 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=22 to_ms=27 est_ms=27 best=0.58 erl=set dt=0 blocked=4
+2026-12-28 16:56:42.726 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=66 est_ms=66 best=0.41 erl=set dt=0 blocked=4
+2026-12-28 16:56:42.747 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG hold from_ms=66 to_ms=66 est_ms=22 best=0.49 erl=set dt=0 blocked=5
+2026-12-28 16:56:42.749 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.05 max_vol=0.64 span_ms=960
+2026-12-28 16:56:42.767 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=66 to_ms=27 est_ms=27 best=0.51 erl=set dt=0 blocked=5
+2026-12-28 16:56:42.848 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=21 est_ms=21 best=0.47 erl=set dt=0 blocked=5
+2026-12-28 16:56:42.869 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=21 to_ms=29 est_ms=29 best=0.46 erl=set dt=0 blocked=5
+2026-12-28 16:56:42.888 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=29 to_ms=27 est_ms=27 best=0.52 erl=set dt=0 blocked=5
+2026-12-28 16:56:42.908 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG hold from_ms=27 to_ms=27 est_ms=73 best=0.46 erl=set dt=0 blocked=6
+2026-12-28 16:56:42.927 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=79 est_ms=79 best=0.37 erl=none dt=0 blocked=6
+2026-12-28 16:56:42.947 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG hold from_ms=79 to_ms=79 est_ms=27 best=0.37 erl=set dt=0 blocked=7
+2026-12-28 16:56:42.967 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=79 to_ms=27 est_ms=27 best=0.37 erl=set dt=0 blocked=7
+2026-12-28 16:56:43.008 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=29 est_ms=29 best=0.43 erl=set dt=0 blocked=7
+2026-12-28 16:56:43.047 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=29 to_ms=27 est_ms=27 best=0.63 erl=set dt=0 blocked=7
+2026-12-28 16:56:43.088 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=29 est_ms=29 best=0.46 erl=set dt=0 blocked=7
+2026-12-28 16:56:43.127 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=29 to_ms=27 est_ms=27 best=0.58 erl=set dt=0 blocked=7
+2026-12-28 16:56:43.188 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=39 est_ms=39 best=0.52 erl=set dt=0 blocked=7
+2026-12-28 16:56:43.247 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=39 to_ms=27 est_ms=27 best=0.63 erl=set dt=0 blocked=7
+2026-12-28 16:56:43.308 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=39 est_ms=39 best=0.51 erl=set dt=0 blocked=7
+2026-12-28 16:56:43.326 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=39 to_ms=28 est_ms=28 best=0.53 erl=set dt=0 blocked=7
+2026-12-28 16:56:43.367 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=28 to_ms=27 est_ms=27 best=0.73 erl=set dt=0 blocked=7
+2026-12-28 16:56:43.447 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=28 est_ms=28 best=0.43 erl=set dt=0 blocked=7
+2026-12-28 16:56:43.467 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=28 to_ms=27 est_ms=27 best=0.50 erl=set dt=0 blocked=7
+2026-12-28 16:56:43.488 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=28 est_ms=28 best=0.54 erl=set dt=0 blocked=7
+2026-12-28 16:56:43.528 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=28 to_ms=27 est_ms=27 best=0.62 erl=set dt=0 blocked=7
+2026-12-28 16:56:43.567 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=28 est_ms=28 best=0.41 erl=set dt=0 blocked=7
+2026-12-28 16:56:43.607 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=28 to_ms=27 est_ms=27 best=0.56 erl=set dt=0 blocked=7
+2026-12-28 16:56:43.639 | DEBUG    | pipecat.transports.base_output:_handle_frame:922 - Bot stopped speaking based on TTSStoppedFrame
+2026-12-28 16:56:43.640 | DEBUG    | pipecat.transports.base_output:_bot_stopped_speaking:856 - Bot stopped speaking
+2026-12-28 16:56:43.648 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=27 to_ms=28 est_ms=28 best=0.53 erl=set dt=0 blocked=7
+2026-12-28 16:56:43.667 | DEBUG    | echo_cancel:_lag_trace_log:116 - VS-ECHOLAG move from_ms=28 to_ms=27 est_ms=27 best=0.59 erl=set dt=0 blocked=7
+2026-12-28 16:56:43.705 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span frames=119 max_rms=719 strong=0 max_streak=0 need=3 min_rms=3500 t=487580.780
+2026-12-28 16:56:43.706 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_vals 276,279,252,244,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,612,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,719,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,606,489,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1 t=487580.780
+2026-12-28 16:56:43.706 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_why corr=29,low=12,lvl=70 t=487580.780
+2026-12-28 16:56:43.706 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN dt_span_whytail ccclllllcclllllllllllwl++clccllllllcclllllccccllclllllwllllw t=487580.780
+2026-12-28 16:56:43.748 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.13 max_vol=0.69 span_ms=960
+2026-12-28 16:56:44.755 | DEBUG    | vad_trace:_run_analyzer:121 - VS-VADTRACE quiet windows=31 max_conf=0.03 max_vol=0.63 span_ms=967
+2026-12-28 16:56:45.006 | INFO     | pipecat.transports.websocket.server:_client_handler:303 - Client ('127.0.0.1', 46236) disconnected
+2026-12-28 16:56:45.006 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1364 - PipelineWorker#3: Closing. Waiting for EndFrame#3(reason: None) to reach the end of the pipeline...
+2026-12-28 16:56:45.008 | DEBUG    | ws_server:_bargein_log:951 - VS-BARGEIN tap_cut dir=down id=10583 src=disconnect trig=None t=487582.083
+2026-12-28 16:56:45.009 | DEBUG    | pipecat.pipeline.worker:_wait_for_pipeline_end:1373 - PipelineWorker#3: EndFrame#3(reason: None) reached the end of the pipeline, pipeline is closing.
+2026-12-28 16:56:45.009 | DEBUG    | pipecat.utils.base_object:cleanup:179 - PipelineWorker#3: waiting on event handlers to finish ['on_pipeline_finished']...
+2026-12-28 16:56:45.010 | DEBUG    | pipecat.pipeline.worker:run:927 - Pipeline worker PipelineWorker#3 is finishing...
+2026-12-28 16:56:45.010 | DEBUG    | pipecat.pipeline.worker:run:932 - Pipeline worker PipelineWorker#3 has finished
+2026-12-28 16:56:45.010 | DEBUG    | pipecat.workers.runner:run:316 - WorkerRunner 'runner-f44487d4': finished running
+{"profile": "ambient_bursts_reverb_16k", "wire_sr": 16000, "rt60_ms": 400.0, "echo_db": -12.0, "echo_delay_ms": 40.0, "start_net": "wifi", "handoff_net": null, "final_net": "wifi", "seed": 36188, "dl_drops": 0, "ul_drops": 0, "t3_ul_max_drop_run_chunks": 0, "t3_ul_max_drop_run_ms": 0.0, "t3_ul_max_send_gap_ms": 22.0, "ambient": true, "ambient_bursts": 30, "turn1_stt_text": "And so my fellow America!", "turn1_audio_bytes": 29440, "acoustic_interrupted_count": 2, "lag_trace_by_net_ms": {"wifi": {"n": 103, "median": 27.0, "min": 7.0, "max": 39.0}}, "echo_cancel_stats": {"frames": 680, "gated": 0, "level_gated": 156, "corr_gated": 53, "last_lag_ms": 27.0, "lag_jumps_blocked": 7}, "name": "ambient_bursts_reverb_16k__acoustic_bargein", "ok": true, "turn1_bleed_after_ack_bytes": 0, "bargein1_from_speech_onset_ms": 106.03, "turn2_stt_text": "What is the weather like in Lagos?", "turn2_audio_bytes": 26880, "turn2_v2v_ms": 276.64, "turn2_bleed_after_ack_bytes": 0, "bargein2_from_speech_onset_ms": 286.68, "bargein1_from_voiced_onset_ms": 46.03, "bargein2_from_voiced_onset_ms": 66.68, "voiced_onset_rms": 1000.0, "turn3_stt_text": "And so my fellow Americans.", "turn3_audio_bytes": 72960, "turn3_v2v_ms": 243.18, "post_turn3_false_bargeins": 0, "turn3_extra_stt_texts": [], "post_turn3_echo_stt_texts": [], "lag_tracks_handoff": null, "lag_t2_reply_median_ms": null, "lag_t2_reply_n": 0, "lag_tracks_handoff_reply": null, "lag_t3_reply_median_ms": 29.0, "lag_t3_reply_n": 21, "lag_tracks_handoff_t3": null, "lag_pass_criterion": null}
+WROTE /tmp/c933_A_rmv_r3.json
+ALL_OK=True (4/4) preload_ms=1403.7
+  handoff_wifi_to_3g_8k__back_to_back_3turn: ok=True b1=112.88ms t2_v2v=269.16ms t2_stt='What is the weather like in Lagos?' b2=408.47ms t3_v2v=163.61ms t3_stt='And so might follow America!' bleed=0/0B post_t3_false=0 inter=2 drops=dl:2/ul:62 lag_by_net={'wifi': {'n': 26, 'median': 29.0, 'min': 27.0, 'max': 29.0}, '3g': {'n': 219, 'median': 242.0, 'min': 29.0, 'max': 242.0}} ec={'frames': 1333, 'gated': 0, 'level_gated': 85, 'corr_gated': 24, 'last_lag_ms': 242.0, 'lag_jumps_blocked': 8}
+  handoff_3g_to_wifi_8k__back_to_back_3turn: ok=True b1=205.81ms t2_v2v=275.2ms t2_stt='What is the weather like in Lagos?' b2=287.39ms t3_v2v=331.62ms t3_stt='and so my fellow America.' bleed=0/0B post_t3_false=0 inter=2 drops=dl:2/ul:16 lag_by_net={'3g': {'n': 25, 'median': 208.0, 'min': 208.0, 'max': 248.0}, 'wifi': {'n': 88, 'median': 37.0, 'min': 27.0, 'max': 208.0}} ec={'frames': 733, 'gated': 0, 'level_gated': 212, 'corr_gated': 88, 'last_lag_ms': 37.0, 'lag_jumps_blocked': 1}
+  ambient_bursts_reverb_16k__echo_only: ok=True inter=0 extra_stt=[] ambient_bursts=15 ec={'frames': 339, 'gated': 0, 'level_gated': 105, 'corr_gated': 33, 'last_lag_ms': 23.0, 'lag_jumps_blocked': 0}
+  ambient_bursts_reverb_16k__acoustic_bargein: ok=True b1=106.03ms t2_v2v=276.64ms t2_stt='What is the weather like in Lagos?' b2=286.68ms t3_v2v=243.18ms t3_stt='And so my fellow Americans.' bleed=0/0B post_t3_false=0 inter=2 drops=dl:0/ul:0 lag_by_net={'wifi': {'n': 103, 'median': 27.0, 'min': 7.0, 'max': 39.0}} ec={'frames': 680, 'gated': 0, 'level_gated': 156, 'corr_gated': 53, 'last_lag_ms': 27.0, 'lag_jumps_blocked': 7}
