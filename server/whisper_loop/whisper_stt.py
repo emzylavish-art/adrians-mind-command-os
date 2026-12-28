@@ -451,7 +451,13 @@ class FasterWhisperSTT(FrameProcessor):
         # turns at VAD-stop->first-audio p50 1493 vs off 1113: the retired spec thread keeps the CPU
         # while the full tail decodes. Promoting keeps that work as a committed prefix instead.
         self.spec_promote_speconly = setting("VS_WHISPER_SPEC_PROMOTE_SPECONLY").strip() == "1"
-        self.spec_turn_stale_busy = 0  # turns that started their tail decode with a stale spec thread busy
+        self.spec_turn_stale_busy = 0
+        # Cycle 927: c926 logs showed every spec miss was a turn-end rejection, not resumed speech: one
+        # 20 ms window >= silence_rms in the post-spec remainder (reverb/ambient) discarded a spec job that
+        # covered the same words, and the full tail decode then ran beside it. Opt-in: require this many ms
+        # of consecutive above-threshold 20 ms windows before the remainder counts as speech (0 = c921).
+        _tv = setting("VS_WHISPER_SPEC_TAIL_MIN_VOICED_MS").strip()
+        self.spec_tail_min_voiced_ms = float(_tv) if _tv.isascii() and _tv.isdigit() and int(_tv) <= 1000 else 0.0  # turns that started their tail decode with a stale spec thread busy
         self._skip_noted = False
         self._stale: list[asyncio.Task] = []  # stale spec jobs whose thread may still be busy
         # Hallucination guard (opt-in via env vars or constructor args): drop Whisper segments
@@ -674,12 +680,21 @@ class FasterWhisperSTT(FrameProcessor):
         cut = max(0, i - preroll_frames * f) * 2
         return pcm[cut:] if cut > 0 else pcm
 
-    def _has_speech(self, pcm: bytes) -> bool:
+    def _has_speech(self, pcm: bytes, min_run_ms: float = 0.0) -> bool:
         x = _pcm16_f32(pcm)
         if len(x) == 0:
             return False
         f = max(1, self._rate * 20 // 1000)
-        return any(np.sqrt((x[i:i + f] ** 2).mean()) >= self.silence_rms for i in range(0, len(x) - f + 1, f))
+        need = max(1, int(min_run_ms // 20)) if min_run_ms > 0 else 1
+        run = 0
+        for i in range(0, len(x) - f + 1, f):
+            if np.sqrt((x[i:i + f] ** 2).mean()) >= self.silence_rms:
+                run += 1
+                if run >= need:
+                    return True
+            else:
+                run = 0
+        return False
 
     def _track_pause(self, pcm: bytes) -> None:
         x = _pcm16_f32(pcm)
@@ -702,7 +717,7 @@ class FasterWhisperSTT(FrameProcessor):
                         self._voiced_ms = 0.0
                 else:
                     self.spec_misses += 1  # speech resumed: the speculative result is stale
-                    self._retire(self._spec[2])
+                    self._retire(self._spec[2], "resumed")
                 self._spec = None
             self._voiced = True
             self._voiced_ms += ms
@@ -733,7 +748,9 @@ class FasterWhisperSTT(FrameProcessor):
         if self.prefix:  # spec-only mode never makes pause (prefix) commits
             self._maybe_commit()
 
-    def _retire(self, job: asyncio.Task) -> None:
+    def _retire(self, job: asyncio.Task, why: str = "") -> None:
+        if why:
+            logger.debug(f"VS-STT spec retire why={why} busy={not job.done()}")
         """Drop a stale spec job: its result is ignored (and any error swallowed). The worker
         thread cannot be interrupted, so it is tracked until done to gate new launches."""
         self._stale = [t for t in self._stale if not t.done()]
@@ -795,7 +812,7 @@ class FasterWhisperSTT(FrameProcessor):
         if self._spec is not None:
             s0, s1, job = self._spec
             if s0 < drop:
-                self._retire(job)
+                self._retire(job, "cap_buffer")
                 self._spec = None
             else:
                 self._spec = (s0 - drop, max(s0 - drop, s1 - drop), job)
@@ -818,7 +835,7 @@ class FasterWhisperSTT(FrameProcessor):
             self._turn_gen += 1
             if self._spec is not None or self._jobs or self._commit > 0:
                 if self._spec is not None:
-                    self._retire(self._spec[2])
+                    self._retire(self._spec[2], f"user_started:{type(frame).__name__}")
                     self._spec = None
                 for job in self._jobs:
                     self._retire(job)
@@ -913,9 +930,10 @@ class FasterWhisperSTT(FrameProcessor):
                 t0 = time.perf_counter()
                 tail = bytes(self._buf[self._commit:])
                 spec = self._spec if (self._spec is not None and self._spec[0] == self._commit
-                                      and not self._has_speech(bytes(self._buf[self._spec[1]:]))) else None
+                                      and not self._has_speech(bytes(self._buf[self._spec[1]:]),
+                                                                self.spec_tail_min_voiced_ms)) else None
                 if self._spec is not None and spec is None:
-                    self._retire(self._spec[2])
+                    self._retire(self._spec[2], "turn_end_remainder" if self._spec[0] == self._commit else "turn_end_range")
                 self._spec = None
                 jobs, self._jobs = self._jobs, []
                 self._stale = [t_ for t_ in self._stale if not t_.done()]

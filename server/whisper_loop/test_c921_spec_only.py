@@ -96,3 +96,21 @@ def test_c926_spec_only_default_still_misses(monkeypatch):
     stt = whisper_stt.FasterWhisperSTT.__new__(whisper_stt.FasterWhisperSTT)
     stt.__init__()
     assert stt.spec_promote_speconly is False and stt.spec_turn_stale_busy == 0
+
+
+def test_c927_spec_tail_min_voiced(monkeypatch):
+    """Cycle 927: an isolated 20 ms blip after the spec range no longer discards the spec when
+    VS_WHISPER_SPEC_TAIL_MIN_VOICED_MS=60; a 100 ms run still counts as speech. Default unchanged."""
+    monkeypatch.setenv("VS_WHISPER_SPEC_TAIL_MIN_VOICED_MS", "60")
+    stt = whisper_stt.FasterWhisperSTT.__new__(whisper_stt.FasterWhisperSTT)
+    stt.__init__()
+    stt._rate = 16000
+    assert stt.spec_tail_min_voiced_ms == 60.0
+    blip = _pcm(100, 0) + _pcm(20, 8000) + _pcm(100, 0)
+    assert stt._has_speech(blip) is True                       # c921 rule: any window
+    assert stt._has_speech(blip, stt.spec_tail_min_voiced_ms) is False
+    assert stt._has_speech(_pcm(100, 0) + _pcm(100, 8000), 60.0) is True
+    monkeypatch.delenv("VS_WHISPER_SPEC_TAIL_MIN_VOICED_MS")
+    stt2 = whisper_stt.FasterWhisperSTT.__new__(whisper_stt.FasterWhisperSTT)
+    stt2.__init__()
+    assert stt2.spec_tail_min_voiced_ms == 0.0

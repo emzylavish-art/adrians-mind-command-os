@@ -8138,3 +8138,9 @@ Simulated room echo and 4G network, real CPU models, base.en, hands-free default
 - 4-lane fresh seeds: spec p50 697 p90 1254 vs prom p50 743 p90 1385 (VAD-stop->first-audio); 24/24 both, 0 splits; WER slightly worse with prom.
 - All 7 spec misses had a busy stale spec thread; promotion removed it but misses stayed ~1340 ms and rose to 10 -> the cost is the skipped final spec launch (stale gate), not the contention. Next: retry the gated launch when the stale thread finishes.
 - Summary: docs/voice/probe-runs/cycle926_summary.txt.
+
+### Cycle 927 (spec misses come from "resumed" retires on trailing-silence noise)
+- Opt-in VS_WHISPER_SPEC_TAIL_MIN_VOICED_MS + spec retire-reason logging (+1 test). 4-lane A/B (fresh seeds 30010+/30610+): misses 11 vs 13, no improvement -> not promoted.
+- Diagnostic run: both misses were why=resumed busy=True: an above-threshold chunk in the trailing silence retires the spec, silence counter resets, VAD stops before relaunch -> full tail decode beside the stale thread.
+- Next: defer the resumed-retire until N ms of consecutive voiced chunks and reuse the spec if silence returns.
+- Summary: docs/voice/probe-runs/cycle927_summary.txt.
