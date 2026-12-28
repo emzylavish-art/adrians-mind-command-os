@@ -1,0 +1,267 @@
+{
+ "rescued_runs_of_4": {
+  "raw>=thr (baseline)": 0,
+  "raw>=thr or mean4>=0.50": 1,
+  "raw>=thr or mean4>=0.45": 1,
+  "raw>=0.40": 1,
+  "4of6>=thr": 0,
+  "window2.5s (0.55 on all)": 1,
+  "need4 raw>=thr": 1,
+  "need4 raw>=thr or mean4>=0.50": 3,
+  "need4 + 0.55 on all + mean4>=0.50": 3
+ },
+ "runs": {
+  "cycle852_laneD_r5.out": {
+   "sequences": [
+    {
+     "thr": 0.55,
+     "need": 6,
+     "seq": [
+      0.41,
+      0.74,
+      0.71,
+      0.75,
+      0.64,
+      0.37
+     ]
+    },
+    {
+     "thr": 0.7,
+     "need": 6,
+     "seq": [
+      0.47,
+      0.49,
+      0.67,
+      0.49
+     ]
+    },
+    {
+     "thr": 0.7,
+     "need": 6,
+     "seq": [
+      0.51,
+      0.93,
+      0.92,
+      0.95,
+      0.89,
+      0.84,
+      0.66
+     ]
+    }
+   ],
+   "raw>=thr (baseline)": [
+    false,
+    false,
+    false
+   ],
+   "raw>=thr or mean4>=0.50": [
+    false,
+    false,
+    true
+   ],
+   "raw>=thr or mean4>=0.45": [
+    false,
+    false,
+    true
+   ],
+   "raw>=0.40": [
+    false,
+    false,
+    true
+   ],
+   "4of6>=thr": [
+    false,
+    false,
+    false
+   ],
+   "window2.5s (0.55 on all)": [
+    false,
+    false,
+    true
+   ],
+   "need4 raw>=thr": [
+    true,
+    false,
+    true
+   ],
+   "need4 raw>=thr or mean4>=0.50": [
+    true,
+    false,
+    true
+   ],
+   "need4 + 0.55 on all + mean4>=0.50": [
+    true,
+    false,
+    true
+   ]
+  },
+  "cycle862_laneC_r11.out": {
+   "sequences": [
+    {
+     "thr": 0.55,
+     "need": 6,
+     "seq": [
+      0.52,
+      0.56,
+      0.58,
+      0.4,
+      0.3
+     ]
+    }
+   ],
+   "raw>=thr (baseline)": [
+    false
+   ],
+   "raw>=thr or mean4>=0.50": [
+    false
+   ],
+   "raw>=thr or mean4>=0.45": [
+    false
+   ],
+   "raw>=0.40": [
+    false
+   ],
+   "4of6>=thr": [
+    false
+   ],
+   "window2.5s (0.55 on all)": [
+    false
+   ],
+   "need4 raw>=thr": [
+    false
+   ],
+   "need4 raw>=thr or mean4>=0.50": [
+    false
+   ],
+   "need4 + 0.55 on all + mean4>=0.50": [
+    false
+   ]
+  },
+  "cycle866_laneC_r6.out": {
+   "sequences": [
+    {
+     "thr": 0.55,
+     "need": 6,
+     "seq": [
+      0.36,
+      0.61,
+      0.58,
+      0.52,
+      0.55,
+      0.4
+     ]
+    },
+    {
+     "thr": 0.55,
+     "need": 6,
+     "seq": [
+      0.23,
+      0.19,
+      0.63,
+      0.3
+     ]
+    }
+   ],
+   "raw>=thr (baseline)": [
+    false,
+    false
+   ],
+   "raw>=thr or mean4>=0.50": [
+    false,
+    false
+   ],
+   "raw>=thr or mean4>=0.45": [
+    false,
+    false
+   ],
+   "raw>=0.40": [
+    false,
+    false
+   ],
+   "4of6>=thr": [
+    false,
+    false
+   ],
+   "window2.5s (0.55 on all)": [
+    false,
+    false
+   ],
+   "need4 raw>=thr": [
+    false,
+    false
+   ],
+   "need4 raw>=thr or mean4>=0.50": [
+    true,
+    false
+   ],
+   "need4 + 0.55 on all + mean4>=0.50": [
+    true,
+    false
+   ]
+  },
+  "cycle875_laneA_r10.out": {
+   "sequences": [
+    {
+     "thr": 0.55,
+     "need": 6,
+     "seq": [
+      0.36,
+      0.79,
+      0.64,
+      0.46,
+      0.43,
+      0.21,
+      0.73,
+      0.29
+     ]
+    },
+    {
+     "thr": 0.7,
+     "need": 6,
+     "seq": [
+      0.49,
+      0.63,
+      0.56,
+      0.58
+     ]
+    }
+   ],
+   "raw>=thr (baseline)": [
+    false,
+    false
+   ],
+   "raw>=thr or mean4>=0.50": [
+    false,
+    false
+   ],
+   "raw>=thr or mean4>=0.45": [
+    false,
+    false
+   ],
+   "raw>=0.40": [
+    false,
+    false
+   ],
+   "4of6>=thr": [
+    false,
+    false
+   ],
+   "window2.5s (0.55 on all)": [
+    false,
+    false
+   ],
+   "need4 raw>=thr": [
+    false,
+    false
+   ],
+   "need4 raw>=thr or mean4>=0.50": [
+    true,
+    false
+   ],
+   "need4 + 0.55 on all + mean4>=0.50": [
+    true,
+    false
+   ]
+  }
+ }
+}
