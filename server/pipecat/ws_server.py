@@ -1087,11 +1087,13 @@ class AcousticBargeIn(FrameProcessor):
         self._dt_onset_grace_used = False
 
     def _hold_echo_turn(self) -> bool:
-        """cycle 871: opt-in; True means the held VAD start is swallowed and its stop will be too."""
-        if not self.drop_echo_turn:
-            return False
-        self._echo_turn_open = True
-        return True
+        """cycle 871/874: opt-in; arm the echo-turn flag for this held segment. Always returns False: the held VAD
+        start still flows (as before) so FasterWhisperSTT stays in sync with its buffer; the matching stop is tagged
+        metadata vs_echo_turn=True and the STT discards the segment instead of transcribing it (cycle 874: swallowing
+        the frames left the echo audio in the STT's rolling pre-roll, where it could leak into the next real turn)."""
+        if self.drop_echo_turn:
+            self._echo_turn_open = True
+        return False
 
     def _make_acoustic_interruption(self) -> InterruptionFrame:
         inter = InterruptionFrame()
@@ -1118,6 +1120,8 @@ class AcousticBargeIn(FrameProcessor):
             self._echo_turn_open = False
             self.echo_turns_dropped += 1
             _bargein_log(f"echo_turn_dropped n={self.echo_turns_dropped}")
+            frame.metadata["vs_echo_turn"] = True
+            await self.push_frame(frame, direction)
             return
         if direction == FrameDirection.DOWNSTREAM and self.monitor.speaking:
             if self.dt_trace is not None and self._dt_quiet[0] > 0:  # cycle 849: near-end energy seen while not speaking

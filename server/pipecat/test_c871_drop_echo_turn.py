@@ -51,7 +51,9 @@ def test_cycle871_drops_held_segment(monkeypatch):
         mon, bi, pushed = _setup(monkeypatch, "1")
         await _segment(bi)
         assert bi.vad_empty_dt_suppressed == 1 and bi.echo_turns_dropped == 1 and bi.bargeins == 0
-        assert _vad_names(pushed) == [] and mon.speaking is True
+        # cycle 874: frames flow; the stop is tagged so the STT discards the segment
+        assert _vad_names(pushed) == ["VADUserStartedSpeakingFrame", "VADUserStoppedSpeakingFrame"] and mon.speaking is True
+        assert pushed[-1].metadata.get("vs_echo_turn") is True
 
     asyncio.run(_run())
 
@@ -67,7 +69,8 @@ def test_cycle871_next_real_segment_passes(monkeypatch):
         await bi.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
         await bi.process_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
         assert bi.echo_turns_dropped == 1
-        assert _vad_names(pushed) == ["VADUserStartedSpeakingFrame", "VADUserStoppedSpeakingFrame"]
+        assert _vad_names(pushed)[-2:] == ["VADUserStartedSpeakingFrame", "VADUserStoppedSpeakingFrame"]
+        assert not pushed[-1].metadata.get("vs_echo_turn")
 
     asyncio.run(_run())
 

@@ -878,6 +878,20 @@ class FasterWhisperSTT(FrameProcessor):
         if isinstance(frame, (VADUserStoppedSpeakingFrame, UserStoppedSpeakingFrame)):
             self._vad_seen = True
             self._in_speech = False
+            if isinstance(meta, Mapping) and meta.get("vs_echo_turn") is True:
+                # cycle 874: AcousticBargeIn held this segment as echo (VS_ACOUSTIC_DROP_ECHO_TURN); discard it whole.
+                if self._spec is not None:
+                    self._retire(self._spec[2])
+                    self._spec = None
+                for job in self._jobs:
+                    self._retire(job)
+                self._jobs = []
+                self._buf.clear()
+                self._commit, self._silent_ms, self._voiced, self._voiced_ms = 0, 0.0, False, 0.0
+                self.echo_turns_discarded = getattr(self, "echo_turns_discarded", 0) + 1
+                logger.debug(f"VS-STT echo turn discarded n={self.echo_turns_discarded}")
+                await self.push_frame(frame, direction)
+                return
             if self._buf or self._jobs or self._spec is not None:
                 gen = self._turn_gen
                 t0 = time.perf_counter()
