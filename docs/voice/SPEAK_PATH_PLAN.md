@@ -7988,3 +7988,17 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
   - The start died on a window that was 100% uplink zero fill (conf 0.16), one frame short. That is the first direct evidence that 3g uplink drops abort VAD starts. The run still passed because a later start succeeded.
 - Next: replay a drop-aware start rule (a window with zf >= 0.5 neither counts nor resets a STARTING run), with confidences and zf both captured. Check it against stored echo and lost-Turn-3 traces, and collect more zf-tagged aborts from a 48-run batch.
 
+
+### Cycle 907: 48-run batch with zf-tagged start_aborts (c900 seeds, defaults, opt-in off)
+- Batch result: 47/48 ok. v2v p50 312 / p90 420 / max 575 ms. Barge-in p50 365 / max 427. 0 false barge-ins.
+  - c900 on the same seeds: 47/48, v2v 304/367/459. This batch's lost-Turn-3 run is B r9, where c900's was C r12, so which run fails moves with timing.
+- 19 start_aborts in 10 runs. Only 5 have a dip window with zf >= 0.5, and all 5 are at conf_thr 0.70 (outside the post-barge-in window, in runs that passed).
+  - Every boosted-window (0.55) abort has zf = 0, including all 6 in the lost-Turn-3 run B r9.
+  - So the c904-c906 hunch that uplink zero fill causes lost Turn 3 is not supported. A drop-aware start rule would not have rescued B r9. Data: docs/voice/probe-runs/cycle907_zf_aborts.json, scripts/voice/c907_zf_aborts.py.
+- B r9 timeline (Lagos): mark#2 at 09:28:44.591. The Turn-3 speech reaches the VAD about 0.8 s later.
+  - At 45.610, start_grace (default since c860) keeps a 3/4 start. The next two windows are 0.32 and 0.32, and two dips in a row kill it.
+  - After the 1.5 s boost window closes (about 46.09), the threshold goes back to 0.70, and conf of 0.68/0.68/0.70/0.61 keeps missing (aborts #5 and #6).
+  - The window gap max was 161 ms (wall-clock starvation, not zero fill).
+- Reading: the late Turn-3 onset plus the 1.5 s window is what binds. The c852 note already proposed a 2.5 s window.
+- Next: paired 48-run batch with VS_VAD_BOOST_MS=2500 on these seeds, watching false barge-ins during the Turn-3 reply.
+
