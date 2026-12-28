@@ -1,0 +1,10 @@
+spec ok 12/12 v2v p50 313.0 p90 456.0 over1s 0 n 18 t2WER 0.032 exact 7/9 t3WER 0.244 falseBI 0 spec_hits 24 fails []
+rmv ok 16/16 v2v p50 317.0 p90 390.0 over1s 0 n 24 t2WER 0.083 exact 10/12 t3WER 0.233 falseBI 0 spec_hits 40 fails []
+spec: n_stt=30 n_audio=30 spec_hits=24 | VADstop->STT p50 358 p90 990 | STT->firstAudio p50 296 p90 386 | VADstop->firstAudio p50 692 p90 1200 max 1472 over1s 6
+rmv: n_stt=30 n_audio=30 spec_hits=30 | VADstop->STT p50 314 p90 454 | STT->firstAudio p50 305 p90 388 | VADstop->firstAudio p50 620 p90 776 max 896 over1s 0
+rmv_repro: n_stt=20 n_audio=20 spec_hits=20 | VADstop->STT p50 234 p90 525 | STT->firstAudio p50 299 p90 361 | VADstop->firstAudio p50 528 p90 788 max 848 over1s 0
+spec (lanes A/B only) why=resumed retires: 6
+rmv (lanes A/B only) why=resumed retires: 0
+repro seed 31176 (off 31020, rmv, quiet box load 0.92): 4/4 ok, b1=105.94ms, t2 v2v 297.65 t3 364.14 -> c928 b1=None not reproduced
+paired A/B only: spec ok 12/12 v2v p50 313.0 p90 456.0 over1s 0 n 18 t2WER 0.032 exact 7/9 t3WER 0.244 falseBI 0 spec_hits 24 fails []
+paired A/B only: rmv ok 12/12 v2v p50 310.0 p90 402.0 over1s 0 n 18 t2WER 0.079 exact 8/9 t3WER 0.178 falseBI 0 spec_hits 50 fails []
