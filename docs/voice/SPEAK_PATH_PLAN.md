@@ -8024,3 +8024,13 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
 - This is one batch on the c900-family seeds. The stop condition is met here, but this is not yet enough to change a default.
 - Next: confirm on fresh seeds (lane offsets shifted) with 2.5 s. If clean, propose VS_VAD_BOOST_MS default 2500.
 
+
+### Cycle 909: fresh-seed confirmation, and the 2.5 s window becomes a hands-free default
+- 48 runs on fresh seeds (lane offsets 1700/1720/1740/1760, not used before) with VS_VAD_BOOST_MS=2500 (scripts/voice/run_cycle909.sh).
+  - 48/48 ok. v2v p50 305 / p90 366 / max 470 ms. Barge-in p50 365 / max 446.
+  - Lost Turn 3: 0. False barge-ins: 0. Extra Turn-3 STT or post-Turn-3 echo STT: 0 runs. VAD-path emits: 0.
+  - start_aborts: 9 in 7 runs, 1 at 0.55.
+- Second consecutive clean 48/48 batch (c908 on the c900 seeds, c909 on fresh seeds). Promoted following the c860 pattern: ws_server.HANDS_FREE_ECHO_DEFAULTS gets "VS_VAD_BOOST_MS": "2500". An explicit env value still wins. The loop.py fallback stays 1500 for non-hands-free paths.
+- New tests in server/pipecat/test_c909_boost_ms_default.py. Suites: pipecat 146, whisper_loop 294, probes 147 passed. dry_construct_all exit 0.
+- 4-run smoke with the env var unset (run_cycle909_smoke.sh): 4/4 ok.
+

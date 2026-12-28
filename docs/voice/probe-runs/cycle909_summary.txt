@@ -1,0 +1,12 @@
+c908 n=48 ok=48 lost_t3=[] false_bargeins=0 t3lag_true=48 v2v p50=299 p90=355 max=389 bargein p50=369 max=455 fails={}
+c909 n=48 ok=48 lost_t3=[] false_bargeins=0 t3lag_true=48 v2v p50=305 p90=366 max=470 bargein p50=365 max=446 fails={}
+aborts=9 runs_with_aborts=7 aborts_with_any_zf_dip=4 aborts_all_dips_zf=1 rescued_in_trace=0
+B_r11 1/6 0.7 conf [0.87, 0.69, 0.87, 0.03] zf [0.0, 0.0, 0.12, 1.0] best 1
+B_r12 1/6 0.7 conf [0.67, 0.98, 0.88, 0.23] zf [0.0, 0.0, 0.62, 1.0] best 1
+B_r6 1/4 0.55 conf [0.84, 0.85, 0.98, 0.11] zf [0.0, 0.0, 0.0, 0.0] best 3
+C_r10 1/6 0.7 conf [0.23, 0.14, 0.71, 0.63] zf [0.0, 0.0, 0.0, 0.0] best 1
+C_r6 2/6 0.7 conf [0.91, 0.82, 0.94, 0.11] zf [0.0, 0.0, 0.25, 1.0] best 3
+D_r1 1/6 0.7 conf [0.25, 0.68, 0.92, 0.08] zf [0.38, 0.0, 0.12, 1.0] best 1
+D_r4 1/6 0.7 conf [0.4, 0.45, 0.73, 0.43] zf [0.38, 0.25, 0.0, 0.0] best 1
+D_r4 1/6 0.7 conf [0.66, 0.69, 0.77, 0.6] zf [0.0, 0.0, 0.0, 0.0] best 1
+D_r4 2/6 0.7 conf [0.6, 0.74, 0.71, 0.66] zf [0.0, 0.0, 0.0, 0.0] best 2

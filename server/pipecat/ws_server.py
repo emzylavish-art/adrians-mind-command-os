@@ -1384,6 +1384,8 @@ HANDS_FREE_ECHO_DEFAULTS: Mapping[str, str] = MappingProxyType({
     "VS_ACOUSTIC_VAD_MIN_DT_RMS": "4000",
     "VS_ACOUSTIC_VAD_STALE_DT_MS": "500",
     "VS_ACOUSTIC_FAST_DT_PEAK_MIN": "5400",
+    # cycle 909: post-barge-in VAD window 1.5 s -> 2.5 s (c908 paired 48/48 vs c907 47/48 lost-t3; c909 fresh seeds 48/48)
+    "VS_VAD_BOOST_MS": "2500",
 })
 
 
