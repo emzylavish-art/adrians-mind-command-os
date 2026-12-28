@@ -10,7 +10,7 @@ def runs(c):
         d = json.loads(m[-1]) if m else {}
         out[k] = dict(ok=bool(d.get("ok")), d=d, seed=d.get("seed"),
             held=t.count("vad_empty_dt_suppressed"), echo_drop=t.count("echo_turn_dropped"),
-            early=len(re.findall(r"VS-VADBOOST early_start", t)), smooth=len(re.findall(r"VS-VADBOOST smooth_window", t)),
+            early=len(re.findall(r"VS-VADBOOST early_start frames", t)), smooth=len(re.findall(r"VS-VADBOOST smooth_window", t)),
             cf_rescue=t.count("early_start_cf baseline_would_start=0"), cf_latency=t.count("early_start_cf baseline_would_start=1"),
             starved=any(float(w) > 10000 * float(a) for w, a in re.findall(r"VS-STT decode#\d+ SLOW (\d+)ms audio=([\d.]+)s", t)))  # cycle 882: STT wall >10x audio = harness CPU starvation
     return out
@@ -35,4 +35,5 @@ if len(res) > 1:
         Rc = res[c][0]
         diff = [(k, Rb[k]["seed"], Rc.get(k,{}).get("seed"), Rb[k]["ok"], Rc.get(k,{}).get("ok")) for k in Rb if Rc.get(k) is None or Rb[k]["ok"] != Rc[k]["ok"]]
         print(f"diff {base} vs {c}:", diff)
-if "880" in res: json.dump(res["880"][1], open(f"{D}/cycle880_batch_summary.json","w"), indent=1)
+for c in res:
+    if c in ("880","882"): json.dump(res[c][1], open(f"{D}/cycle{c}_batch_summary.json","w"), indent=1)

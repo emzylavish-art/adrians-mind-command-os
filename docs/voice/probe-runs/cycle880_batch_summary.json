@@ -16,6 +16,12 @@
  "early_start_runs": 47,
  "early_start_lines": 94,
  "smooth_runs": 0,
+ "cf_rescue_runs": 0,
+ "cf_latency_only_lines": 0,
+ "harness_starved": [
+  "laneA_r12"
+ ],
+ "ok_excl_starved": "47/47",
  "fails": [
   [
    "laneA_r12",

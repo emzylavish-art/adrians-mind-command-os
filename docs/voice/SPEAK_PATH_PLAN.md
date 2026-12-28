@@ -7787,3 +7787,14 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
 - c880_summary.py now tags `harness_starved` runs (any STT decode wall time > 10x audio length) and reports `ok_excl_starved`, plus cf_rescue_runs and cf_latency_only_lines. On c880: starved = [laneA_r12], ok_excl_starved 47/47. c875: 47/48. c878: 46/48.
 - Started run_cycle882.sh: the same seeds and opt-ins as c880, with the cf logs on, to count live rescues vs latency-only.
 
+
+## Cycle 883: c882 results (c880 config + early_start_cf logs)
+
+- c882: 48 runs, 47/48 passed, lost turn 3 0, false barge-ins 0. v2v n=96, p50 424 ms / p90 653 ms / max 749 ms, 0 over 1 s. Barge-in p50 369 ms / max 451 ms. harness_starved: none. Echo hold 0 fires, echo drop 0 runs, smooth_window 0.
+- The early_start_cf split: 95 early starts, 92 baseline_would_start=1 (latency only, 2 frames saved), 3 baseline_would_start=0. The three are A r7 (seed 15226), B r4 (15396) and B r11 (15466), all at boost mark #2 (turn 3), and all three passed.
+- Turn-level check: the same 3 seeds passed in c875 (drop only, START_FRAMES off), c878 and c880, with turn 3 transcribed each time. So these are start-attempt rescues only: the baseline restarts after the dip and still gets the turn. Turn-level rescues measured: 0.
+- The only failure was B r6 (seed 15416): lag_tracks_handoff=false with turn 3 transcribed. It is the same class as c878 A r11 (seed 15266). It is a probe echo-lag tracking check, not a lost turn.
+- Summary-script fix: the early_start count regex now matches only `early_start frames`. It had been counting early_start_cf lines too: 142 in a partial read, 95 in the final count.
+- Verdict, per the c882 stop condition: START_FRAMES=4 gives a 2-frame (about 64 ms) start-latency gain with no measured turn-level rescue in 96 live turn starts. It stays opt-in off and drops off the defaults shortlist. SMOOTH_START has fired 0 times live across c880 and c882, so it is not credited either.
+- Next: the lag_tracks_handoff failures (2 in the last 144 runs on these seeds). Find why the echo-lag estimate does not follow the wifi-to-3G handoff in those runs, and whether that leaves echo un-cancelled after the handoff.
+

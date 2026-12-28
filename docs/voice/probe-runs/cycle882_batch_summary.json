@@ -1,0 +1,35 @@
+{
+ "runs": 48,
+ "ok": 47,
+ "lost_t3": 0,
+ "false_bargeins": 0,
+ "v2v_n": 96,
+ "v2v_p50": 423.5,
+ "v2v_p90": 653.3,
+ "v2v_max": 749.0,
+ "v2v_over_1s": 0,
+ "bargein_p50": 369.0,
+ "bargein_max": 451.3,
+ "held_runs": 0,
+ "held_lines": 0,
+ "echo_drop_runs": 0,
+ "early_start_runs": 48,
+ "early_start_lines": 95,
+ "smooth_runs": 0,
+ "cf_rescue_runs": 3,
+ "cf_latency_only_lines": 92,
+ "harness_starved": [],
+ "ok_excl_starved": "47/48",
+ "fails": [
+  [
+   "laneB_r6",
+   15416,
+   [
+    "lag_tracks_handoff"
+   ],
+   "And so am I, fellow America.",
+   0,
+   null
+  ]
+ ]
+}
