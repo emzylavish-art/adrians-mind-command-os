@@ -1,0 +1,65 @@
+## c917 single-lane (lane A off seeds 22010-22030)
+pattern docs/voice/probe-runs/cycle917_laneA_off_r*.out turns 30
+  vadstop_to_stt           p50   747.0  p90   825.2  max  1039.0
+  stt_ms_reported          p50   746.5  p90   825.2  max  1038.0
+  stt_to_llm               p50     1.0  p90     1.1  max     2.0
+  llm_ttft                 p50    81.0  p90   112.7  max   207.0
+  tok_to_clause            p50   138.5  p90   196.0  max   198.0
+  tts_first_audio          p50    32.0  p90    46.2  max    76.0
+  vadstop_to_first_audio   p50  1018.5  p90  1118.5  max  1521.0
+## c917b off vs VS_WHISPER_CHUNK=auto
+off TOTAL ok 12 / 12 v2v p50 278.5 p90 361.0 max 384.78 over1s 0
+   ambient_bursts_reverb_16k__acoustic_bargein 3/3 p50 265.3 p90 300.4 max 303.84 falseBI 0 t3extra 0 fails []
+   ambient_bursts_reverb_16k__echo_only 3/3 p50 None p90 None max None falseBI 0 t3extra 0 fails []
+   handoff_3g_to_wifi_8k__back_to_back_3turn 3/3 p50 339.7 p90 380.2 max 384.78 falseBI 0 t3extra 0 fails []
+   handoff_wifi_to_3g_8k__back_to_back_3turn 3/3 p50 268.2 p90 307.7 max 324.78 falseBI 0 t3extra 0 fails []
+ch TOTAL ok 12 / 12 v2v p50 254.1 p90 316.2 max 349.41 over1s 0
+   ambient_bursts_reverb_16k__acoustic_bargein 3/3 p50 251.7 p90 317.6 max 329.02 falseBI 0 t3extra 0 fails []
+   ambient_bursts_reverb_16k__echo_only 3/3 p50 None p90 None max None falseBI 0 t3extra 0 fails []
+   handoff_3g_to_wifi_8k__back_to_back_3turn 3/3 p50 283.3 p90 330.1 max 349.41 falseBI 0 t3extra 0 fails []
+   handoff_wifi_to_3g_8k__back_to_back_3turn 3/3 p50 247.9 p90 277.1 max 287.34 falseBI 0 t3extra 0 fails []
+paired diffs n 18 mean g0-off -27.7 median -20.7
+pattern docs/voice/probe-runs/cycle917b_lane*_off_r*.out turns 30
+  vadstop_to_stt           p50   745.5  p90   904.8  max   988.0
+  stt_ms_reported          p50   745.5  p90   903.9  max   987.0
+  stt_to_llm               p50     1.0  p90     1.0  max     2.0
+  llm_ttft                 p50    91.5  p90   147.2  max   197.0
+  tok_to_clause            p50   135.0  p90   193.1  max   226.0
+  tts_first_audio          p50    32.0  p90    50.1  max    62.0
+  vadstop_to_first_audio   p50  1009.5  p90  1197.3  max  1347.0
+pattern docs/voice/probe-runs/cycle917b_lane*_ch_r*.out turns 30
+  vadstop_to_stt           p50   749.0  p90   788.8  max   945.0
+  stt_ms_reported          p50   748.0  p90   788.7  max   945.0
+  stt_to_llm               p50     1.0  p90     1.0  max     2.0
+  llm_ttft                 p50    84.5  p90   135.2  max   244.0
+  tok_to_clause            p50   120.0  p90   194.4  max   206.0
+  tts_first_audio          p50    30.0  p90    44.4  max    52.0
+  vadstop_to_first_audio   p50   993.5  p90  1159.1  max  1313.0
+## c917c off (threads 2) vs VS_WHISPER_THREADS=4
+off TOTAL ok 12 / 12 v2v p50 306.1 p90 375.2 max 413.7 over1s 0
+   ambient_bursts_reverb_16k__acoustic_bargein 3/3 p50 232.5 p90 300.1 max 317.66 falseBI 0 t3extra 0 fails []
+   ambient_bursts_reverb_16k__echo_only 3/3 p50 None p90 None max None falseBI 0 t3extra 0 fails []
+   handoff_3g_to_wifi_8k__back_to_back_3turn 3/3 p50 365.2 p90 399.1 max 413.7 falseBI 0 t3extra 0 fails []
+   handoff_wifi_to_3g_8k__back_to_back_3turn 3/3 p50 301.9 p90 328.1 max 329.66 falseBI 0 t3extra 0 fails []
+th4 TOTAL ok 12 / 12 v2v p50 283.2 p90 337.4 max 348.49 over1s 0
+   ambient_bursts_reverb_16k__acoustic_bargein 3/3 p50 259.7 p90 323.1 max 348.49 falseBI 0 t3extra 0 fails []
+   ambient_bursts_reverb_16k__echo_only 3/3 p50 None p90 None max None falseBI 0 t3extra 0 fails []
+   handoff_3g_to_wifi_8k__back_to_back_3turn 3/3 p50 314.1 p90 338.9 max 342.83 falseBI 0 t3extra 0 fails []
+   handoff_wifi_to_3g_8k__back_to_back_3turn 3/3 p50 256.3 p90 324.9 max 328.69 falseBI 0 t3extra 0 fails []
+paired diffs n 18 mean g0-off -19.2 median -3.7
+pattern docs/voice/probe-runs/cycle917c_lane*_off_r*.out turns 30
+  vadstop_to_stt           p50   763.5  p90   834.1  max   900.0
+  stt_ms_reported          p50   763.5  p90   833.2  max   900.0
+  stt_to_llm               p50     1.0  p90     1.0  max     2.0
+  llm_ttft                 p50    88.0  p90   147.2  max   297.0
+  tok_to_clause            p50   141.5  p90   194.0  max   267.0
+  tts_first_audio          p50    32.0  p90    47.0  max    52.0
+  vadstop_to_first_audio   p50  1021.0  p90  1215.9  max  1369.0
+pattern docs/voice/probe-runs/cycle917c_lane*_th4_r*.out turns 30
+  vadstop_to_stt           p50   523.0  p90   603.3  max   624.0
+  stt_ms_reported          p50   523.0  p90   602.3  max   623.0
+  stt_to_llm               p50     1.0  p90     2.0  max     2.0
+  llm_ttft                 p50    95.5  p90   147.3  max   293.0
+  tok_to_clause            p50   132.5  p90   187.0  max   191.0
+  tts_first_audio          p50    32.0  p90    47.3  max    56.0
+  vadstop_to_first_audio   p50   791.0  p90   937.6  max  1110.0
