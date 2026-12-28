@@ -1,0 +1,2 @@
+c900 n=48 ok=47 lost_t3=['C12'] false_bargeins=0 t3lag_true=47 v2v p50=304 p90=367 max=459 bargein p50=365 max=1412 fails={'C12': ['lag_tracks_handoff_t3']}
+c902 n=48 ok=47 lost_t3=['B11'] false_bargeins=0 t3lag_true=47 v2v p50=326 p90=419 max=584 bargein p50=268 max=449 fails={'B11': ['lag_tracks_handoff_t3']}

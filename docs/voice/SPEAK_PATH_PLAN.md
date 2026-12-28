@@ -7941,3 +7941,13 @@ Summary script scripts/voice/c880_summary.py, output docs/voice/probe-runs/cycle
 - probes 147 passed; dry_construct_all exit 0. 4-run smoke (handoff_wifi_to_3g_8k, seeds 16010/16210/16410/16610): 4/4 ok, t3 median lag 209-218 ms (22-30 samples), turn-2 v2v 295-394 ms, turn-3 v2v 208-349 ms, 0 false barge-ins.
 - Next: paired 48-run batch with VS_ACOUSTIC_DT_RELEASES_ECHO_TURN=1 against the recurring lost-Turn-3 failure (c888 D r9, c892 A r12, c900 C r12).
 
+
+### Cycle 902: paired 48-run batch, VS_ACOUSTIC_DT_RELEASES_ECHO_TURN=1 (same seeds as c900, Turn-3 lag criterion)
+- c902 (opt-in): 47/48 ok, v2v p50 326 / p90 419 / max 584 ms, barge-in onset p50 268 / max 449 ms, 0 false barge-ins.
+- c900 (same seeds, no opt-in): 47/48 ok, v2v p50 304 / p90 367 / max 459, barge-in p50 365 / max 1412, 0 false barge-ins.
+- C r12 (the echo_turn_dropped lost-Turn-3 mode) passes with the opt-in, and the mode appears 0 times in c902. The barge-in tail drops from 1412 to 449 ms.
+- A new lost-Turn-3 mode at B r11 (seed 16466, which passed in c900): after a dt_fast barge-in 2, Silero VAD logs 3 start_abort events (reached 1/4 frames; low_conf on 3/4 at conf_thr 0.55). Turn-3 speech is never segmented, so there is no echo_turn_dropped and no STT. ul_drops 57 (c900 had 56).
+- The v2v rise can't be attributed yet: the box load reached load1 4.59 during the batch.
+- Stop condition not met: lost-Turn-3 is still 1/48.
+- Next: rerun seed 16466 several times with and without the opt-in to check whether B r11 is deterministic. Then check whether the VAD boost after a dt_fast mark keeps conf_thr at 0.55.
+
