@@ -8120,3 +8120,9 @@ Simulated room echo and 4G network, real CPU models, base.en, hands-free default
 - Fix: lead-trim the spec segment; +test, suite 299 passed. After fix: 24/24, 4G turn 2 exact 4/4, p50 798, p90 891, max 1154 (1/12 over 1 s).
 - First measured sub-1 s p90 from true speech end on one pipeline (simulated network). Not yet under 4-lane load.
 - Next: re-confirm the trimmed spec under 4-lane load (fresh seeds, paired vs off) since c921b/c922 ran untrimmed.
+
+### Cycle 924 (4-lane re-confirm of trimmed spec tail)
+- Fresh seeds 28010-28030 + 28610-28630, 4 lanes, shared_box, base.en; spec vs explicit off (VS_WHISPER_SPEC_MS=0). Simulated network/room, real local CPU models.
+- ok 24/24 both, 0 splits, 0 false barge-ins, spec hits 46. v2v p50 366 vs 376, p90 611 vs 527, paired mean +11 ms (no gain under load).
+- WER t2 0.024 vs 0.103 (better), t3 0.289 vs 0.200 (worse, same error families). Mixed -> spec stays hands-free default; next: t3 WER on trimmed spec, extract VAD-stop->first-audio stage deltas.
+- Summary: docs/voice/probe-runs/cycle924_summary.txt.

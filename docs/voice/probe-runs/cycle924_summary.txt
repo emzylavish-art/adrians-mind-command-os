@@ -1,0 +1,8 @@
+Cycle 924: 4-lane fresh-seed paired A/B after the c923 spec lead-trim fix. Spec (VS_WHISPER_SPEC_MS=120 PROMOTE=1) vs explicit off (VS_WHISPER_SPEC_MS=0). Seed offsets 28010-28030 + 28610-28630, shared_box, base.en.
+Simulated network/room; real local CPU models (faster-whisper base.en, Qwen2.5-0.5B, piper, Silero VAD). 12 runs, 4 concurrent lanes, ~217 s wall, load1 4.2-6.0.
+ok: off 24/24, spec 24/24. Splits (turn3 extra STT): 0 vs 0. False barge-ins: 0 vs 0. Spec hits 46 (off 0).
+v2v (turn2+turn3, n=36 each): off p50 376 p90 527; spec p50 366 p90 611; 0 over 1 s either arm. Paired n=36 spec-off mean +11.1 ms, median +12.7 ms (no v2v gain under this load in this batch).
+WER: t2 spec 0.024 (15/18 exact) vs off 0.103 (13/18); t3 spec 0.289 vs off 0.200. t3 errors are the same families in both arms ("am I fellow", "America" vs "Americans").
+Pooled c922+c924 (both post-promotion batches; c922 was pre-trim): t2 spec ~0.036 vs off ~0.064; t3 spec ~0.250 vs off ~0.223.
+Stop condition check: ok not lower (yes), 0 splits (yes), WER not worse: t2 better, t3 worse -> mixed. Spec stays the hands-free default for now (its measured win is the single-pipeline true speech-end->first-audio p90 891 vs 1210 from c923); not reverted. VAD-stop->first-audio stage deltas were not extracted this cycle (no STT stage tags in these logs).
+Script: scripts/voice/probes/run_cycle924.sh; summary: scripts/voice/c924_summary.py.
