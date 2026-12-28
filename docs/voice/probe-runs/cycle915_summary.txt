@@ -1,0 +1,11 @@
+off TOTAL ok 24 / 24 v2v p50 343.3 p90 474.0 max 534.68 over1s 0
+   ambient_bursts_reverb_16k__acoustic_bargein 6/6 p50 327.4 p90 428.1 max 534.68 falseBI 0 t3extra 0 fails []
+   ambient_bursts_reverb_16k__echo_only 6/6 p50 None p90 None max None falseBI 0 t3extra 0 fails []
+   handoff_3g_to_wifi_8k__back_to_back_3turn 6/6 p50 380.2 p90 468.8 max 478.12 falseBI 0 t3extra 0 fails []
+   handoff_wifi_to_3g_8k__back_to_back_3turn 6/6 p50 366.4 p90 487.6 max 498.03 falseBI 0 t3extra 0 fails []
+g0 TOTAL ok 24 / 24 v2v p50 375.1 p90 495.0 max 558.33 over1s 0
+   ambient_bursts_reverb_16k__acoustic_bargein 6/6 p50 367.5 p90 480.8 max 558.33 falseBI 0 t3extra 0 fails []
+   ambient_bursts_reverb_16k__echo_only 6/6 p50 None p90 None max None falseBI 0 t3extra 0 fails []
+   handoff_3g_to_wifi_8k__back_to_back_3turn 6/6 p50 377.9 p90 495.4 max 530.53 falseBI 0 t3extra 0 fails []
+   handoff_wifi_to_3g_8k__back_to_back_3turn 6/6 p50 386.3 p90 486.4 max 508.15 falseBI 0 t3extra 0 fails []
+paired diffs n 36 mean g0-off 11.1 median -0.6
