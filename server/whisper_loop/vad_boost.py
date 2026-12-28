@@ -98,7 +98,11 @@ def boosted(base, conf_low: float, window_s: float, stop_secs: float | None = No
             # Cycle 878 (opt-in VS_VAD_BOOST_SMOOTH_START): inside the window, while QUIET/STARTING, a window whose
             # raw conf is under the threshold still counts as speech when the mean of the last 4 raw confs reaches
             # smooth_start. c877 replay: 3G-degraded post-barge-in speech oscillates around 0.55 and keeps resetting.
-            raw = super().voice_confidence(buffer)
+            # Cycle 914: Silero can return a numpy array; the f-string log below raised on ndarray.__format__
+            # and the exception dropped the frame, so every smooth_window rescue failed. Coerce to float once.
+            import numpy as _np
+
+            raw = float(_np.asarray(super().voice_confidence(buffer), dtype=float).ravel()[0])
             if smooth_start is None:
                 return raw
             h = self.__dict__.setdefault("_vs_conf_hist", [])
