@@ -6,7 +6,6 @@ on:
       - 'feat/chat-locked-visual-upgrade'
     paths:
       - 'patches/*.patch'
-      - 'patches/run-drive-pull.txt'
       - '.github/workflows/apply-uploaded-patches.yml'
   workflow_dispatch:
 
@@ -29,14 +28,13 @@ jobs:
           ref: feat/chat-locked-visual-upgrade
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Pull verified v11 patch from Google Drive
+      - name: Verify in-repo v11 patch
         run: |
           set -euo pipefail
-          mkdir -p patches
-          echo "Downloading v11 patch from Drive..."
-          curl -fsSL "https://drive.usercontent.google.com/download?id=1FreX_GE6C5-0KSB2RpY_SEBIEjFYAZhD&export=download&confirm=t" -o patches/11-v11.patch
+          test -f patches/11-v11.patch
           echo "12b9bae65187a57a93935c7829317c8137b0d3a3c674471d5a035912d873f20e  patches/11-v11.patch" | sha256sum -c -
-          echo "v11 patch downloaded and SHA-256 verified"
+          wc -c patches/11-v11.patch
+          echo "v11 patch present and SHA-256 verified"
 
       - name: Apply remaining 6 v11 paths only
         run: |
@@ -59,7 +57,6 @@ jobs:
             --include='src/lib/mind/relay.ts' \
             --include='src/lib/mind/turn.server.ts' \
             patches/11-v11.patch
-          mv patches/11-v11.patch patches/applied/11-v11.patch
           git status --short
 
       - name: Verify gates
@@ -75,12 +72,12 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add -A -- ':!.github/workflows/'
+          git add -A -- ':!.github/workflows/' ':!patches/11-v11.patch'
           if git diff --cached --quiet; then
             echo "No changes to commit"
             exit 0
           fi
-          git commit -m "fix(chat): apply remaining 6 v11 files via Drive pull"
+          git commit -m "fix(chat): apply remaining 6 v11 files via in-repo patch"
           git push origin HEAD:feat/chat-locked-visual-upgrade
 
       - name: Ensure Draft PR exists
@@ -92,7 +89,7 @@ jobs:
           if [ -z "$existing" ]; then
             gh pr create --draft \
               --title "feat(chat): locked visual upgrade v6 + reliability stack" \
-              --body "Auto-applied from verified Google Drive patches on feat/chat-locked-visual-upgrade. SHA-256 checked. Do not merge until reviewed." \
+              --body "Auto-applied from verified in-repo v11 patch. SHA-256 checked. Do not merge until reviewed." \
               --base main \
               --head feat/chat-locked-visual-upgrade
           else
