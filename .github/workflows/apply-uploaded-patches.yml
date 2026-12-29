@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: apply-uploaded-patches-${{ github.ref }}
+  group: apply-uploaded-patches-${{ github.ref }
   cancel-in-progress: false
 
 permissions:
@@ -26,36 +26,45 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: feat/chat-locked-visual-upgrade
-          token: ${{ secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.GOOGLE_TOKEN }
 
-      - name: Verify in-repo v11 patch
+      - name: Download verified v11 patch from Drive
         run: |
           set -euo pipefail
-          test -f patches/11-v11.patch
+          mkdir -p patches
+          curl -fsSL -L "https://drive.usercontent.google.com/download?id=1FreX_GE6C5-0KSB2RpY_SEBIEjFYAZhD&export=download&confirm=t" -o patches/11-v11.patch
           echo "12b9bae65187a57a93935c7829317c8137b0d3a3c674471d5a035912d873f20e  patches/11-v11.patch" | sha256sum -c -
           wc -c patches/11-v11.patch
-          echo "v11 patch present and SHA-256 verified"
+          echo "v11 patch downloaded and SHA-256 verified"
 
-      - name: Apply remaining 6 v11 paths only
+      - name: Restore provider-response.ts from known-good base
+        run: |
+          set -euo pipefail
+          git checkout 7feefd2 -- src/lib/mind/provider-response.ts
+          echo "provider-response.ts restored from 7feefd2"
+
+      - name: Apply v11 paths
         run: |
           set -euo pipefail
           mkdir -p patches/applied
-          echo "Applying remaining 6 paths from v11..."
+          echo "Applying v11 paths..."
           git apply --whitespace=fix \
-            --include='src/components/mind/command-app.tsx' \
-            --include='src/components/mind/gpt-shell.css' \
-            --include='src/components/mind/visual-system.css' \
+            --include='src/lib/mind/provider-response.ts' \
             --include='src/lib/mind/provider-call.ts' \
             --include='src/lib/mind/relay.ts' \
             --include='src/lib/mind/turn.server.ts' \
+            --include='src/components/mind/command-app.tsx' \
+            --include='src/components/mind/gpt-shell.css' \
+            --include='src/components/mind/visual-system.css' \
             patches/11-v11.patch \
           || git apply --3way --whitespace=fix \
-            --include='src/components/mind/command-app.tsx' \
-            --include='src/components/mind/gpt-shell.css' \
-            --include='src/components/mind/visual-system.css' \
+            --include='src/lib/mind/provider-response.ts' \
             --include='src/lib/mind/provider-call.ts' \
             --include='src/lib/mind/relay.ts' \
             --include='src/lib/mind/turn.server.ts' \
+            --include='src/components/mind/command-app.tsx' \
+            --include='src/components/mind/gpt-shell.css' \
+            --include='src/components/mind/visual-system.css' \
             patches/11-v11.patch
           git status --short
 
@@ -72,24 +81,24 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add -A -- ':!.github/workflows/' ':!patches/11-v11.patch'
+          git add -A -- ':!.github/workflows/'
           if git diff --cached --quiet; then
             echo "No changes to commit"
             exit 0
           fi
-          git commit -m "fix(chat): apply remaining 6 v11 files via in-repo patch"
+          git commit -m "fix(chat): apply v11 files via Drive pull, restore provider-response.ts"
           git push origin HEAD:feat/chat-locked-visual-upgrade
 
       - name: Ensure Draft PR exists
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GOOGLE_TOKEN }
         run: |
           set -euo pipefail
           existing=$(gh pr list --head feat/chat-locked-visual-upgrade --json number -q '.[0].number' || true)
           if [ -z "$existing" ]; then
             gh pr create --draft \
               --title "feat(chat): locked visual upgrade v6 + reliability stack" \
-              --body "Auto-applied from verified in-repo v11 patch. SHA-256 checked. Do not merge until reviewed." \
+              --body "Auto-applied from verified Drive v11 patch. SHA-256 checked. Do not merge until reviewed." \
               --base main \
               --head feat/chat-locked-visual-upgrade
           else
