@@ -53,6 +53,7 @@ html[data-theme="light"] .gpt-rail nav a.nav-item {
 }
 
 .gpt-rail nav {
+  min-height: 0;
   overflow-y: auto !important;
   overflow-x: hidden !important;
   overscroll-behavior: contain;

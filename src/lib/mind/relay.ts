@@ -347,6 +347,6 @@ export function relayModelStream(input: {
   });
 
   return new Response(stream, {
-    headers: { ...SSE_HEADERS },
+    headers: { ...SSE_HEADERS, "x-content-type-options": "nosniff" },
   });
 }

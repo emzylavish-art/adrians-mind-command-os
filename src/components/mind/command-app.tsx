@@ -843,6 +843,42 @@ function cleanupCommandSessionResources(resources: {
   resources.sessionCallbacks.current.setFailure(null);
 }
 
+function applyOsThemeDataset(dark: boolean) {
+  let nextOsTheme: "obsidian" | "graphite" | "daylight" = dark ? "obsidian" : "daylight";
+  if (dark) {
+    try {
+      if (localStorage.getItem("adrian:os-theme") === "graphite") nextOsTheme = "graphite";
+    } catch {
+      /* a private browser can refuse storage */
+    }
+  }
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.documentElement.dataset.adrianTheme = nextOsTheme;
+  document.documentElement.style.colorScheme = dark ? "dark" : "light";
+  try {
+    localStorage.setItem("adrian:os-theme", nextOsTheme);
+  } catch {
+    /* a private browser can refuse storage */
+  }
+}
+
+function appendPendingImagesBounded(
+  ref: { current: ImageAttachment[] },
+  setPending: (next: ImageAttachment[]) => void,
+  incoming: ImageAttachment[],
+  setError: (msg: string | null) => void,
+  overflowMessage: string,
+): boolean {
+  if (ref.current.length + incoming.length > 4) {
+    setError(overflowMessage);
+    return false;
+  }
+  const next = [...ref.current, ...incoming];
+  ref.current = next;
+  setPending(next);
+  return true;
+}
+
 function CommandSession({ account, accountPending }: { account: ReturnType<typeof useCurrentUserState>["user"]; accountPending: boolean }) {
   const preferenceStorage = useAccountPreferences();
   const profilePhoto = useAccountPhoto(account?.isDevFallback ? null : account?.id ?? null);
@@ -2470,25 +2506,7 @@ const controlsPopoverAnchor = useCallback(() => {
 
   useEffect(() => {
     const device = window.matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => {
-      const dark = theme === "dark" || (theme === "system" && device.matches);
-      let nextOsTheme: "obsidian" | "graphite" | "daylight" = dark ? "obsidian" : "daylight";
-      if (dark) {
-        try {
-          if (localStorage.getItem("adrian:os-theme") === "graphite") nextOsTheme = "graphite";
-        } catch {
-          /* a private browser can refuse storage */
-        }
-      }
-      document.documentElement.dataset.theme = dark ? "dark" : "light";
-      document.documentElement.dataset.adrianTheme = nextOsTheme;
-      document.documentElement.style.colorScheme = dark ? "dark" : "light";
-      try {
-        localStorage.setItem("adrian:os-theme", nextOsTheme);
-      } catch {
-        /* a private browser can refuse storage */
-      }
-    };
+    const apply = () => applyOsThemeDataset(theme === "dark" || (theme === "system" && device.matches));
     apply();
     if (theme === "system") device.addEventListener("change", apply);
     try {
@@ -4268,15 +4286,7 @@ const controlsPopoverAnchor = useCallback(() => {
       };
       if (controller.signal.aborted || turnOwner.current !== requestSnapshot.ownerId) return;
       if (canRetryAgentRequest(requestSnapshot, draftOwner, payload)) {
-        if (plannerImages.length) {
-          if (pendingImagesRef.current.length + plannerImages.length > 4) {
-            setError("You can attach up to 4 images per message. Some previous attachments could not be restored.");
-          } else {
-            const next = [...pendingImagesRef.current, ...plannerImages];
-            pendingImagesRef.current = next;
-            setPendingImages(next);
-          }
-        }
+        if (plannerImages.length) appendPendingImagesBounded(pendingImagesRef, setPendingImages, plannerImages, setError, "You can attach up to 4 images per message. Some previous attachments could not be restored.");
         reportFailure(payload.error || "The agent request was refused before dispatch.", "agent_request_not_sent", requestSnapshot.operationId, () => { void runPlanner(requestSnapshot); });
       }
       setAgentLog(payload.log ?? []);
@@ -4291,13 +4301,7 @@ const controlsPopoverAnchor = useCallback(() => {
           mime: image.mime,
         }));
       if (agentImages.length) {
-        if (pendingImagesRef.current.length + agentImages.length > 4) {
-          setError("You can attach up to 4 images per message. Extra generated images remain available below.");
-        } else {
-          const next = [...pendingImagesRef.current, ...agentImages];
-          pendingImagesRef.current = next;
-          setPendingImages(next);
-        }
+        appendPendingImagesBounded(pendingImagesRef, setPendingImages, agentImages, setError, "You can attach up to 4 images per message. Extra generated images remain available below.");
         setAgentImages(agentImages);
       } else {
         setAgentImages([]);
@@ -4453,7 +4457,14 @@ const controlsPopoverAnchor = useCallback(() => {
       return;
     }
     if (!file && !images.length) {
-      const attempt = await operator.executeComposer(text, { notionWorkspaceId: active?.notionWorkspaceId, chatId: active?.id });
+      if (turnInFlight.current) { setNotice("The previous command is still being checked. Your draft is unchanged."); return; }
+      turnInFlight.current = true;
+      let attempt: Awaited<ReturnType<typeof operator.executeComposer>>;
+      try {
+        attempt = await operator.executeComposer(text, { notionWorkspaceId: active?.notionWorkspaceId, chatId: active?.id });
+      } finally {
+        turnInFlight.current = false;
+      }
       if (turnOwner.current !== draftOwner || attempt.status === "stale") return;
       if (attempt.status === "busy") { setNotice("The previous command is still being checked. Your draft is unchanged."); return; }
       if (attempt.status === "error") { setError("The command outcome could not be confirmed. Check activity before retrying; your draft is unchanged."); return; }
@@ -4974,13 +4985,7 @@ const controlsPopoverAnchor = useCallback(() => {
     }
     if (destination.scope !== draftScope) { setError("The conversation changed. Choose the cloud file again in the intended conversation."); return; }
     if (item.kind === "image") {
-      if (pendingImagesRef.current.length >= 4) {
-        setError("You can attach up to 4 images per message.");
-        return;
-      }
-      const next = [...pendingImagesRef.current, { dataUrl: item.dataUrl, name: item.name, mime: item.mime, origin: "attached" as const }];
-      pendingImagesRef.current = next;
-      setPendingImages(next);
+      if (!appendPendingImagesBounded(pendingImagesRef, setPendingImages, [{ dataUrl: item.dataUrl, name: item.name, mime: item.mime, origin: "attached" as const }], setError, "You can attach up to 4 images per message.")) return;
       setError(null);
       setNotice("Image attached.");
       return;
@@ -5001,35 +5006,15 @@ const controlsPopoverAnchor = useCallback(() => {
       setNotice(null);
       return { ok: false, error: rejected };
     }
-    if (pendingImagesRef.current.length >= 4) {
-      const error = "You can attach up to 4 images per message.";
-      setError(error);
-      setNotice(null);
-      return { ok: false, error };
-    }
+    const capError = "You can attach up to 4 images per message.";
+    if (pendingImagesRef.current.length >= 4) { setError(capError); setNotice(null); return { ok: false, error: capError }; }
     try {
-      const owner = draftOwner;
-      const scope = draftScope;
+      const owner = draftOwner, scope = draftScope;
       const scaled = await fileToDownscaledDataUrl(file, loadImagePreparationQuality(preferenceStorage));
       if (turnOwner.current !== owner || uploadDestination.current.scope !== scope) return { ok: false, error: "The conversation changed before the image finished preparing." };
-      if (pendingImagesRef.current.length >= 4) {
-        const error = "You can attach up to 4 images per message.";
-        setError(error);
-        setNotice(null);
-        return { ok: false, error };
-      }
-      setPendingImages((prev) => {
-        if (prev.length >= 4) {
-          setError("You can attach up to 4 images per message.");
-          setNotice(null);
-          return prev;
-        }
-        setError(null);
-        setNotice(`Image “${scaled.name}” staged${scaled.scaled ? " (downscaled)" : ""}. Send uses the selected chat route.`);
-        const next = [...prev, { dataUrl: scaled.dataUrl, name: scaled.name, mime: scaled.mime, origin: "attached" as const, preparation: scaled.preparation }];
-        pendingImagesRef.current = next;
-        return next;
-      });
+      if (!appendPendingImagesBounded(pendingImagesRef, setPendingImages, [{ dataUrl: scaled.dataUrl, name: scaled.name, mime: scaled.mime, origin: "attached" as const, preparation: scaled.preparation }], (m) => { setError(m); setNotice(null); }, capError)) return { ok: false, error: capError };
+      setError(null);
+      setNotice(`Image “${scaled.name}” staged${scaled.scaled ? " (downscaled)" : ""}. Send uses the selected chat route.`);
       return { ok: true, name: scaled.name };
     } catch {
       const error = "That image could not be prepared.";
@@ -10002,13 +9987,7 @@ const controlsPopoverAnchor = useCallback(() => {
         authSignedIn={statusSignedIn === true}
         onSignInRequired={() => setVoiceSignInNotice(true)}
         onCompactSpeak={openSpeakStage}
-        onChatAttachImage={(image) => {
-          if (pendingImagesRef.current.length >= 4) { setError("You can attach up to 4 images per message."); return; }
-          const next = [...pendingImagesRef.current, image];
-          pendingImagesRef.current = next;
-          setPendingImages(next);
-          setError(null);
-        }}
+        onChatAttachImage={(image) => { if (appendPendingImagesBounded(pendingImagesRef, setPendingImages, [image], setError, "You can attach up to 4 images per message.")) setError(null); }}
         onDictateToggle={onDictationMic}
         isOverlayMicOpen={() =>
           Boolean(

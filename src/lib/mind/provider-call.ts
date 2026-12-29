@@ -206,7 +206,7 @@ export async function callConfiguredProvider(input: {
     openai: {
       url: "https://api.openai.com/v1/chat/completions",
       init: { headers: { authorization: "Bearer " + input.key, "content-type": "application/json" },
-        body: JSON.stringify({ model: models.openai, messages: completionMessages, max_tokens: answerTokens ?? 500 }) },
+        body: JSON.stringify({ model: models.openai, messages: completionMessages, ...(answerTokens !== undefined ? { max_tokens: answerTokens } : {}) }) },
     },
     anthropic: {
       url: "https://api.anthropic.com/v1/messages",
@@ -218,13 +218,13 @@ export async function callConfiguredProvider(input: {
       init: { headers: { "content-type": "application/json", "x-goog-api-key": input.key }, body: JSON.stringify({
         ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
         contents: messages.map((message) => ({ role: message.role === "assistant" ? "model" : "user", parts: [{ text: message.content }] })),
-        generationConfig: { maxOutputTokens: answerTokens ?? 500 },
+        ...(answerTokens !== undefined ? { generationConfig: { maxOutputTokens: answerTokens } } : {}),
       }) },
     },
     openrouter: {
       url: "https://openrouter.ai/api/v1/chat/completions",
       init: { headers: { authorization: "Bearer " + input.key, "content-type": "application/json" },
-        body: JSON.stringify({ model: models.openrouter, messages: completionMessages, provider: OPENROUTER_FREE_ROUTING, max_tokens: answerTokens ?? 500 }) },
+        body: JSON.stringify({ model: models.openrouter, messages: completionMessages, provider: OPENROUTER_FREE_ROUTING, ...(answerTokens !== undefined ? { max_tokens: answerTokens } : {}) }) },
     },
   };
   const target = endpoints[input.id];
