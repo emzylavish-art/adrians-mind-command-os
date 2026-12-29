@@ -14,6 +14,7 @@
   "implementation": {
     "summary": "Added turnInFlight.current guard and try/finally around operator.executeComposer in sendCommand; reset pendingImagesRef.current alongside setPendingImages([]) in runPlanner when !replay; replaced silent 5th-image drops with explicit setError messages in runPlanner, applyCloudAttach, and LiveVoiceBar onChatAttachImage while moving setError/setNotice out of applyCloudAttach's React state updater.",
     "files": [
+      "scripts/chat-operator-draft.test.mjs",
       "src/components/mind/command-app.tsx"
     ]
   },

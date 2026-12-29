@@ -14,7 +14,7 @@
   "implementation": {
     "summary": "Added shared SSE_HEADERS and SSE_PING_INTERVAL_MS keep-alive pings across relay, provider-response, and turn.server SSE routes; flushed TextDecoder on EOF in live-turn and relay; preserved 5xx status codes and added default 500-token caps in provider-call; bounded askConnectedModule grok response reads to 500 KB with honest error messages; wired AbortSignal into consumeOllamaStream; expanded Playwright audit/fixture/layout checks for dark+light WCAG A/AA, timestamp masking, workerId metadata, overflow assertions, opt-in -1px/+1px breakpoint sweeps, and chat-stream-error route mocking; flipped candidate-browser accessibility CI mode to release.",
     "files": [
-      ".github/workflows/candidate-browser.yml",
+      ".github/workflows/apply-uploaded-patches.yml",
       "scripts/visual/audit.mjs",
       "scripts/visual/chat-layout.mjs",
       "scripts/visual/fixture-states.mjs",
