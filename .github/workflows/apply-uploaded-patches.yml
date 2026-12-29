@@ -27,6 +27,7 @@ jobs:
         with:
           ref: feat/chat-locked-visual-upgrade
           token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
 
       - name: Download verified v11 patch from Drive
         run: |
@@ -41,8 +42,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p patches/applied
-          echo "Applying v11 paths..."
-          git apply --whitespace=false \
+          git fetch --depth=1 origin 7feefd2779d1fdc75c2793c1ce0f2307ac23d6ee
+          git checkout 7feefd2779d1fdc75c2793c1ce0f2307ac23d6ee -- src/lib/mind/provider-response.ts
+          git apply --whitespace=nowarn \
             --include='src/lib/mind/provider-response.ts' \
             --include='src/lib/mind/provider-call.ts' \
             --include='src/lib/mind/relay.ts' \
@@ -51,7 +53,7 @@ jobs:
             --include='src/components/mind/gpt-shell.css' \
             --include='src/components/mind/visual-system.css' \
             patches/11-v11.patch \
-          || git apply --3way --whitespace=false \
+          || git apply --3way --whitespace=nowarn \
             --include='src/lib/mind/provider-response.ts' \
             --include='src/lib/mind/provider-call.ts' \
             --include='src/lib/mind/relay.ts' \
@@ -60,6 +62,7 @@ jobs:
             --include='src/components/mind/gpt-shell.css' \
             --include='src/components/mind/visual-system.css' \
             patches/11-v11.patch
+          rm -f patches/11-v11.patch patches/parts/v11.00.patch
           git status --short
 
       - name: Verify gates
