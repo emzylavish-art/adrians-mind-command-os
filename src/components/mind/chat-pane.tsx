@@ -367,6 +367,7 @@ export function ChatPane({
   const [context, setContext] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
+  const [editError, setEditError] = useState<string | null>(null);
   const { copiedReply, copyError, copyReply } = useChatReplyCopy(active?.id);
   const [dismissedMessages, setDismissedMessages] = useState<Set<string>>(() => new Set());
   const [chromeNote, setChromeNote] = useState(
@@ -377,6 +378,7 @@ export function ChatPane({
   const [previewModelOpen, setPreviewModelOpen] = useState(false);
   useEffect(() => {
     setEditingId(null);
+    setEditError(null);
   }, [active?.id]);
   useEffect(() => {
     if (!voiceListening) {
@@ -719,14 +721,21 @@ export function ChatPane({
                 <form
                   onSubmit={(event) => {
                     event.preventDefault();
-                    void onEdit(msg.id, editDraft).then((accepted) => { if (accepted) setEditingId(null); });
+                    if (busy || !editDraft.trim()) return;
+                    setEditError(null);
+                    void onEdit(msg.id, editDraft).then((accepted) => {
+                      if (accepted) { setEditingId(null); setEditError(null); }
+                    }).catch(() => {
+                      setEditError("Could not start a new branch for this edit. Your draft text is still preserved.");
+                    });
                   }}
                 >
                   <textarea aria-label="Edit message" value={editDraft} onChange={(event) => setEditDraft(event.target.value)} rows={3} className="w-full rounded-panel border border-line bg-bg px-3 py-2 text-sm" />
+                  {editError ? <p className="mt-1 text-xs text-danger" role="alert">{editError}</p> : null}
                   <p className="mt-1 text-xs text-muted">This starts a new conversation from this message. Your original conversation stays intact.</p>
                   <div className="mt-2 flex gap-2">
                     <button type="submit" className="min-h-11 rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink" disabled={!editDraft.trim() || busy}>Send as new branch</button>
-                    <button type="button" className="min-h-11 px-3 text-sm" onClick={() => setEditingId(null)}>Cancel</button>
+                    <button type="button" className="min-h-11 px-3 text-sm" onClick={() => { setEditingId(null); setEditError(null); }}>Cancel</button>
                   </div>
                 </form>
               ) : (
@@ -858,7 +867,7 @@ export function ChatPane({
           data-mind-chat-composer
           onSubmit={(event) => {
             event.preventDefault();
-            onSend();
+            if (!busy && !halted) onSend();
           }}
           onDragOver={(event) => {
             if (event.dataTransfer?.types?.includes("Files")) event.preventDefault();
@@ -889,7 +898,7 @@ export function ChatPane({
             onKeyDown={(event) => {
               if (shouldSubmit(event.nativeEvent)) {
                 event.preventDefault();
-                event.currentTarget.form?.requestSubmit();
+                if (!busy && !halted) event.currentTarget.form?.requestSubmit();
               }
             }}
             onPaste={(event) => {
@@ -995,10 +1004,10 @@ export function ChatPane({
             <VoiceModeButton pressed={voiceOverlayOpen} onClick={onOpenVoiceMode} />
             <VoiceWaveform level={voiceLevel} active={voiceListening || speaking} className="ml-auto" />
             <button type="button" title={voiceMicAriaLabel(voiceListening)} className={`grid size-11 place-items-center rounded-panel border border-line ${voiceListening ? "bg-accent text-accent-ink" : ""}`} onClick={onListen} aria-label={voiceMicAriaLabel(voiceListening)} aria-keyshortcuts={VOICE_TOGGLE_SHORTCUT.ariaKeyshortcuts} aria-pressed={voiceListening}>
-              {voiceListening ? <Square className="size-4" /> : <Mic className="size-4" />}
+              {voiceListening ? <Square className="size-4" aria-hidden="true" /> : <Mic className="size-4" aria-hidden="true" />}
             </button>
             <button type="button" className="grid size-11 place-items-center rounded-panel border border-line text-muted" onClick={onToggleMute} aria-label={voiceMuted ? "Unmute microphone" : "Mute microphone"} aria-pressed={voiceMuted} disabled={!voiceListening} data-testid="voice-mute-mobile">
-              {voiceMuted ? <MicOff className="size-4" /> : <Mic className="size-4" />}
+              {voiceMuted ? <MicOff className="size-4" aria-hidden="true" /> : <Mic className="size-4" aria-hidden="true" />}
             </button>
             <button type="button" className="min-h-11 rounded-panel border border-line/80 bg-white/5 px-3 text-sm" disabled={!lastReply && !speaking} onClick={() => (speaking ? onStopSpeak?.() : lastReply && onSpeak(lastReply.content, lastReply.id))}>
               {speaking ? "Stop" : "Read aloud"}
@@ -1009,8 +1018,8 @@ export function ChatPane({
               canRestore={!draft.length && pendingImages.length === 0 && !stagedName}
               onQueue={onQueue} onRemove={onDropCue} onMove={onMoveCue} onEdit={onEditCue} onPause={onHoldCue} onRestore={onRestoreCue} />
             <button type={busy ? "button" : "submit"} onClick={busy ? onStop : undefined} disabled={halted || (!busy && !draft.trim() && pendingImages.length === 0 && !stagedName)} className="composer-send min-h-11 min-w-16 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink disabled:opacity-50">{busy ? "Stop" : "Send"}</button>
-            <button type="button" className="composer-mic-dictate inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-3 text-sm" data-testid="composer-mic-dictate" aria-label="Mic" title="Mic types into the field. It does not open Speak." onClick={onDictationMic}>
-              <Mic className="size-4" /> Mic
+            <button type="button" className="composer-mic-dictate inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-3 text-sm" data-testid="composer-mic-dictate" aria-label="Dictate into message field" title="Mic types into the field. It does not open Speak." onClick={onDictationMic}>
+              <Mic className="size-4" aria-hidden="true" /> Mic
             </button>
             <button type="button" className="gpt-voice inline-flex min-h-11 items-center gap-2 rounded-full bg-[#2f6bff] px-3 text-sm text-white" aria-label="Speak" title="Speak is the call. It does not type into the field." onClick={() => onOpenSpeak?.()}>
               <Volume2 className="size-4" /> Speak

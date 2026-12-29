@@ -16,6 +16,7 @@ export const OS_THEME_EVENT = "adrian:os-theme-change";
 
 export type OsThemeMode = "obsidian" | "graphite" | "daylight";
 export const OS_THEME_KEY = "adrian:os-theme";
+export const LEGACY_THEME_KEY = "amcos.theme.v1";
 export const OS_CONTRAST_KEY = "adrian:os-contrast";
 export const OS_MOTION_KEY = "adrian:os-motion";
 
@@ -57,9 +58,13 @@ export function hydrateOsAccessibility(): void {
 
 export function applyOsTheme(theme: OsThemeMode): void {
   if (typeof document === "undefined") return;
+  const legacyTheme = theme === "daylight" ? "light" : "dark";
   document.documentElement.dataset.adrianTheme = theme;
+  document.documentElement.dataset.theme = legacyTheme;
+  document.documentElement.style.colorScheme = legacyTheme;
   try {
     localStorage.setItem(OS_THEME_KEY, theme);
+    localStorage.setItem(LEGACY_THEME_KEY, legacyTheme);
   } catch {
     // storage unavailable
   }
@@ -73,6 +78,12 @@ export function readOsTheme(): OsThemeMode {
   try {
     const saved = localStorage.getItem(OS_THEME_KEY);
     if (saved === "graphite" || saved === "daylight" || saved === "obsidian") return saved;
+    const legacy = localStorage.getItem(LEGACY_THEME_KEY);
+    if (legacy === "light") return "daylight";
+    if (legacy === "dark") return "obsidian";
+    if (legacy === "system") {
+      return window.matchMedia("(prefers-color-scheme: dark)").matches ? "obsidian" : "daylight";
+    }
   } catch {
     // storage unavailable
   }

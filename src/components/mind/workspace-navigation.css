@@ -9,7 +9,7 @@
 #workspace-sidebar[data-collapsed=true] .workspace-shortcuts-inline button span { display: none; }
 @media (min-width: 768px) {
   #mind-workspace > #workspace-sidebar:not([data-collapsed=true]) {
-    width: var(--adrian-sidebar-width, 240px) !important; max-width: 42vw !important;
+    width: var(--adrian-sidebar-width, 236px) !important; max-width: 42vw !important;
   }
   #mind-workspace > #workspace-sidebar[data-collapsed=true] { display: flex !important; width: 68px !important; max-width: 68px !important; }
   .workspace-divider:not([hidden]) {

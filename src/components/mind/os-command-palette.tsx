@@ -102,6 +102,8 @@ export function OsCommandPalette() {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   const jumpToWorld = useCallback(
     (worldId: string) => {
@@ -411,6 +413,23 @@ export function OsCommandPalette() {
       } else if (event.key === "Enter" && filtered[selected]) {
         event.preventDefault();
         recordRun(filtered[selected]);
+      } else if (event.key === "Tab") {
+        const focusable = Array.from(
+          dialogRef.current?.querySelectorAll<HTMLElement>("input, button:not([disabled])") ?? [],
+        );
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        const active = document.activeElement;
+        if (event.shiftKey) {
+          if (active === first || !dialogRef.current?.contains(active)) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || !dialogRef.current?.contains(active)) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     };
     const onOpen = () => setOpen(true);
@@ -424,7 +443,12 @@ export function OsCommandPalette() {
 
   useEffect(() => {
     if (open) {
+      previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       requestAnimationFrame(() => inputRef.current?.focus());
+    } else if (previousFocusRef.current) {
+      const target = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (target.isConnected) target.focus();
     }
   }, [open]);
 
@@ -441,6 +465,7 @@ export function OsCommandPalette() {
       }}
     >
       <div
+        ref={dialogRef}
         className="os-cmd-dialog"
         role="dialog"
         aria-modal="true"

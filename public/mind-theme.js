@@ -9,9 +9,18 @@
   const scheme = window.matchMedia("(prefers-color-scheme: dark)");
   function apply() {
     let choice;
-    try { choice = localStorage.getItem("amcos.theme.v1"); } catch { /* Browser storage is optional. */ }
-    const light = choice === "light" || (choice === "system" && !scheme.matches);
+    let osChoice;
+    try {
+      osChoice = localStorage.getItem("adrian:os-theme");
+      choice = localStorage.getItem("amcos.theme.v1");
+    } catch { /* Browser storage is optional. */ }
+    const validOs = osChoice === "obsidian" || osChoice === "graphite" || osChoice === "daylight";
+    const adrianTheme = validOs
+      ? osChoice
+      : (choice === "light" || (choice === "system" && !scheme.matches) ? "daylight" : "obsidian");
+    const light = adrianTheme === "daylight";
     document.documentElement.dataset.theme = light ? "light" : "dark";
+    document.documentElement.dataset.adrianTheme = adrianTheme;
     document.documentElement.style.colorScheme = light ? "light" : "dark";
   }
   apply();

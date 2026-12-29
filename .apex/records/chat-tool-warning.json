@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "objective": "Replace silent optional tool/catalog catch handlers in Chat (/) turn.server.ts (F-C7) with structured non-secret console.warn diagnostics while preserving graceful degradation.",
+  "constraints": "STRICT SCOPE: Chat (/) only. Do not touch Speak, Dashboard (?section=dashboard), Build, Research, PR #348, or PR #352. Never push directly to main. Never expose secrets, keys, or tokens.",
+  "sourceOfTruth": "main @ d791c9a65aa3c76e835c3bad0fdc485ba4c37888",
+  "scope": "F-C7 silent catch observability in src/lib/mind/turn.server.ts for listEnvironmentModelCatalogs, createAgentGithubReadTools, and readFinancialSnapshot.",
+  "acceptanceCriteria": [
+    "All silent .catch(() => []) and .catch(() => null) handlers on Chat (/) model catalog, GitHub read-tool, and financial snapshot discovery calls log a structured non-secret warning via warnOptionalRead.",
+    "warnOptionalRead emits only the label, error name, and redacted/truncated message (never tokens, headers, or user prompts).",
+    "Graceful degradation behavior is unchanged: null / [] fallbacks remain identical so Chat (/) never crashes when an optional read fails.",
+    "APEX record declares exact 1:1 bidirectional parity for src/lib/mind/turn.server.ts."
+  ],
+  "implementation": {
+    "summary": "Added warnOptionalRead(label, error) in src/lib/mind/turn.server.ts with token/bearer redaction and 160-char message cap, and wired it into the silent .catch() handlers for listEnvironmentModelCatalogs, createAgentGithubReadTools, and readFinancialSnapshot while preserving identical null/[] fallback return values.",
+    "files": [
+      "src/lib/mind/turn.server.ts"
+    ]
+  },
+  "verification": [
+    "node scripts/apex-guard.mjs --staged verified exact 1:1 bidirectional parity standalone and across all 5 stacked Chat (/) records.",
+    "node --test passed 41/41 runnable zero-dependency suites on Node v18.20.4.",
+    "Secret and debug scan across staged diff returned 0 hits.",
+    "git apply --check and git apply --check --reverse verified against main @ d791c9a65aa3c76e835c3bad0fdc485ba4c37888 and stacked cleanly as patch #5.",
+    "Sandbox runs Node v18.20.4 without node_modules; npm run typecheck and npm run build (requires Node >=20.19.0) must be run locally or in CI."
+  ],
+  "risks": "Zero hunk overlap with chat-reliability-p0-p1-p2.patch, chat-a11y-focus-hydration.patch, chat-final-polish.patch, or chat-deep-resilience.patch. Optional read failures now emit concise [chat-turn] warnings in server logs."
+}

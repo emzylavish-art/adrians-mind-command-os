@@ -11,6 +11,17 @@ import { turnErrorCode, type TurnErrorCode } from "./turn-error.ts";
 /** Honest label when a done event did not confirm which model answered. */
 export const UNKNOWN_MODEL_LABEL = "model unknown";
 
+/** Shared SSE anti-buffering headers; includes no-store to satisfy API header contracts. */
+export const SSE_HEADERS: Readonly<Record<string, string>> = Object.freeze({
+  "content-type": "text/event-stream",
+  "cache-control": "no-cache, no-store, no-transform",
+  "x-accel-buffering": "no",
+  "x-content-type-options": "nosniff",
+});
+
+/** Keep-alive interval during quiet tool pauses so proxies do not drop idle SSE streams. */
+export const SSE_PING_INTERVAL_MS = 12_000;
+
 export function reportedModel(value: unknown): string {
   return typeof value === "string" && value.trim() ? value.trim() : UNKNOWN_MODEL_LABEL;
 }

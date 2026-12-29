@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "objective": "Close Chat (/) accessibility, command-palette focus trapping/restoration, and checkedAt SSR hydration parity gaps.",
+  "constraints": "STRICT SCOPE: Chat (/) only. Do not touch Speak, Dashboard (?section=dashboard), Build, Research, PR #348, or PR #352. Never push directly to main. Never expose secrets.",
+  "sourceOfTruth": "main @ d791c9a65aa3c76e835c3bad0fdc485ba4c37888",
+  "scope": "Standalone follow-up patch targeting os-command-palette.tsx focus management and command-app.tsx Chat (/) composer/starter icons, dictation labels, and checkedAt hydration guard. greeting() at L1555-1556 intentionally left untouched.",
+  "acceptanceCriteria": [
+    "OsCommandPalette traps Tab / Shift+Tab within enabled input/button elements inside dialogRef while open and restores focus to previousFocusRef.current on close.",
+    "Decorative Lucide icons in Chat (/) composer and starter shelf carry aria-hidden=\"true\".",
+    "Composer Mic button uses aria-label=\"Dictate into message field\" and desktop dictation companion button uses aria-label=\"Open desktop dictation companion\".",
+    "System Status checkedAt timestamp avoids calling locale-dependent stamp(checkedAt) until client mount (now is set).",
+    "APEX record declares exact 1:1 bidirectional parity for command-app.tsx and os-command-palette.tsx."
+  ],
+  "implementation": {
+    "summary": "Added dialogRef and previousFocusRef to OsCommandPalette with Tab/Shift+Tab trapping and focus restoration on close; added aria-hidden=\"true\" to decorative Chat (/) Send, Mic, Square, Image, Video, FileText, and Search icons; clarified Mic vs desktop dictation companion aria-labels; guarded stamp(checkedAt) behind client-mount now state.",
+    "files": [
+      "src/components/mind/command-app.tsx",
+      "src/components/mind/os-command-palette.tsx"
+    ]
+  },
+  "verification": [
+    "node scripts/apex-guard.mjs --staged verified exact 1:1 bidirectional parity for 2 changed engineering files.",
+    "node --test scripts/visual/accessibility-guardrails.test.mjs scripts/visual/policy.test.mjs scripts/visual/fixture-states.test.mjs passed 19/19.",
+    "Secret and debug scan across staged diff returned 0 hits.",
+    "git apply --check and git apply --check --reverse verified against main @ d791c9a65aa3c76e835c3bad0fdc485ba4c37888.",
+    "Sandbox runs Node v18.20.4 without node_modules; npm run typecheck and npm run build (requires Node >=20.19.0) must be run locally or in CI."
+  ],
+  "risks": "Minor visual/label test selectors expecting the old aria-label=\"Mic\" or \"Dictation\" values may need updating in downstream E2E suites. greeting() (L1555-1556) was intentionally left untouched."
+}

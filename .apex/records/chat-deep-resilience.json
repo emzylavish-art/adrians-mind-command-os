@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "objective": "Isolate Chat (/) rendering errors with a dedicated SurfaceErrorBoundary, eliminate unhandled promise rejection on edit-branch, and pad malformed streaming markdown table rows.",
+  "constraints": "STRICT SCOPE: Chat (/) only. Do not touch Speak, Dashboard (?section=dashboard), Build, Research, PR #348, or PR #352. Never push directly to main. Never expose secrets.",
+  "sourceOfTruth": "main @ d791c9a65aa3c76e835c3bad0fdc485ba4c37888",
+  "scope": "ChatPane SurfaceErrorBoundary wrapper in command-app.tsx, onEdit rejection handling in chat-pane.tsx, and short table-row padding in markdown-safe.ts.",
+  "acceptanceCriteria": [
+    "ChatPane is wrapped in its own SurfaceErrorBoundary so a Chat (/) render exception does not crash the entire workspace shell.",
+    "Async rejections from onEdit in chat-pane.tsx are caught, preserve editDraft, and render an accessible role=\"alert\" error message.",
+    "Short streaming markdown table rows in markdown-safe.ts are padded with empty cells up to headers.length without dropping any content.",
+    "APEX record declares exact 1:1 bidirectional parity for command-app.tsx, chat-pane.tsx, and markdown-safe.ts."
+  ],
+  "implementation": {
+    "summary": "Wrapped <ChatPane /> in <SurfaceErrorBoundary key={active?.id ?? \"chat\"} name=\"Chat\"> in command-app.tsx; added editError state and .catch() handler on onEdit in chat-pane.tsx preserving editDraft; padded short table body rows to headers.length in markdown-safe.ts.",
+    "files": [
+      "src/components/mind/chat-pane.tsx",
+      "src/components/mind/command-app.tsx",
+      "src/lib/mind/markdown-safe.ts"
+    ]
+  },
+  "verification": [
+    "node scripts/apex-guard.mjs --staged verified exact 1:1 bidirectional parity standalone and stacked across all 4 Chat (/) patches.",
+    "node --test passed 41/41 zero-dependency suites (apex-guard, accessibility-guardrails, fixture-states, policy, workspace-accessibility-contract).",
+    "Secret and debug scan across staged diff returned 0 hits.",
+    "git apply --check and git apply --check --reverse verified on main @ d791c9a65aa3c76e835c3bad0fdc485ba4c37888 and stacked onto the prior 3 patches.",
+    "Sandbox runs Node v18.20.4 without node_modules; npm run typecheck, npm run build (Node >=20.19.0), scripts/chat-*.test.mjs (require typescript), and live-browser Playwright suites remain for local/CI verification."
+  ],
+  "risks": "Zero hunk overlap with chat-reliability-p0-p1-p2.patch, chat-a11y-focus-hydration.patch, or chat-final-polish.patch. Minor visual note: short streaming table rows render blank trailing <td> cells matching the header grid."
+}

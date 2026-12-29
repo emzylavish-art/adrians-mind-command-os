@@ -16,7 +16,7 @@ for (const name of ["sendCommand", "sendInChat"]) test(`${name} preserves edits 
     let resolve; const deferred = new Promise(r => { resolve = r; });
     let current = " original ", notice = [], errors = [], records = [];
     const turnOwner = { current: "owner" }, operator = { executeComposer: () => deferred, isToolRequest: () => false };
-    const context = { file: null, images: [], operator, text: "original", draft: " original ", active: { id: "chat" }, turnOwner, draftOwner: "owner", setDraft: update => { current = update(current); }, setNotice: value => notice.push(value), setError: value => errors.push(value), recordToolTurn: (...args) => records.push(args) };
+    const context = { file: null, images: [], operator, text: "original", draft: " original ", active: { id: "chat" }, turnOwner, turnInFlight: { current: false }, draftOwner: "owner", setDraft: update => { current = update(current); }, setNotice: value => notice.push(value), setError: value => errors.push(value), recordToolTurn: (...args) => records.push(args) };
     const run = new Function(...Object.keys(context), `${code}; return target;`)(...Object.values(context));
     const promise = run();
     if (scenario === "edited") current = "new draft";

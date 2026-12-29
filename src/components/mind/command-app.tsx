@@ -843,6 +843,42 @@ function cleanupCommandSessionResources(resources: {
   resources.sessionCallbacks.current.setFailure(null);
 }
 
+function applyOsThemeDataset(dark: boolean) {
+  let nextOsTheme: "obsidian" | "graphite" | "daylight" = dark ? "obsidian" : "daylight";
+  if (dark) {
+    try {
+      if (localStorage.getItem("adrian:os-theme") === "graphite") nextOsTheme = "graphite";
+    } catch {
+      /* a private browser can refuse storage */
+    }
+  }
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.documentElement.dataset.adrianTheme = nextOsTheme;
+  document.documentElement.style.colorScheme = dark ? "dark" : "light";
+  try {
+    localStorage.setItem("adrian:os-theme", nextOsTheme);
+  } catch {
+    /* a private browser can refuse storage */
+  }
+}
+
+function appendPendingImagesBounded(
+  ref: { current: ImageAttachment[] },
+  setPending: (next: ImageAttachment[]) => void,
+  incoming: ImageAttachment[],
+  setError: (msg: string | null) => void,
+  overflowMessage: string,
+): boolean {
+  if (ref.current.length + incoming.length > 4) {
+    setError(overflowMessage);
+    return false;
+  }
+  const next = [...ref.current, ...incoming];
+  ref.current = next;
+  setPending(next);
+  return true;
+}
+
 function CommandSession({ account, accountPending }: { account: ReturnType<typeof useCurrentUserState>["user"]; accountPending: boolean }) {
   const preferenceStorage = useAccountPreferences();
   const profilePhoto = useAccountPhoto(account?.isDevFallback ? null : account?.id ?? null);
@@ -1553,7 +1589,7 @@ const controlsPopoverAnchor = useCallback(() => {
     useWorkspaceInbox(ws, researchHistory, preferenceStorage, setNotice, account?.isDevFallback ? null : account?.id ?? null, bellOpen);
 
   const [now, setNow] = useState<Date | null>(null);
-  const greet = typeof document !== "undefined" && document.querySelector("[data-greeting]")?.getAttribute("data-greeting") || greeting(now ?? new Date());
+  const greet = now ? greeting(now) : "Welcome";
   const [speaking, setSpeaking] = useState(false);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
 
@@ -2470,11 +2506,7 @@ const controlsPopoverAnchor = useCallback(() => {
 
   useEffect(() => {
     const device = window.matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => {
-      const dark = theme === "dark" || (theme === "system" && device.matches);
-      document.documentElement.dataset.theme = dark ? "dark" : "light";
-      document.documentElement.style.colorScheme = dark ? "dark" : "light";
-    };
+    const apply = () => applyOsThemeDataset(theme === "dark" || (theme === "system" && device.matches));
     apply();
     if (theme === "system") device.addEventListener("change", apply);
     try {
@@ -4044,7 +4076,14 @@ const controlsPopoverAnchor = useCallback(() => {
       return;
     }
     if (!file && !images.length) {
-      const attempt = await operator.executeComposer(text, { notionWorkspaceId: active?.notionWorkspaceId, chatId: active?.id });
+      if (turnInFlight.current) { setNotice("The previous command is still being checked. Your draft is unchanged."); return; }
+      turnInFlight.current = true;
+      let attempt: Awaited<ReturnType<typeof operator.executeComposer>>;
+      try {
+        attempt = await operator.executeComposer(text, { notionWorkspaceId: active?.notionWorkspaceId, chatId: active?.id });
+      } finally {
+        turnInFlight.current = false;
+      }
       if (turnOwner.current !== draftOwner || attempt.status === "stale") return;
       if (attempt.status === "busy") { setNotice("The previous command is still being checked. Your draft is unchanged."); return; }
       if (attempt.status === "error") { setError("The command outcome could not be confirmed. Check activity before retrying; your draft is unchanged."); return; }
@@ -4220,7 +4259,7 @@ const controlsPopoverAnchor = useCallback(() => {
     setAgentLog([]);
     setAgentModelReceipts([]);
     setAgentImages([]);
-    if (!replay) setPendingImages([]);
+    if (!replay) { pendingImagesRef.current = []; setPendingImages([]); }
     const prefix = previewPathPrefix(window.location.hostname, window.location.pathname) ?? "";
     const token = getBearerToken();
     try {
@@ -4247,7 +4286,7 @@ const controlsPopoverAnchor = useCallback(() => {
       };
       if (controller.signal.aborted || turnOwner.current !== requestSnapshot.ownerId) return;
       if (canRetryAgentRequest(requestSnapshot, draftOwner, payload)) {
-        if (plannerImages.length) setPendingImages((previous) => previous.length + plannerImages.length <= 4 ? [...previous, ...plannerImages] : previous);
+        if (plannerImages.length) appendPendingImagesBounded(pendingImagesRef, setPendingImages, plannerImages, setError, "You can attach up to 4 images per message. Some previous attachments could not be restored.");
         reportFailure(payload.error || "The agent request was refused before dispatch.", "agent_request_not_sent", requestSnapshot.operationId, () => { void runPlanner(requestSnapshot); });
       }
       setAgentLog(payload.log ?? []);
@@ -4262,7 +4301,7 @@ const controlsPopoverAnchor = useCallback(() => {
           mime: image.mime,
         }));
       if (agentImages.length) {
-        setPendingImages((previous) => previous.length + agentImages.length <= 4 ? [...previous, ...agentImages] : previous);
+        appendPendingImagesBounded(pendingImagesRef, setPendingImages, agentImages, setError, "You can attach up to 4 images per message. Extra generated images remain available below.");
         setAgentImages(agentImages);
       } else {
         setAgentImages([]);
@@ -4418,7 +4457,14 @@ const controlsPopoverAnchor = useCallback(() => {
       return;
     }
     if (!file && !images.length) {
-      const attempt = await operator.executeComposer(text, { notionWorkspaceId: active?.notionWorkspaceId, chatId: active?.id });
+      if (turnInFlight.current) { setNotice("The previous command is still being checked. Your draft is unchanged."); return; }
+      turnInFlight.current = true;
+      let attempt: Awaited<ReturnType<typeof operator.executeComposer>>;
+      try {
+        attempt = await operator.executeComposer(text, { notionWorkspaceId: active?.notionWorkspaceId, chatId: active?.id });
+      } finally {
+        turnInFlight.current = false;
+      }
       if (turnOwner.current !== draftOwner || attempt.status === "stale") return;
       if (attempt.status === "busy") { setNotice("The previous command is still being checked. Your draft is unchanged."); return; }
       if (attempt.status === "error") { setError("The command outcome could not be confirmed. Check activity before retrying; your draft is unchanged."); return; }
@@ -4939,14 +4985,9 @@ const controlsPopoverAnchor = useCallback(() => {
     }
     if (destination.scope !== draftScope) { setError("The conversation changed. Choose the cloud file again in the intended conversation."); return; }
     if (item.kind === "image") {
-      setPendingImages((prev) => {
-        if (prev.length >= 4) {
-          setError("You can attach up to 4 images per message.");
-          return prev;
-        }
-        setError(null); setNotice("Image attached.");
-        return [...prev, { dataUrl: item.dataUrl, name: item.name, mime: item.mime, origin: "attached" }];
-      });
+      if (!appendPendingImagesBounded(pendingImagesRef, setPendingImages, [{ dataUrl: item.dataUrl, name: item.name, mime: item.mime, origin: "attached" as const }], setError, "You can attach up to 4 images per message.")) return;
+      setError(null);
+      setNotice("Image attached.");
       return;
     }
     const remaining = 8000 - (draft.trim() || "Read the attached file.").length - `\n\nAttached file ${item.name}:\n`.length;
@@ -4965,35 +5006,15 @@ const controlsPopoverAnchor = useCallback(() => {
       setNotice(null);
       return { ok: false, error: rejected };
     }
-    if (pendingImagesRef.current.length >= 4) {
-      const error = "You can attach up to 4 images per message.";
-      setError(error);
-      setNotice(null);
-      return { ok: false, error };
-    }
+    const capError = "You can attach up to 4 images per message.";
+    if (pendingImagesRef.current.length >= 4) { setError(capError); setNotice(null); return { ok: false, error: capError }; }
     try {
-      const owner = draftOwner;
-      const scope = draftScope;
+      const owner = draftOwner, scope = draftScope;
       const scaled = await fileToDownscaledDataUrl(file, loadImagePreparationQuality(preferenceStorage));
       if (turnOwner.current !== owner || uploadDestination.current.scope !== scope) return { ok: false, error: "The conversation changed before the image finished preparing." };
-      if (pendingImagesRef.current.length >= 4) {
-        const error = "You can attach up to 4 images per message.";
-        setError(error);
-        setNotice(null);
-        return { ok: false, error };
-      }
-      setPendingImages((prev) => {
-        if (prev.length >= 4) {
-          setError("You can attach up to 4 images per message.");
-          setNotice(null);
-          return prev;
-        }
-        setError(null);
-        setNotice(`Image “${scaled.name}” staged${scaled.scaled ? " (downscaled)" : ""}. Send uses the selected chat route.`);
-        const next = [...prev, { dataUrl: scaled.dataUrl, name: scaled.name, mime: scaled.mime, origin: "attached" as const, preparation: scaled.preparation }];
-        pendingImagesRef.current = next;
-        return next;
-      });
+      if (!appendPendingImagesBounded(pendingImagesRef, setPendingImages, [{ dataUrl: scaled.dataUrl, name: scaled.name, mime: scaled.mime, origin: "attached" as const, preparation: scaled.preparation }], (m) => { setError(m); setNotice(null); }, capError)) return { ok: false, error: capError };
+      setError(null);
+      setNotice(`Image “${scaled.name}” staged${scaled.scaled ? " (downscaled)" : ""}. Send uses the selected chat route.`);
       return { ok: true, name: scaled.name };
     } catch {
       const error = "That image could not be prepared.";
@@ -7915,7 +7936,7 @@ const controlsPopoverAnchor = useCallback(() => {
                     <VoiceModeButton pressed={voiceOverlayOpen} onClick={() => void openVoiceOverlay()} />
                     <VoiceWaveform level={voiceLevel} active={voiceListening || speaking} className="ml-auto" />
                     <button type="button" title={voiceMicAriaLabel(voiceListening)} className={`grid size-11 place-items-center rounded-panel border border-line ${voiceListening ? "bg-accent text-accent-ink" : "text-muted"}`} onClick={() => void listen()} aria-label={voiceMicAriaLabel(voiceListening)} aria-keyshortcuts={VOICE_TOGGLE_SHORTCUT.ariaKeyshortcuts} aria-pressed={voiceListening}>
-                      {voiceListening ? <Square className="size-4" /> : <Mic className="size-4" />}
+                      {voiceListening ? <Square className="size-4" aria-hidden="true" /> : <Mic className="size-4" aria-hidden="true" />}
                     </button></div>
 
                     <ComposerQueue scopeToken={draftScope} title="New chat queue" items={queuedRows} deviceTransfer={draftOwner && account && !account.isDevFallback && !draftPrivate ? { owner: draftOwner, scope: { kind: "home" }, receive: receiveDeviceCue } : undefined}
@@ -7928,10 +7949,10 @@ const controlsPopoverAnchor = useCallback(() => {
                       onEdit={(id, text) => setQueuedDrafts(previous => readCue(previous).map(row => row.id === id ? { ...row, text: text.trim() } : row))}
                       onRestore={restoreChatQueue} />
                     <button type="submit" disabled={busy || ws.halted || (!draft.trim() && pendingImages.length === 0 && !staged)} className="composer-send inline-flex min-h-11 items-center gap-2 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink disabled:opacity-50">
-                      <Send size={20} strokeWidth={1.75} /> {busy ? "Sending" : "Send"}
+                      <Send size={20} strokeWidth={1.75} aria-hidden="true" /> {busy ? "Sending" : "Send"}
                     </button>
-                    <button type="button" className="composer-mic-dictate inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-3 text-sm" data-testid="composer-mic-dictate" aria-label="Mic" title="Mic types into the field. It does not open Speak." onClick={onDictationMic}>
-                      <Mic className="size-4" /> Mic
+                    <button type="button" className="composer-mic-dictate inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-3 text-sm" data-testid="composer-mic-dictate" aria-label="Dictate into message field" title="Mic types into the field. It does not open Speak." onClick={onDictationMic}>
+                      <Mic className="size-4" aria-hidden="true" /> Mic
                     </button>
                     {dictation.phase !== "idle" ? (
                       <button type="button" className="inline-flex min-h-11 items-center rounded-full border border-line px-3 text-sm" data-testid="dictation-done" aria-label="Done" title="Insert the words at the cursor. Nothing is sent." onClick={onDictationMic}>
@@ -7941,7 +7962,7 @@ const controlsPopoverAnchor = useCallback(() => {
                     <button type="button" className="gpt-voice inline-flex min-h-11 items-center gap-2 rounded-full bg-[#2f6bff] px-3 text-sm text-white" aria-label="Speak" title="Speak is the call. It does not type into the field." onClick={openSpeakStage}>
                       <Volume2 className="size-4" /> Speak
                     </button>
-                    <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-3 text-sm" aria-label="Dictation" title="Open the desktop dictation companion" onClick={() => { void fetch("http://127.0.0.1:4198/summon", { method: "POST" }).then((response) => { if (!response.ok) setNotice("The dictation companion is not running. It starts with the installed desktop app, not this website."); }).catch(() => setNotice("The dictation companion is not running on this computer. It is part of the installed desktop app, not this website.")); }}>
+                    <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-3 text-sm" aria-label="Open desktop dictation companion" title="Open the desktop dictation companion" onClick={() => { void fetch("http://127.0.0.1:4198/summon", { method: "POST" }).then((response) => { if (!response.ok) setNotice("The dictation companion is not running. It starts with the installed desktop app, not this website."); }).catch(() => setNotice("The dictation companion is not running on this computer. It is part of the installed desktop app, not this website.")); }}>
                       Dictation
                     </button>
                   </div>
@@ -8020,16 +8041,16 @@ const controlsPopoverAnchor = useCallback(() => {
 
               <div className="gpt-starters" role="group" aria-label="Start a task" data-testid="start-shelf">
                 <button type="button" aria-pressed={homeAction === "image"} onClick={() => { setHomeAction("image"); setCommandMode("ask"); }}>
-                  <Image className="size-5" /> Create an image
+                  <Image className="size-5" aria-hidden="true" /> Create an image
                 </button>
                 <button type="button" aria-pressed={homeAction === "video"} onClick={() => { setHomeAction("video"); setCommandMode("ask"); }}>
-                  <Video className="size-5" /> Create a video
+                  <Video className="size-5" aria-hidden="true" /> Create a video
                 </button>
                 <button type="button" aria-pressed={homeAction === "write"} onClick={() => { setHomeAction("write"); setCommandMode("ask"); }}>
-                  <FileText className="size-5" /> Write or edit
+                  <FileText className="size-5" aria-hidden="true" /> Write or edit
                 </button>
                 <button type="button" aria-pressed={homeAction === "search"} onClick={() => { setHomeAction("search"); setCommandMode("research"); }}>
-                  <Search className="size-5" /> Search the web
+                  <Search className="size-5" aria-hidden="true" /> Search the web
                 </button>
               </div>
               <FirstSteps state={guide} onChange={persistGuide} onOpen={openGuide} />
@@ -8078,7 +8099,7 @@ const controlsPopoverAnchor = useCallback(() => {
                   <StatusRow icon={Bot} name="Voice" detail="Mic types into the field. Translator translates. Speak is the call." pill={speakStageOpen ? "Speak" : "Mic"} tone="muted" />
                   <StatusRow icon={Bot} name="REA" detail="CLI from GitHub runs. Native engines are not installed." pill="Partial" tone="muted" />
                   <StatusRow icon={Square} name="HP" detail="Local device integration" pill="Not paired" tone="danger" />
-                  <p className="mt-3 text-xs text-muted">Grok: {grok}. Checked {stamp(checkedAt) || checkedAt}. {system}</p>
+                  <p className="mt-3 text-xs text-muted">Grok: {grok}. Checked {(now ? stamp(checkedAt) : "") || checkedAt}. {system}</p>
                 </Panel>
                 <Panel title="Recent Activity" action="View all" onAction={() => setView("activity")}>
                   {!ready && (
@@ -8109,6 +8130,7 @@ const controlsPopoverAnchor = useCallback(() => {
 
           {view === "chat" && notionPreview && notionPreview.owner === draftOwner && notionPreview.chatId === active?.id && <NotionPreviewPanel text={notionPreview.text} onDismiss={() => setNotionPreview(null)} />}
           {view === "chat" && (
+            <SurfaceErrorBoundary key={active?.id ?? "chat"} name="Chat">
             <ChatPane
               key={JSON.stringify([draftOwner])}
               workspaceCards={operator.cardsForReceipt}
@@ -8316,6 +8338,7 @@ const controlsPopoverAnchor = useCallback(() => {
                 setNavOpen(false);
               }}
             />
+            </SurfaceErrorBoundary>
           )}
 
           {view === "projects" && (
@@ -9964,7 +9987,7 @@ const controlsPopoverAnchor = useCallback(() => {
         authSignedIn={statusSignedIn === true}
         onSignInRequired={() => setVoiceSignInNotice(true)}
         onCompactSpeak={openSpeakStage}
-        onChatAttachImage={(image) => setPendingImages((prev) => prev.length >= 4 ? prev : [...prev, image])}
+        onChatAttachImage={(image) => { if (appendPendingImagesBounded(pendingImagesRef, setPendingImages, [image], setError, "You can attach up to 4 images per message.")) setError(null); }}
         onDictateToggle={onDictationMic}
         isOverlayMicOpen={() =>
           Boolean(

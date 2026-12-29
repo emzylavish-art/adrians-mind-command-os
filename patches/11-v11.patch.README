@@ -1,0 +1,10 @@
+STUB — not the full v11 patch.
+
+Expected: 27091 bytes, SHA-256 12b9bae65187a57a93935c7829317c8137b0d3a3c674471d5a035912d873f20e
+Drive ID: 1FreX_GE6C5-0KSB2RpY_SEBIEjFYAZhD
+
+Workflow applies from this path once the full file replaces the stub.
+MCP push truncates >~8KB. Use adrian-bridge/drive-to-github-bridge.py with GH_TOKEN
+(see GEMINI_HANDOFF.md) or share the Drive file Anyone-with-link Viewer.
+
+Do not re-apply already-landed smaller files. Scope: feat/chat-locked-visual-upgrade only.

@@ -206,7 +206,7 @@ export async function callConfiguredProvider(input: {
     openai: {
       url: "https://api.openai.com/v1/chat/completions",
       init: { headers: { authorization: "Bearer " + input.key, "content-type": "application/json" },
-        body: JSON.stringify({ model: models.openai, messages: completionMessages, ...(answerTokens === undefined ? {} : { max_tokens: answerTokens }) }) },
+        body: JSON.stringify({ model: models.openai, messages: completionMessages, ...(answerTokens !== undefined ? { max_tokens: answerTokens } : {}) }) },
     },
     anthropic: {
       url: "https://api.anthropic.com/v1/messages",
@@ -218,13 +218,13 @@ export async function callConfiguredProvider(input: {
       init: { headers: { "content-type": "application/json", "x-goog-api-key": input.key }, body: JSON.stringify({
         ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
         contents: messages.map((message) => ({ role: message.role === "assistant" ? "model" : "user", parts: [{ text: message.content }] })),
-        ...(answerTokens === undefined ? {} : { generationConfig: { maxOutputTokens: answerTokens } }),
+        ...(answerTokens !== undefined ? { generationConfig: { maxOutputTokens: answerTokens } } : {}),
       }) },
     },
     openrouter: {
       url: "https://openrouter.ai/api/v1/chat/completions",
       init: { headers: { authorization: "Bearer " + input.key, "content-type": "application/json" },
-        body: JSON.stringify({ model: models.openrouter, messages: completionMessages, provider: OPENROUTER_FREE_ROUTING, ...(answerTokens === undefined ? {} : { max_tokens: answerTokens }) }) },
+        body: JSON.stringify({ model: models.openrouter, messages: completionMessages, provider: OPENROUTER_FREE_ROUTING, ...(answerTokens !== undefined ? { max_tokens: answerTokens } : {}) }) },
     },
   };
   const target = endpoints[input.id];
@@ -289,7 +289,7 @@ export async function callConfiguredProvider(input: {
     return { dispatched: true, executionLocation: "hosted", ok: false, text: "", model: errorModel, ...responseReceipt, httpStatus: 429, retryAfter, retryAfterMs, error: input.id + " rate limited the request. Nothing was substituted." };
   }
   if (response.status === 401 || response.status === 403) return { dispatched: true, executionLocation: "hosted", ok: false, text: "", model: errorModel, ...responseReceipt, httpStatus: response.status, error: input.id + " rejected the API key or account permissions." };
-  if (!response.ok) return { dispatched: true, executionLocation: "hosted", ok: false, text: "", model: errorModel, ...responseReceipt, httpStatus: response.status >= 400 && response.status < 500 ? response.status : undefined, error: input.id + " returned HTTP " + response.status + ". Nothing was substituted." };
+  if (!response.ok) return { dispatched: true, executionLocation: "hosted", ok: false, text: "", model: errorModel, ...responseReceipt, httpStatus: response.status >= 400 && response.status <= 599 ? response.status : undefined, error: input.id + " returned HTTP " + response.status + ". Nothing was substituted." };
   if (input.onDelta && response.body && response.headers?.get("content-type")?.includes("text/event-stream")) {
     const kind = input.id === "anthropic" || input.id === "gemini" ? input.id : "openai";
     const parsed = await consumeProviderStream(kind, { getReader: () => response.body!.getReader() }, input.onDelta, event => {
@@ -430,7 +430,7 @@ export async function routeSelectedModel(input: {
         error: "Local model runner returned HTTP " + response.status + ". Nothing was substituted.", model: reportedModel(payload?.model) };
     }
     if (nativeOllama && input.onDelta && response.body) {
-      const streamed = await consumeOllamaStream({ getReader: () => response.body!.getReader() }, input.onDelta, response.headers);
+      const streamed = await consumeOllamaStream({ getReader: () => response.body!.getReader() }, input.onDelta, response.headers, requestSignal);
       if (circuits) {
         const timedOut = requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError";
         if (timedOut) circuits.failure(circuitKey, { status: null });

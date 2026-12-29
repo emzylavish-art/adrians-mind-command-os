@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "objective": "Close final Chat (/) double-submit, broken inline image fallback, and thread composer icon/label a11y gaps.",
+  "constraints": "STRICT SCOPE: Chat (/) only. Do not touch Speak, Dashboard (?section=dashboard), Build, Research, PR #348, or PR #352. Never push directly to main. Never expose secrets.",
+  "sourceOfTruth": "main @ d791c9a65aa3c76e835c3bad0fdc485ba4c37888",
+  "scope": "Chat (/) thread composer double-submit guards and voice icon/label a11y parity in chat-pane.tsx, plus raster img onError fallbacks in media/inline-image.tsx.",
+  "acceptanceCriteria": [
+    "Pressing Enter or submitting the Chat (/) composer form while busy or halted does not trigger a duplicate onSend().",
+    "Broken raster images in InlineImage (both inline preview and enlarged modal) show an accessible status fallback instead of a broken image icon.",
+    "Decorative Mic/Square/MicOff icons in chat-pane.tsx carry aria-hidden=\"true\" and the Mic button matches aria-label=\"Dictate into message field\".",
+    "APEX record declares exact 1:1 bidirectional parity for chat-pane.tsx and media/inline-image.tsx."
+  ],
+  "implementation": {
+    "summary": "Added !busy && !halted guards to Chat (/) form onSubmit and textarea Enter keyDown in chat-pane.tsx; added aria-hidden=\"true\" on voice/mute/mic icons and aligned Mic aria-label to \"Dictate into message field\" in chat-pane.tsx; added failedSrc state and onError fallback handlers on both inline and dialog <img> elements in media/inline-image.tsx.",
+    "files": [
+      "src/components/mind/chat-pane.tsx",
+      "src/components/mind/media/inline-image.tsx"
+    ]
+  },
+  "verification": [
+    "node scripts/apex-guard.mjs --staged verified exact 1:1 bidirectional parity for 2 changed engineering files.",
+    "node --test scripts/visual/accessibility-guardrails.test.mjs scripts/visual/policy.test.mjs scripts/visual/fixture-states.test.mjs passed 19/19.",
+    "Secret and debug scan across staged diff returned 0 hits.",
+    "git apply --check and git apply --check --reverse verified on clean main @ d791c9a65aa3c76e835c3bad0fdc485ba4c37888, plus clean stacking on chat-reliability-p0-p1-p2.patch + chat-a11y-focus-hydration.patch.",
+    "Sandbox runs Node v18.20.4 without node_modules; npm run typecheck and npm run build (requires Node >=20.19.0) must be run locally or in CI."
+  ],
+  "risks": "Zero hunk overlap with chat-reliability-p0-p1-p2.patch or chat-a11y-focus-hydration.patch. Downstream E2E tests matching the old aria-label=\"Mic\" should use data-testid=\"composer-mic-dictate\" or \"Dictate into message field\"."
+}

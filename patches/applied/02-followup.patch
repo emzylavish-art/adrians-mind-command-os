@@ -1,0 +1,1237 @@
+diff --git a/.apex/records/chat-reliability-p0-p1-p2.json b/.apex/records/chat-reliability-p0-p1-p2.json
+new file mode 100644
+index 0000000..241423d
+--- /dev/null
++++ b/.apex/records/chat-reliability-p0-p1-p2.json
+@@ -0,0 +1,39 @@
++{
++  "schemaVersion": 1,
++  "objective": "Harden Chat (/) SSE streaming reliability, EOF flushing, bounded error handling, abort propagation, and Playwright WCAG/overflow/error-mock QA gates.",
++  "constraints": "STRICT SCOPE: Chat (/) only. Do not modify Speak, Dashboard (?section=dashboard), Build, Research, PR #348, or PR #352. Never push directly to main. Never expose secrets, keys, or tokens.",
++  "sourceOfTruth": "main @ d791c9a65aa3c76e835c3bad0fdc485ba4c37888",
++  "scope": "Chat (/) SSE streaming helpers, provider call/stream abort & token defaults, Playwright visual/a11y/layout fixture scripts, and candidate-browser CI accessibility gate.",
++  "acceptanceCriteria": [
++    "All Chat (/) SSE streaming routes send X-Accel-Buffering: no and cache-control: no-cache, no-store, no-transform while preserving no-store and nosniff contracts.",
++    "Active SSE streams emit periodic : ping\\n\\n keep-alive comments cleared cleanly on finish, abort, or cancel.",
++    "Browser and relay SSE readers flush trailing TextDecoder bytes on EOF before completing or reporting incomplete streams.",
++    "Upstream 5xx HTTP status codes are preserved, OpenAI/Gemini/OpenRouter payloads apply default max token caps, Ollama streaming honors AbortSignal, and askConnectedModule bounds response reads to 500 KB.",
++    "CI browser-accessibility runs in release mode with WCAG 2 A/AA tags, dark+light fixture audits, dynamic timestamp masks, explicit scrollWidth <= clientWidth overflow assertions, opt-in -1px/+1px breakpoint sweeps, and the chat-stream-error route mock."
++  ],
++  "implementation": {
++    "summary": "Added shared SSE_HEADERS and SSE_PING_INTERVAL_MS keep-alive pings across relay, provider-response, and turn.server SSE routes; flushed TextDecoder on EOF in live-turn and relay; preserved 5xx status codes and added default 500-token caps in provider-call; bounded askConnectedModule grok response reads to 500 KB with honest error messages; wired AbortSignal into consumeOllamaStream; expanded Playwright audit/fixture/layout checks for dark+light WCAG A/AA, timestamp masking, workerId metadata, overflow assertions, opt-in -1px/+1px breakpoint sweeps, and chat-stream-error route mocking; flipped candidate-browser accessibility CI mode to release.",
++    "files": [
++      ".github/workflows/candidate-browser.yml",
++      "scripts/visual/audit.mjs",
++      "scripts/visual/chat-layout.mjs",
++      "scripts/visual/fixture-states.mjs",
++      "src/lib/mind/live-turn.ts",
++      "src/lib/mind/provider-call-stream.ts",
++      "src/lib/mind/provider-call.ts",
++      "src/lib/mind/provider-response.ts",
++      "src/lib/mind/relay.ts",
++      "src/lib/mind/stream.ts",
++      "src/lib/mind/turn.server.ts"
++    ]
++  },
++  "verification": [
++    "node --check passed on scripts/visual/audit.mjs, scripts/visual/fixture-states.mjs, and scripts/visual/chat-layout.mjs.",
++    "node --test passed 19/19 across scripts/visual/policy.test.mjs, scripts/visual/fixture-states.test.mjs, and scripts/visual/accessibility-guardrails.test.mjs.",
++    "Secret and debug scan across git diff returned 0 hits.",
++    "node scripts/apex-guard.mjs --staged verified 1:1 bidirectional parity for all changed engineering files.",
++    "git apply --check and git apply --check --reverse verified against main @ d791c9a65aa3c76e835c3bad0fdc485ba4c37888.",
++    "Sandbox runs Node v18.20.4 without node_modules; npm run typecheck and npm run build (requires Node >=20.19.0) must be run locally or in CI."
++  ],
++  "risks": "Flipping browser-accessibility CI mode to release will fail existing PRs if pre-existing critical/serious WCAG or overflow violations exist on Chat (/) or other audited fixtures. Visual screenshot diffs for new light-theme fixture runs and opt-in FIXTURE_BREAKPOINT_SWEEP=true sweeps should be inspected on Node >=20.19.0 with Playwright installed."
++}
+diff --git a/.github/workflows/candidate-browser.yml b/.github/workflows/candidate-browser.yml
+index 6415ac1..4254266 100644
+--- a/.github/workflows/candidate-browser.yml
++++ b/.github/workflows/candidate-browser.yml
+@@ -185,9 +185,9 @@ jobs:
+           fi
+         env:
+           VISUAL_ARTIFACT_DIR: ${{ runner.temp }}/visual-accessibility-${{ matrix.group }}
+-          VISUAL_AUDIT_MODE: report
++          VISUAL_AUDIT_MODE: release
+           VISUAL_VIEWPORTS: ${{ matrix.viewports }}
+-          VISUAL_FIXTURE_STATES: plugins-connected,plugins-permission-denied,build-runtime-unavailable,build-revision-conflict,settings-save-failed,chat-interrupted,agent-blocked
++          VISUAL_FIXTURE_STATES: plugins-connected,plugins-permission-denied,build-runtime-unavailable,build-revision-conflict,settings-save-failed,chat-interrupted,chat-stream-error,agent-blocked
+           FIXTURE_AUTH_ENABLED: "true"
+       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+         if: always()
+diff --git a/scripts/visual/audit.mjs b/scripts/visual/audit.mjs
+index bdc004a..b1d2c27 100644
+--- a/scripts/visual/audit.mjs
++++ b/scripts/visual/audit.mjs
+@@ -168,7 +168,7 @@ async function auditState(page, viewportName, theme, label, report, fixtureName,
+   const beforeAccessibility = await page.evaluate(buildStyleSnapshot);
+   let axeTimer;
+   const accessibility = await Promise.race([
+-    new AxeBuilder({ page }).analyze(),
++    new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze(),
+     new Promise((_, reject) => {
+       axeTimer = setTimeout(() => reject(new Error(`TimeoutError: axe analyze exceeded 45s on ${viewportName}/${theme}/${label}`)), 45_000);
+     }),
+@@ -181,8 +181,8 @@ async function auditState(page, viewportName, theme, label, report, fixtureName,
+     failedRequests: evidence.failedRequests.splice(0, 10),
+     badResponses: evidence.badResponses.splice(0, 10),
+   } : undefined;
+-  const shot = fixtureName ? `${viewportName}-fixture-${slug(fixtureName)}.png` : `${viewportName}-${theme}-${slug(label)}.png`;
+-  await page.screenshot({ path: resolve(artifactDir, shot), fullPage: false });
++  const shot = fixtureName ? (theme === "dark" ? `${viewportName}-fixture-${slug(fixtureName)}.png` : `${viewportName}-${theme}-fixture-${slug(fixtureName)}.png`) : `${viewportName}-${theme}-${slug(label)}.png`;
++  await page.screenshot({ path: resolve(artifactDir, shot), fullPage: false, mask: [page.locator('time, [data-testid="message-timestamp"]')] });
+   report.states.push({
+     viewport: viewportName,
+     theme,
+@@ -358,28 +358,30 @@ try {
+     await context.close();
+     }
+     for (const fixtureName of requestedFixtures) {
+-      const fixtureContext = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, isMobile: viewport.isMobile, serviceWorkers: "block" });
+-      const fixture = VISUAL_FIXTURES[fixtureName];
+-      const transport = await installVisualFixture(fixtureContext, baseUrl, fixtureName);
+-      const page = await fixtureContext.newPage();
+-      observeBrowser(page);
+-      const browserErrors = [];
+-      page.on("pageerror", (error) => browserErrors.push(error.stack || error.message));
+-      page.on("console", (message) => { if (message.type() === "error") browserErrors.push(message.text()); });
+-      try {
+-        await page.addInitScript(() => window.localStorage.setItem("amcos.theme.v1", "dark"));
+-        await page.goto(new URL(fixture.path, baseUrl).href, { waitUntil: "domcontentloaded" });
+-        if (fixture.action) await fixture.action(page);
+-        await page.getByText(fixture.expectedText, { exact: false }).filter({ visible: true }).first().waitFor({ state: "visible", timeout: 15_000 });
+-        await auditState(page, viewport.name, "dark", fixture.destination, report, fixtureName);
+-        const captured = report.states.at(-1);
+-        captured.fixture = { id: fixtureName, synthetic: true, transport: transport.summary() };
+-      } catch (error) {
+-        const shot = `${viewport.name}-fixture-${slug(fixtureName)}-failed.png`;
+-        await page.screenshot({ path: resolve(artifactDir, shot), fullPage: false }).catch(() => {});
+-        report.failures.push({ viewport: viewport.name, theme: "dark", label: fixtureName, screenshot: shot, browserErrors: browserErrors.slice(0, 10), error: error instanceof Error ? error.message : String(error) });
++      for (const theme of ["dark", "light"]) {
++        const fixtureContext = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, isMobile: viewport.isMobile, serviceWorkers: "block" });
++        const fixture = VISUAL_FIXTURES[fixtureName];
++        const transport = await installVisualFixture(fixtureContext, baseUrl, fixtureName);
++        const page = await fixtureContext.newPage();
++        observeBrowser(page);
++        const browserErrors = [];
++        page.on("pageerror", (error) => browserErrors.push(error.stack || error.message));
++        page.on("console", (message) => { if (message.type() === "error") browserErrors.push(message.text()); });
++        try {
++          await page.addInitScript((selectedTheme) => window.localStorage.setItem("amcos.theme.v1", selectedTheme), theme);
++          await page.goto(new URL(fixture.path, baseUrl).href, { waitUntil: "domcontentloaded" });
++          if (fixture.action) await fixture.action(page);
++          await page.getByText(fixture.expectedText, { exact: false }).filter({ visible: true }).first().waitFor({ state: "visible", timeout: 15_000 });
++          await auditState(page, viewport.name, theme, fixture.destination, report, fixtureName);
++          const captured = report.states.at(-1);
++          captured.fixture = { id: fixtureName, synthetic: true, transport: transport.summary() };
++        } catch (error) {
++          const shot = theme === "dark" ? `${viewport.name}-fixture-${slug(fixtureName)}-failed.png` : `${viewport.name}-${theme}-fixture-${slug(fixtureName)}-failed.png`;
++          await page.screenshot({ path: resolve(artifactDir, shot), fullPage: false }).catch(() => {});
++          report.failures.push({ viewport: viewport.name, theme, label: fixtureName, screenshot: shot, browserErrors: browserErrors.slice(0, 10), error: error instanceof Error ? error.message : String(error) });
++        }
++        finally { await fixtureContext.close(); }
+       }
+-      finally { await fixtureContext.close(); }
+     }
+   }
+ } catch (error) {
+diff --git a/scripts/visual/chat-layout.mjs b/scripts/visual/chat-layout.mjs
+index edbab8b..5ffb385 100644
+--- a/scripts/visual/chat-layout.mjs
++++ b/scripts/visual/chat-layout.mjs
+@@ -41,7 +41,12 @@ async function centerIsReachable(locator) {
+   });
+ }
+ 
+-const viewports = process.env.FIXTURE_QUICK === "true" ? [[390, 844, 100]] : [[390, 844, 100], [844, 390, 100], [320, 500, 100], [1024, 768, 200]];
++const BREAKPOINT_SWEEP_VIEWPORTS = [[639, 844, 100], [640, 844, 100], [641, 844, 100], [767, 844, 100], [768, 844, 100], [769, 844, 100], [1023, 844, 100], [1024, 844, 100], [1025, 844, 100]];
++const viewports = process.env.FIXTURE_QUICK === "true"
++  ? [[390, 844, 100]]
++  : process.env.FIXTURE_BREAKPOINT_SWEEP === "true"
++    ? [...BREAKPOINT_SWEEP_VIEWPORTS]
++    : [[390, 844, 100], [844, 390, 100], [320, 500, 100], [1024, 768, 200]];
+ for (const [width, height, rootPercent] of viewports) {
+   const browser = await ({ chromium, webkit })[engine].launch({ executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined, ...(engine === "chromium" ? { args: ["--disable-gpu", "--disable-dev-shm-usage"] } : {}) });
+   report.browserVersion = browser.version();
+@@ -248,6 +253,8 @@ for (const [width, height, rootPercent] of viewports) {
+           await composer.getByRole("list", { name: "Attached images" }).waitFor();
+           await message.fill(Array(15).fill("Multiline draft").join("\n"));
+         }
++        const docOverflowPx = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth));
++        assert(docOverflowPx <= 1, `Horizontal overflow (${docOverflowPx}px) at ${width}x${height} / ${count} turns.`);
+         assert(await centerIsReachable(composer.getByRole("button", { name: "Send", exact: true })), `Send clipped on ${width}×${height} / ${count} turns.`);
+         await page.screenshot({ path: resolve(artifactDir, `${label}-${count}-turns.png`) });
+         const metrics = await page.evaluate(async () => {
+diff --git a/scripts/visual/fixture-states.mjs b/scripts/visual/fixture-states.mjs
+index d4c567d..cefd160 100644
+--- a/scripts/visual/fixture-states.mjs
++++ b/scripts/visual/fixture-states.mjs
+@@ -60,6 +60,7 @@ export const VISUAL_FIXTURES = {
+     await page.getByRole("button", { name: "Save request policy", exact: true }).click();
+   } },
+   "chat-interrupted": { path: "/?section=chat&chat=fixture-chat", destination: "Chat fixture", expectedText: "Synthetic interrupted reply; completion is unverified.", workspace: () => ({ ...blank(), chats: [{ id: "fixture-chat", title: "Synthetic interrupted conversation", memory: "off", temporary: false, autonomy: "ask", projectId: null, retrievalLog: [], messages: [{ id: "fixture-message", role: "assistant", content: "Synthetic interrupted reply; completion is unverified.", at, delivery: "stopped", provider: "fixture", model: "not-a-live-model" }] }] }) },
++  "chat-stream-error": { path: "/?section=chat&chat=fixture-error-chat", destination: "Chat stream error", expectedText: "Rate limited by fixture provider (HTTP 429).", workspace: () => ({ ...blank(), chats: [{ id: "fixture-error-chat", title: "Synthetic stream error conversation", memory: "off", temporary: false, autonomy: "ask", projectId: null, retrievalLog: [], messages: [{ id: "fixture-error-msg", role: "assistant", content: "Rate limited by fixture provider (HTTP 429).", at, delivery: "error", provider: "fixture", model: "not-a-live-model" }] }] }) },
+   "agent-blocked": { path: "/?section=runs", destination: "Runs", expectedText: "Synthetic blocked task", workspace: () => {
+     const agent = { id: "fixture-agent", name: "Synthetic agent", description: "Fixture only", role: "fixture", instructions: "Never invoke services", version: 1, tools: [], projectId: null, memory: "off", maxSteps: 1, approval: "ask", archived: false, createdAt: at, updatedAt: at };
+     return { ...blank(), agents: [agent], runs: [{ id: "fixture-run", agentId: agent.id, parentId: null, depth: 0, goal: "Synthetic blocked task", state: "waiting_approval", step: 0, maxSteps: 1, workerId: null, leaseUntil: null, approvedActions: [], plan: [], result: "", error: "Fixture approval required", createdAt: at, updatedAt: at }] };
+@@ -91,6 +92,10 @@ export function fixtureResponse(name, method, pathname, body = {}, providerModel
+   if (method === "GET" && pathname === "/api/mind/build/capabilities") return json({ ok: true, capabilities: [], runtimes: [accountRuntime] });
+   if (method === "GET" && pathname === "/api/mind/pc/status") return json({ ok: true, agents: [], onlineAgentIds: [], detail: "Synthetic offline devices." });
+   if (method === "GET" && pathname === "/api/mind/providers") return json({ ok: true, providers: [] });
++  if (name === "chat-stream-error" && pathname === "/api/mind/turn") {
++    if (method === "GET") return json({ operationId: "1735200000000-00000000-0000-4000-8000-000000000000", timeoutMs: 30000 });
++    if (method === "POST") return { status: 429, contentType: "application/json", body: JSON.stringify({ ok: false, error: "Rate limited by fixture provider (HTTP 429).", code: "rate_limited" }), headers: { "X-Mind-Workspace": "hosted", "cache-control": "no-store", "retry-after": "2" } };
++  }
+   if (pathname === "/api/mind/dispatch-policy") {
+     if (method === "GET") return json({ ok: true, policy: { paused: false, dailyLimit: 1000, usedToday: 0, revision: 1 } });
+     if (method === "POST") return json({ ok: false, error: "Fixture persistence failure: previous account policy preserved." }, 503);
+@@ -133,7 +138,7 @@ export async function installVisualFixture(context, baseUrl, name, options = {})
+     return route.continue();
+   });
+   await context.routeWebSocket("**/*", (socket) => { counts.blocked++; socket.close(); });
+-  await context.addInitScript(({ workspace, fixtureId, preserveOnReload, origin }) => {
++  await context.addInitScript(({ workspace, fixtureId, workerId, preserveOnReload, origin }) => {
+     if (location.origin !== origin) return;
+     if (!preserveOnReload || sessionStorage.getItem("mind.fixture.initialized") !== fixtureId) {
+       localStorage.clear();
+@@ -142,8 +147,12 @@ export async function installVisualFixture(context, baseUrl, name, options = {})
+       localStorage.setItem("amcos.workspace.v1.u.fixture-owner", JSON.stringify(workspace));
+       sessionStorage.setItem("mind.fixture.initialized", fixtureId);
+     }
+-    const markFixture = () => { if (document.documentElement) document.documentElement.dataset.visualFixture = fixtureId; };
++    const markFixture = () => {
++      if (!document.documentElement) return;
++      document.documentElement.dataset.visualFixture = fixtureId;
++      if (workerId) document.documentElement.dataset.visualWorker = workerId;
++    };
+     markFixture(); document.addEventListener("DOMContentLoaded", markFixture, { once: true });
+-  }, { workspace: options.workspace || (fixture.workspace ? fixture.workspace() : blank()), fixtureId: name, preserveOnReload: options.preserveOnReload === true, origin: new URL(baseUrl).origin });
+-  return { summary: () => ({ ...counts, mode: "intercepted synthetic responses", physicalDevice: false }) };
++  }, { workspace: options.workspace || (fixture.workspace ? fixture.workspace() : blank()), fixtureId: name, workerId: typeof options.workerId === "string" ? options.workerId : "", preserveOnReload: options.preserveOnReload === true, origin: new URL(baseUrl).origin });
++  return { summary: () => ({ ...counts, workerId: typeof options.workerId === "string" ? options.workerId : null, mode: "intercepted synthetic responses", physicalDevice: false }) };
+ }
+diff --git a/src/lib/mind/live-turn.ts b/src/lib/mind/live-turn.ts
+index 7e8cb2e..107ae1a 100644
+--- a/src/lib/mind/live-turn.ts
++++ b/src/lib/mind/live-turn.ts
+@@ -183,8 +183,13 @@ export async function consumeMindTurn(input: {
+       };
+     }
+     if (input.signal.aborted) return stop();
+-    if (step.done) break;
+-    carry += decoder.decode(step.value, { stream: true });
++    if (step.done) {
++      carry += decoder.decode();
++      if (!carry.trim()) break;
++      carry += "\n\n";
++    } else {
++      carry += decoder.decode(step.value, { stream: true });
++    }
+     const pulled = pullMindEvents(carry);
+     carry = pulled.rest;
+     for (const event of pulled.events) {
+@@ -229,6 +234,7 @@ export async function consumeMindTurn(input: {
+         return finished;
+       }
+     }
++    if (step.done) break;
+   }
+   return { ok: false, error: "The model connection closed before the reply finished. The provider may have processed this request.", code: "stream_incomplete", deliveryUncertain: true, ...evidence };
+ }
+diff --git a/src/lib/mind/provider-call-stream.ts b/src/lib/mind/provider-call-stream.ts
+index 9cd3f0b..0c65dcf 100644
+--- a/src/lib/mind/provider-call-stream.ts
++++ b/src/lib/mind/provider-call-stream.ts
+@@ -8,10 +8,19 @@ export function mergeProviderReceipt(previous: ProviderReceipt, next: ProviderRe
+ }
+ 
+ /** Native Ollama emits newline-delimited JSON; private thinking fields are not answer deltas. */
+-export async function consumeOllamaStream(body: { getReader: () => ReadableStreamDefaultReader<Uint8Array> }, onDelta: (text: string) => void, headers?: Pick<Headers, "get">) {
++export async function consumeOllamaStream(body: { getReader: () => ReadableStreamDefaultReader<Uint8Array> }, onDelta: (text: string) => void, headers?: Pick<Headers, "get">, signal?: AbortSignal) {
+   const reader = body.getReader(), decoder = new TextDecoder();
+   let pending = "", text = "", model = reportedModel(null), complete = false, characters = 0;
+   let receipt = readProviderReceipt("ollama", null, headers);
++  const onAbort = () => { void reader.cancel().catch(() => undefined); };
++  if (signal) {
++    if (signal.aborted) {
++      await reader.cancel().catch(() => undefined);
++      reader.releaseLock();
++      return { ok: false, text: "", model, ...receipt, delivery: "streamed" as const, error: "The local model stream was canceled before completion. Its partial answer was not saved as a completed response." };
++    }
++    signal.addEventListener("abort", onAbort, { once: true });
++  }
+   const row = (line: string) => {
+     if (!line.trim()) return;
+     const value = JSON.parse(line);
+@@ -23,15 +32,23 @@ export async function consumeOllamaStream(body: { getReader: () => ReadableStrea
+   };
+   try {
+     for (;;) {
++      if (signal?.aborted) return { ok: false, text: "", model, ...receipt, delivery: "streamed" as const, error: "The local model stream was canceled before completion. Its partial answer was not saved as a completed response." };
+       const next = await reader.read(); if (next.done) break;
+       const chunk = decoder.decode(next.value, { stream: true }); characters += chunk.length;
+       if (characters > 8_000_000) throw new Error("The local model response exceeded its supported size.");
+       pending += chunk; let at: number;
+       while ((at = pending.indexOf("\n")) >= 0) { row(pending.slice(0, at)); pending = pending.slice(at + 1); }
+     }
++    if (signal?.aborted) return { ok: false, text: "", model, ...receipt, delivery: "streamed" as const, error: "The local model stream was canceled before completion. Its partial answer was not saved as a completed response." };
+     pending += decoder.decode(); if (pending.trim()) row(pending);
+     if (!complete || !text.trim()) return { ok: false, text: "", model, ...receipt, delivery: "streamed" as const, error: "The local model stream ended without a complete answer. No retry or provider fallback was started." };
+     return { ok: true, text: text.trim(), model, ...receipt, delivery: "streamed" as const, error: "" };
+-  } catch { return { ok: false, text: "", model, ...receipt, delivery: "streamed" as const, error: "The local model stream could not be completed. Its partial answer was not saved as a completed response." }; }
+-  finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
++  } catch {
++    if (signal?.aborted) return { ok: false, text: "", model, ...receipt, delivery: "streamed" as const, error: "The local model stream was canceled before completion. Its partial answer was not saved as a completed response." };
++    return { ok: false, text: "", model, ...receipt, delivery: "streamed" as const, error: "The local model stream could not be completed. Its partial answer was not saved as a completed response." };
++  } finally {
++    signal?.removeEventListener("abort", onAbort);
++    await reader.cancel().catch(() => undefined);
++    reader.releaseLock();
++  }
+ }
+diff --git a/src/lib/mind/provider-call.ts b/src/lib/mind/provider-call.ts
+index e308053..c265bac 100644
+--- a/src/lib/mind/provider-call.ts
++++ b/src/lib/mind/provider-call.ts
+@@ -206,7 +206,7 @@ export async function callConfiguredProvider(input: {
+     openai: {
+       url: "https://api.openai.com/v1/chat/completions",
+       init: { headers: { authorization: "Bearer " + input.key, "content-type": "application/json" },
+-        body: JSON.stringify({ model: models.openai, messages: completionMessages, ...(answerTokens === undefined ? {} : { max_tokens: answerTokens }) }) },
++        body: JSON.stringify({ model: models.openai, messages: completionMessages, max_tokens: answerTokens ?? 500 }) },
+     },
+     anthropic: {
+       url: "https://api.anthropic.com/v1/messages",
+@@ -218,13 +218,13 @@ export async function callConfiguredProvider(input: {
+       init: { headers: { "content-type": "application/json", "x-goog-api-key": input.key }, body: JSON.stringify({
+         ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
+         contents: messages.map((message) => ({ role: message.role === "assistant" ? "model" : "user", parts: [{ text: message.content }] })),
+-        ...(answerTokens === undefined ? {} : { generationConfig: { maxOutputTokens: answerTokens } }),
++        generationConfig: { maxOutputTokens: answerTokens ?? 500 },
+       }) },
+     },
+     openrouter: {
+       url: "https://openrouter.ai/api/v1/chat/completions",
+       init: { headers: { authorization: "Bearer " + input.key, "content-type": "application/json" },
+-        body: JSON.stringify({ model: models.openrouter, messages: completionMessages, provider: OPENROUTER_FREE_ROUTING, ...(answerTokens === undefined ? {} : { max_tokens: answerTokens }) }) },
++        body: JSON.stringify({ model: models.openrouter, messages: completionMessages, provider: OPENROUTER_FREE_ROUTING, max_tokens: answerTokens ?? 500 }) },
+     },
+   };
+   const target = endpoints[input.id];
+@@ -289,7 +289,7 @@ export async function callConfiguredProvider(input: {
+     return { dispatched: true, executionLocation: "hosted", ok: false, text: "", model: errorModel, ...responseReceipt, httpStatus: 429, retryAfter, retryAfterMs, error: input.id + " rate limited the request. Nothing was substituted." };
+   }
+   if (response.status === 401 || response.status === 403) return { dispatched: true, executionLocation: "hosted", ok: false, text: "", model: errorModel, ...responseReceipt, httpStatus: response.status, error: input.id + " rejected the API key or account permissions." };
+-  if (!response.ok) return { dispatched: true, executionLocation: "hosted", ok: false, text: "", model: errorModel, ...responseReceipt, httpStatus: response.status >= 400 && response.status < 500 ? response.status : undefined, error: input.id + " returned HTTP " + response.status + ". Nothing was substituted." };
++  if (!response.ok) return { dispatched: true, executionLocation: "hosted", ok: false, text: "", model: errorModel, ...responseReceipt, httpStatus: response.status >= 400 && response.status <= 599 ? response.status : undefined, error: input.id + " returned HTTP " + response.status + ". Nothing was substituted." };
+   if (input.onDelta && response.body && response.headers?.get("content-type")?.includes("text/event-stream")) {
+     const kind = input.id === "anthropic" || input.id === "gemini" ? input.id : "openai";
+     const parsed = await consumeProviderStream(kind, { getReader: () => response.body!.getReader() }, input.onDelta, event => {
+@@ -430,7 +430,7 @@ export async function routeSelectedModel(input: {
+         error: "Local model runner returned HTTP " + response.status + ". Nothing was substituted.", model: reportedModel(payload?.model) };
+     }
+     if (nativeOllama && input.onDelta && response.body) {
+-      const streamed = await consumeOllamaStream({ getReader: () => response.body!.getReader() }, input.onDelta, response.headers);
++      const streamed = await consumeOllamaStream({ getReader: () => response.body!.getReader() }, input.onDelta, response.headers, requestSignal);
+       if (circuits) {
+         const timedOut = requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError";
+         if (timedOut) circuits.failure(circuitKey, { status: null });
+diff --git a/src/lib/mind/provider-response.ts b/src/lib/mind/provider-response.ts
+index 256cc34..1d1ea9b 100644
+--- a/src/lib/mind/provider-response.ts
++++ b/src/lib/mind/provider-response.ts
+@@ -1,4 +1,4 @@
+-import { normalizeTurnCallEvidence } from "./stream.ts";
++import { SSE_HEADERS, SSE_PING_INTERVAL_MS, normalizeTurnCallEvidence } from "./stream.ts";
+ import { normalizeConsultation, type ConsultEvidence } from "./model-consult.ts";
+ import { providerErrorCode, turnErrorCode } from "./turn-error.ts";
+ 
+@@ -7,9 +7,12 @@ export function providerResponse<T extends { ok: boolean; error?: string }>(work
+   const controller = new AbortController(); let closed = false;
+   const stop = () => controller.abort(signal.reason); signal.addEventListener("abort", stop, { once: true }); if (signal.aborted) stop();
+   const encoder = new TextEncoder();
++  let pingTimer: ReturnType<typeof setInterval> | undefined;
++  const stopPing = () => { if (pingTimer !== undefined) { clearInterval(pingTimer); pingTimer = undefined; } };
+   return new Response(new ReadableStream<Uint8Array>({
+     async start(stream) {
+       const send = (event: string, value: unknown) => { if (!closed) stream.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(value)}\n\n`)); };
++      pingTimer = setInterval(() => { if (closed) { stopPing(); return; } try { stream.enqueue(encoder.encode(": ping\n\n")); } catch { stopPing(); } }, SSE_PING_INTERVAL_MS);
+       try {
+         const result = await work((text) => { if (!controller.signal.aborted) send("delta", { text }); }, controller.signal);
+         const primary = result as T & { httpStatus?: number; code?: unknown; dispatched?: boolean };
+@@ -20,10 +23,10 @@ export function providerResponse<T extends { ok: boolean; error?: string }>(work
+         else send("error", { error: result.error || "The selected provider did not complete this request.", code: providerErrorCode(primary.httpStatus, primary.code), ...evidence });
+       }
+       catch { send("error", { error: "The selected provider connection ended before completion. No fallback or repeat request was started.", code: "unknown" }); }
+-      finally { signal.removeEventListener("abort", stop); if (!closed) { closed = true; stream.close(); } }
++      finally { stopPing(); signal.removeEventListener("abort", stop); if (!closed) { closed = true; stream.close(); } }
+     },
+-    cancel() { closed = true; controller.abort(); signal.removeEventListener("abort", stop); },
+-  }), { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
++    cancel() { stopPing(); closed = true; controller.abort(); signal.removeEventListener("abort", stop); },
++  }), { headers: { ...SSE_HEADERS } });
+ }
+ 
+ /** Deliver completed helper receipts before starting the primary; a later failure cannot erase their usage. */
+@@ -33,10 +36,13 @@ export function consultationResponse(work: () => Promise<Response>, completed: C
+   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+   let closed = false;
+   let stop: (() => void) | undefined;
++  let pingTimer: ReturnType<typeof setInterval> | undefined;
++  const stopPing = () => { if (pingTimer !== undefined) { clearInterval(pingTimer); pingTimer = undefined; } };
+   return new Response(new ReadableStream<Uint8Array>({
+     async start(stream) {
+       const send = (name: string, value: unknown) => { if (!closed) stream.enqueue(encoder.encode(`event: ${name}\ndata: ${JSON.stringify(value)}\n\n`)); };
+-      const finish = () => { if (!closed) { closed = true; if (stop) signal.removeEventListener("abort", stop); stream.close(); } };
++      pingTimer = setInterval(() => { if (closed) { stopPing(); return; } try { stream.enqueue(encoder.encode(": ping\n\n")); } catch { stopPing(); } }, SSE_PING_INTERVAL_MS);
++      const finish = () => { stopPing(); if (!closed) { closed = true; if (stop) signal.removeEventListener("abort", stop); stream.close(); } };
+       stop = () => { send("canceled", { error: "Stopped. The unfinished reply was not saved.", code: "user_stopped", consultation }); void reader?.cancel().catch(() => undefined); finish(); };
+       send("consultation", { consultation });
+       if (signal.aborted) { stop(); return; }
+@@ -65,6 +71,6 @@ export function consultationResponse(work: () => Promise<Response>, completed: C
+         send("error", { error: "The primary connection ended before completion. Completed helper calls remain in usage.", code: "unknown", consultation });
+       } finally { finish(); }
+     },
+-    cancel() { closed = true; if (stop) signal.removeEventListener("abort", stop); void reader?.cancel().catch(() => undefined); },
+-  }), { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
++    cancel() { stopPing(); closed = true; if (stop) signal.removeEventListener("abort", stop); void reader?.cancel().catch(() => undefined); },
++  }), { headers: { ...SSE_HEADERS } });
+ }
+diff --git a/src/lib/mind/relay.ts b/src/lib/mind/relay.ts
+index 4c51e96..fc70007 100644
+--- a/src/lib/mind/relay.ts
++++ b/src/lib/mind/relay.ts
+@@ -1,4 +1,4 @@
+-import { createSseFeed, pushSse, reportedModel, type ModelUsage } from "./stream.ts";
++import { SSE_HEADERS, SSE_PING_INTERVAL_MS, createSseFeed, pushSse, reportedModel, type ModelUsage } from "./stream.ts";
+ import { withFailureEnvelope } from "./failure-envelope.ts";
+ import { CHAT_DISCONNECT_REPLY, CHAT_TIMEOUT_REPLY, chatTurnTimeoutMs } from "./turn-timeouts.ts";
+ export { CHAT_DISCONNECT_REPLY };
+@@ -98,6 +98,13 @@ export function relayModelStream(input: {
+   // Later local bookkeeping throws (stream enqueue/close/serialisation) must
+   // never overwrite that recorded outcome.
+   let breakerSettled = false;
++  let pingTimer: ReturnType<typeof setInterval> | undefined;
++  const stopPing = () => {
++    if (pingTimer !== undefined) {
++      clearInterval(pingTimer);
++      pingTimer = undefined;
++    }
++  };
+   const settle = async (ok: boolean) => {
+     if (settled) return;
+     settled = true;
+@@ -106,6 +113,10 @@ export function relayModelStream(input: {
+ 
+   const stream = new ReadableStream<Uint8Array>({
+     async start(controller) {
++      pingTimer = setInterval(() => {
++        if (closed) { stopPing(); return; }
++        try { controller.enqueue(encoder.encode(": ping\n\n")); } catch { stopPing(); }
++      }, SSE_PING_INTERVAL_MS);
+       const send = (event: string, data: unknown) => {
+         if (closed) return;
+         const payload = (event === "error" || event === "canceled") && data && typeof data === "object" ? withFailureEnvelope({ ...data, ...(input.meta?.helperReceipts ? { helperReceipts: input.meta.helperReceipts } : {}) }, {
+@@ -116,6 +127,7 @@ export function relayModelStream(input: {
+         controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`));
+       };
+       const finish = async (ok = false) => {
++        stopPing();
+         await settle(ok);
+         if (closed) return;
+         closed = true;
+@@ -284,7 +296,7 @@ export function relayModelStream(input: {
+           await stopped();
+           return;
+         }
+-        const tail = pushSse(feed, "\n");
++        const tail = pushSse(feed, decoder.decode() + "\n");
+         if (tail.bad || !feed.text.trim()) {
+           if (input.circuits && input.circuitKey) { breakerSettled = true; input.circuits.success(input.circuitKey); }
+           send("error", {
+@@ -321,6 +333,7 @@ export function relayModelStream(input: {
+       }
+     },
+     async cancel() {
++      stopPing();
+       linked.abort();
+       try {
+         await reader?.cancel();
+@@ -334,10 +347,6 @@ export function relayModelStream(input: {
+   });
+ 
+   return new Response(stream, {
+-    headers: {
+-      "content-type": "text/event-stream",
+-      "cache-control": "no-store",
+-      "x-content-type-options": "nosniff",
+-    },
++    headers: { ...SSE_HEADERS },
+   });
+ }
+diff --git a/src/lib/mind/stream.ts b/src/lib/mind/stream.ts
+index 4dc051d..51ddf0e 100644
+--- a/src/lib/mind/stream.ts
++++ b/src/lib/mind/stream.ts
+@@ -11,6 +11,17 @@ import { turnErrorCode, type TurnErrorCode } from "./turn-error.ts";
+ /** Honest label when a done event did not confirm which model answered. */
+ export const UNKNOWN_MODEL_LABEL = "model unknown";
+ 
++/** Shared SSE anti-buffering headers; includes no-store to satisfy API header contracts. */
++export const SSE_HEADERS: Readonly<Record<string, string>> = Object.freeze({
++  "content-type": "text/event-stream",
++  "cache-control": "no-cache, no-store, no-transform",
++  "x-accel-buffering": "no",
++  "x-content-type-options": "nosniff",
++});
++
++/** Keep-alive interval during quiet tool pauses so proxies do not drop idle SSE streams. */
++export const SSE_PING_INTERVAL_MS = 12_000;
++
+ export function reportedModel(value: unknown): string {
+   return typeof value === "string" && value.trim() ? value.trim() : UNKNOWN_MODEL_LABEL;
+ }
+diff --git a/src/lib/mind/turn.server.ts b/src/lib/mind/turn.server.ts
+index c6b3081..2763997 100644
+--- a/src/lib/mind/turn.server.ts
++++ b/src/lib/mind/turn.server.ts
+@@ -16,6 +16,7 @@ import { createAgentReadOnlyTools, selectRelevantConnectedTools, shouldUseConnec
+ import { createAgentGithubReadTools } from "./agent-github-read.server.ts";
+ import { emptyWorkspace } from "./workspace.ts";
+ import { consultationResponse, providerResponse } from "./provider-response.ts";
++import { SSE_HEADERS } from "./stream.ts";
+ import { isOpenRouterFreeModel } from "./provider-catalog.ts";
+ import { sharedProviderCircuits } from "./integration-resilience.ts";
+ import { validatePrimaryConfiguration } from "./turn-primary-selection.ts";
+@@ -299,7 +300,7 @@ function logicSse(input: {
+   };
+   const body = `event: delta\ndata: ${JSON.stringify({ text: input.text })}\n\nevent: done\ndata: ${JSON.stringify(done)}\n\n`;
+   return new Response(body, {
+-    headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" },
++    headers: { ...SSE_HEADERS },
+   });
+ }
+ 
+@@ -512,7 +513,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
+     const result=await readAuthorizedNativeConnector(userId,nativeRead,scope.workspaceId,request.signal,()=>{if(!anyDispatched)markDispatched();});
+     if(!result.ok)return json({ok:false,provider:label,error:result.text},409);
+     const done={text:result.text,provider:label,model:label+" API",usage:null,usedIds:[],requestId:null};
+-    return new Response("event: delta\ndata: "+JSON.stringify({text:result.text})+"\n\nevent: done\ndata: "+JSON.stringify(done)+"\n\n",{headers:{"content-type":"text/event-stream","cache-control":"no-store","x-content-type-options":"nosniff"}});
++    return new Response("event: delta\ndata: "+JSON.stringify({text:result.text})+"\n\nevent: done\ndata: "+JSON.stringify(done)+"\n\n",{headers:{...SSE_HEADERS}});
+   }
+   const savedRead=typeof body.text==="string"&&!sanitizeAttachments(body.images).length?savedReadIntent(body.text):null;
+   if(savedRead){
+@@ -523,7 +524,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
+     const result=await runAuthorizedSavedRead(userId,savedRead,request.signal,()=>{if(!anyDispatched)markDispatched();});
+     if(!result.ok)return json({ok:false,provider:result.label,error:result.text},409);
+     const done={text:result.text,provider:result.label,model:"Saved connector",usage:null,usedIds:[],requestId:null};
+-    return new Response("event: delta\ndata: "+JSON.stringify({text:result.text})+"\n\nevent: done\ndata: "+JSON.stringify(done)+"\n\n",{headers:{"content-type":"text/event-stream","cache-control":"no-store","x-content-type-options":"nosniff"}});
++    return new Response("event: delta\ndata: "+JSON.stringify({text:result.text})+"\n\nevent: done\ndata: "+JSON.stringify(done)+"\n\n",{headers:{...SSE_HEADERS}});
+   }
+   const localOwner = userId === DEV_USER_ID && isLoopbackPreview() && !process.env.VERCEL && !process.env.VERCEL_ENV;
+   const { githubAction, recordGithubTokenRefusal, runGithubAction } = await import("./github-turn.ts");
+@@ -539,7 +540,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
+       markDispatched();
+       const result = await runGithubAction(action, grant.token, request.signal);
+       const done = { ...result, model: "GitHub API", provider: "GitHub", usage: null, usedIds: [] };
+-      return new Response("event: delta\ndata: " + JSON.stringify({text: result.text}) + "\n\nevent: done\ndata: " + JSON.stringify(done) + "\n\n", { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
++      return new Response("event: delta\ndata: " + JSON.stringify({text: result.text}) + "\n\nevent: done\ndata: " + JSON.stringify(done) + "\n\n", { headers: { ...SSE_HEADERS } });
+     } catch (error) {
+       await recordGithubTokenRefusal(userId, error).catch(() => undefined);
+       const detail = error instanceof Error && /^(GitHub|Reconnect GitHub)/.test(error.message) ? error.message : "GitHub's response could not be verified.";
+@@ -566,7 +567,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
+       markDispatched();
+       const done = { text: local, model: "adrian-local", provider: "Adrian", usage: null, usedIds: [], requestId: null };
+       const stream = `event: delta\ndata: ${JSON.stringify({ text: local })}\n\nevent: done\ndata: ${JSON.stringify(done)}\n\n`;
+-      return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
++      return new Response(stream, { headers: { ...SSE_HEADERS } });
+     }
+   }
+   // Never trust instruction text from the browser. Resolve the exact current revision
+@@ -1488,10 +1489,35 @@ async function askConnectedModule(userId: string, id: string, requestText: strin
+         }),
+       });
+       if (!res.ok) return { ok: false, text: "", error: `Helper provider rejected this request (HTTP ${res.status}).` };
+-      const parsed = readModelPayload(await res.text());
++      let raw = "";
++      if (res.body) {
++        const reader = res.body.getReader();
++        const decoder = new TextDecoder();
++        let bytes = 0;
++        const maxBytes = 500_000;
++        try {
++          while (true) {
++            const next = await reader.read();
++            if (next.done) break;
++            bytes += next.value.byteLength;
++            if (bytes > maxBytes) {
++              void reader.cancel().catch(() => undefined);
++              return { ok: false, text: "", error: "Helper provider response exceeded size limit." };
++            }
++            raw += decoder.decode(next.value, { stream: true });
++          }
++          raw += decoder.decode();
++        } finally {
++          reader.releaseLock();
++        }
++      } else {
++        raw = await res.text();
++        if (raw.length > 500_000) return { ok: false, text: "", error: "Helper provider response exceeded size limit." };
++      }
++      const parsed = readModelPayload(raw);
+       return { ok: Boolean(parsed.text), text: parsed.text, model: parsed.model, provider: "xai", usage: parsed.usage, requestId: res.headers.get("x-request-id") };
+     } catch {
+-      return { ok: false, text: "" };
++      return { ok: false, text: "", error: "Helper provider request failed before completion." };
+     }
+   }
+   if (id === "nemotron" || id === "ollama" || id === "openrouter") {
+diff --git a/.apex/records/chat-a11y-focus-hydration.json b/.apex/records/chat-a11y-focus-hydration.json
+new file mode 100644
+index 0000000..5ff00bd
+--- /dev/null
++++ b/.apex/records/chat-a11y-focus-hydration.json
+@@ -0,0 +1,29 @@
++{
++  "schemaVersion": 1,
++  "objective": "Close Chat (/) accessibility, command-palette focus trapping/restoration, and checkedAt SSR hydration parity gaps.",
++  "constraints": "STRICT SCOPE: Chat (/) only. Do not touch Speak, Dashboard (?section=dashboard), Build, Research, PR #348, or PR #352. Never push directly to main. Never expose secrets.",
++  "sourceOfTruth": "main @ d791c9a65aa3c76e835c3bad0fdc485ba4c37888",
++  "scope": "Standalone follow-up patch targeting os-command-palette.tsx focus management and command-app.tsx Chat (/) composer/starter icons, dictation labels, and checkedAt hydration guard. greeting() at L1555-1556 intentionally left untouched.",
++  "acceptanceCriteria": [
++    "OsCommandPalette traps Tab / Shift+Tab within enabled input/button elements inside dialogRef while open and restores focus to previousFocusRef.current on close.",
++    "Decorative Lucide icons in Chat (/) composer and starter shelf carry aria-hidden=\"true\".",
++    "Composer Mic button uses aria-label=\"Dictate into message field\" and desktop dictation companion button uses aria-label=\"Open desktop dictation companion\".",
++    "System Status checkedAt timestamp avoids calling locale-dependent stamp(checkedAt) until client mount (now is set).",
++    "APEX record declares exact 1:1 bidirectional parity for command-app.tsx and os-command-palette.tsx."
++  ],
++  "implementation": {
++    "summary": "Added dialogRef and previousFocusRef to OsCommandPalette with Tab/Shift+Tab trapping and focus restoration on close; added aria-hidden=\"true\" to decorative Chat (/) Send, Mic, Square, Image, Video, FileText, and Search icons; clarified Mic vs desktop dictation companion aria-labels; guarded stamp(checkedAt) behind client-mount now state.",
++    "files": [
++      "src/components/mind/command-app.tsx",
++      "src/components/mind/os-command-palette.tsx"
++    ]
++  },
++  "verification": [
++    "node scripts/apex-guard.mjs --staged verified exact 1:1 bidirectional parity for 2 changed engineering files.",
++    "node --test scripts/visual/accessibility-guardrails.test.mjs scripts/visual/policy.test.mjs scripts/visual/fixture-states.test.mjs passed 19/19.",
++    "Secret and debug scan across staged diff returned 0 hits.",
++    "git apply --check and git apply --check --reverse verified against main @ d791c9a65aa3c76e835c3bad0fdc485ba4c37888.",
++    "Sandbox runs Node v18.20.4 without node_modules; npm run typecheck and npm run build (requires Node >=20.19.0) must be run locally or in CI."
++  ],
++  "risks": "Minor visual/label test selectors expecting the old aria-label=\"Mic\" or \"Dictation\" values may need updating in downstream E2E suites. greeting() (L1555-1556) was intentionally left untouched."
++}
+diff --git a/src/components/mind/command-app.tsx b/src/components/mind/command-app.tsx
+index 9f87181..fd6b433 100644
+--- a/src/components/mind/command-app.tsx
++++ b/src/components/mind/command-app.tsx
+@@ -7915,7 +7915,7 @@ const controlsPopoverAnchor = useCallback(() => {
+                     <VoiceModeButton pressed={voiceOverlayOpen} onClick={() => void openVoiceOverlay()} />
+                     <VoiceWaveform level={voiceLevel} active={voiceListening || speaking} className="ml-auto" />
+                     <button type="button" title={voiceMicAriaLabel(voiceListening)} className={`grid size-11 place-items-center rounded-panel border border-line ${voiceListening ? "bg-accent text-accent-ink" : "text-muted"}`} onClick={() => void listen()} aria-label={voiceMicAriaLabel(voiceListening)} aria-keyshortcuts={VOICE_TOGGLE_SHORTCUT.ariaKeyshortcuts} aria-pressed={voiceListening}>
+-                      {voiceListening ? <Square className="size-4" /> : <Mic className="size-4" />}
++                      {voiceListening ? <Square className="size-4" aria-hidden="true" /> : <Mic className="size-4" aria-hidden="true" />}
+                     </button></div>
+ 
+                     <ComposerQueue scopeToken={draftScope} title="New chat queue" items={queuedRows} deviceTransfer={draftOwner && account && !account.isDevFallback && !draftPrivate ? { owner: draftOwner, scope: { kind: "home" }, receive: receiveDeviceCue } : undefined}
+@@ -7928,10 +7928,10 @@ const controlsPopoverAnchor = useCallback(() => {
+                       onEdit={(id, text) => setQueuedDrafts(previous => readCue(previous).map(row => row.id === id ? { ...row, text: text.trim() } : row))}
+                       onRestore={restoreChatQueue} />
+                     <button type="submit" disabled={busy || ws.halted || (!draft.trim() && pendingImages.length === 0 && !staged)} className="composer-send inline-flex min-h-11 items-center gap-2 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink disabled:opacity-50">
+-                      <Send size={20} strokeWidth={1.75} /> {busy ? "Sending" : "Send"}
++                      <Send size={20} strokeWidth={1.75} aria-hidden="true" /> {busy ? "Sending" : "Send"}
+                     </button>
+-                    <button type="button" className="composer-mic-dictate inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-3 text-sm" data-testid="composer-mic-dictate" aria-label="Mic" title="Mic types into the field. It does not open Speak." onClick={onDictationMic}>
+-                      <Mic className="size-4" /> Mic
++                    <button type="button" className="composer-mic-dictate inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-3 text-sm" data-testid="composer-mic-dictate" aria-label="Dictate into message field" title="Mic types into the field. It does not open Speak." onClick={onDictationMic}>
++                      <Mic className="size-4" aria-hidden="true" /> Mic
+                     </button>
+                     {dictation.phase !== "idle" ? (
+                       <button type="button" className="inline-flex min-h-11 items-center rounded-full border border-line px-3 text-sm" data-testid="dictation-done" aria-label="Done" title="Insert the words at the cursor. Nothing is sent." onClick={onDictationMic}>
+@@ -7941,7 +7941,7 @@ const controlsPopoverAnchor = useCallback(() => {
+                     <button type="button" className="gpt-voice inline-flex min-h-11 items-center gap-2 rounded-full bg-[#2f6bff] px-3 text-sm text-white" aria-label="Speak" title="Speak is the call. It does not type into the field." onClick={openSpeakStage}>
+                       <Volume2 className="size-4" /> Speak
+                     </button>
+-                    <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-3 text-sm" aria-label="Dictation" title="Open the desktop dictation companion" onClick={() => { void fetch("http://127.0.0.1:4198/summon", { method: "POST" }).then((response) => { if (!response.ok) setNotice("The dictation companion is not running. It starts with the installed desktop app, not this website."); }).catch(() => setNotice("The dictation companion is not running on this computer. It is part of the installed desktop app, not this website.")); }}>
++                    <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-3 text-sm" aria-label="Open desktop dictation companion" title="Open the desktop dictation companion" onClick={() => { void fetch("http://127.0.0.1:4198/summon", { method: "POST" }).then((response) => { if (!response.ok) setNotice("The dictation companion is not running. It starts with the installed desktop app, not this website."); }).catch(() => setNotice("The dictation companion is not running on this computer. It is part of the installed desktop app, not this website.")); }}>
+                       Dictation
+                     </button>
+                   </div>
+@@ -8020,16 +8020,16 @@ const controlsPopoverAnchor = useCallback(() => {
+ 
+               <div className="gpt-starters" role="group" aria-label="Start a task" data-testid="start-shelf">
+                 <button type="button" aria-pressed={homeAction === "image"} onClick={() => { setHomeAction("image"); setCommandMode("ask"); }}>
+-                  <Image className="size-5" /> Create an image
++                  <Image className="size-5" aria-hidden="true" /> Create an image
+                 </button>
+                 <button type="button" aria-pressed={homeAction === "video"} onClick={() => { setHomeAction("video"); setCommandMode("ask"); }}>
+-                  <Video className="size-5" /> Create a video
++                  <Video className="size-5" aria-hidden="true" /> Create a video
+                 </button>
+                 <button type="button" aria-pressed={homeAction === "write"} onClick={() => { setHomeAction("write"); setCommandMode("ask"); }}>
+-                  <FileText className="size-5" /> Write or edit
++                  <FileText className="size-5" aria-hidden="true" /> Write or edit
+                 </button>
+                 <button type="button" aria-pressed={homeAction === "search"} onClick={() => { setHomeAction("search"); setCommandMode("research"); }}>
+-                  <Search className="size-5" /> Search the web
++                  <Search className="size-5" aria-hidden="true" /> Search the web
+                 </button>
+               </div>
+               <FirstSteps state={guide} onChange={persistGuide} onOpen={openGuide} />
+@@ -8078,7 +8078,7 @@ const controlsPopoverAnchor = useCallback(() => {
+                   <StatusRow icon={Bot} name="Voice" detail="Mic types into the field. Translator translates. Speak is the call." pill={speakStageOpen ? "Speak" : "Mic"} tone="muted" />
+                   <StatusRow icon={Bot} name="REA" detail="CLI from GitHub runs. Native engines are not installed." pill="Partial" tone="muted" />
+                   <StatusRow icon={Square} name="HP" detail="Local device integration" pill="Not paired" tone="danger" />
+-                  <p className="mt-3 text-xs text-muted">Grok: {grok}. Checked {stamp(checkedAt) || checkedAt}. {system}</p>
++                  <p className="mt-3 text-xs text-muted">Grok: {grok}. Checked {(now ? stamp(checkedAt) : "") || checkedAt}. {system}</p>
+                 </Panel>
+                 <Panel title="Recent Activity" action="View all" onAction={() => setView("activity")}>
+                   {!ready && (
+diff --git a/src/components/mind/os-command-palette.tsx b/src/components/mind/os-command-palette.tsx
+index 0087e90..0c4e705 100644
+--- a/src/components/mind/os-command-palette.tsx
++++ b/src/components/mind/os-command-palette.tsx
+@@ -102,6 +102,8 @@ export function OsCommandPalette() {
+   const [query, setQuery] = useState("");
+   const [selected, setSelected] = useState(0);
+   const inputRef = useRef<HTMLInputElement>(null);
++  const dialogRef = useRef<HTMLDivElement>(null);
++  const previousFocusRef = useRef<HTMLElement | null>(null);
+ 
+   const jumpToWorld = useCallback(
+     (worldId: string) => {
+@@ -411,6 +413,23 @@ export function OsCommandPalette() {
+       } else if (event.key === "Enter" && filtered[selected]) {
+         event.preventDefault();
+         recordRun(filtered[selected]);
++      } else if (event.key === "Tab") {
++        const focusable = Array.from(
++          dialogRef.current?.querySelectorAll<HTMLElement>("input, button:not([disabled])") ?? [],
++        );
++        if (focusable.length === 0) return;
++        const first = focusable[0];
++        const last = focusable[focusable.length - 1];
++        const active = document.activeElement;
++        if (event.shiftKey) {
++          if (active === first || !dialogRef.current?.contains(active)) {
++            event.preventDefault();
++            last.focus();
++          }
++        } else if (active === last || !dialogRef.current?.contains(active)) {
++          event.preventDefault();
++          first.focus();
++        }
+       }
+     };
+     const onOpen = () => setOpen(true);
+@@ -424,7 +443,12 @@ export function OsCommandPalette() {
+ 
+   useEffect(() => {
+     if (open) {
++      previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+       requestAnimationFrame(() => inputRef.current?.focus());
++    } else if (previousFocusRef.current) {
++      const target = previousFocusRef.current;
++      previousFocusRef.current = null;
++      if (target.isConnected) target.focus();
+     }
+   }, [open]);
+ 
+@@ -441,6 +465,7 @@ export function OsCommandPalette() {
+       }}
+     >
+       <div
++        ref={dialogRef}
+         className="os-cmd-dialog"
+         role="dialog"
+         aria-modal="true"
+diff --git a/.apex/records/chat-final-polish.json b/.apex/records/chat-final-polish.json
+new file mode 100644
+index 0000000..83458ef
+--- /dev/null
++++ b/.apex/records/chat-final-polish.json
+@@ -0,0 +1,28 @@
++{
++  "schemaVersion": 1,
++  "objective": "Close final Chat (/) double-submit, broken inline image fallback, and thread composer icon/label a11y gaps.",
++  "constraints": "STRICT SCOPE: Chat (/) only. Do not touch Speak, Dashboard (?section=dashboard), Build, Research, PR #348, or PR #352. Never push directly to main. Never expose secrets.",
++  "sourceOfTruth": "main @ d791c9a65aa3c76e835c3bad0fdc485ba4c37888",
++  "scope": "Chat (/) thread composer double-submit guards and voice icon/label a11y parity in chat-pane.tsx, plus raster img onError fallbacks in media/inline-image.tsx.",
++  "acceptanceCriteria": [
++    "Pressing Enter or submitting the Chat (/) composer form while busy or halted does not trigger a duplicate onSend().",
++    "Broken raster images in InlineImage (both inline preview and enlarged modal) show an accessible status fallback instead of a broken image icon.",
++    "Decorative Mic/Square/MicOff icons in chat-pane.tsx carry aria-hidden=\"true\" and the Mic button matches aria-label=\"Dictate into message field\".",
++    "APEX record declares exact 1:1 bidirectional parity for chat-pane.tsx and media/inline-image.tsx."
++  ],
++  "implementation": {
++    "summary": "Added !busy && !halted guards to Chat (/) form onSubmit and textarea Enter keyDown in chat-pane.tsx; added aria-hidden=\"true\" on voice/mute/mic icons and aligned Mic aria-label to \"Dictate into message field\" in chat-pane.tsx; added failedSrc state and onError fallback handlers on both inline and dialog <img> elements in media/inline-image.tsx.",
++    "files": [
++      "src/components/mind/chat-pane.tsx",
++      "src/components/mind/media/inline-image.tsx"
++    ]
++  },
++  "verification": [
++    "node scripts/apex-guard.mjs --staged verified exact 1:1 bidirectional parity for 2 changed engineering files.",
++    "node --test scripts/visual/accessibility-guardrails.test.mjs scripts/visual/policy.test.mjs scripts/visual/fixture-states.test.mjs passed 19/19.",
++    "Secret and debug scan across staged diff returned 0 hits.",
++    "git apply --check and git apply --check --reverse verified on clean main @ d791c9a65aa3c76e835c3bad0fdc485ba4c37888, plus clean stacking on chat-reliability-p0-p1-p2.patch + chat-a11y-focus-hydration.patch.",
++    "Sandbox runs Node v18.20.4 without node_modules; npm run typecheck and npm run build (requires Node >=20.19.0) must be run locally or in CI."
++  ],
++  "risks": "Zero hunk overlap with chat-reliability-p0-p1-p2.patch or chat-a11y-focus-hydration.patch. Downstream E2E tests matching the old aria-label=\"Mic\" should use data-testid=\"composer-mic-dictate\" or \"Dictate into message field\"."
++}
+diff --git a/src/components/mind/chat-pane.tsx b/src/components/mind/chat-pane.tsx
+index 5320033..efe5de7 100644
+--- a/src/components/mind/chat-pane.tsx
++++ b/src/components/mind/chat-pane.tsx
+@@ -858,7 +858,7 @@ export function ChatPane({
+           data-mind-chat-composer
+           onSubmit={(event) => {
+             event.preventDefault();
+-            onSend();
++            if (!busy && !halted) onSend();
+           }}
+           onDragOver={(event) => {
+             if (event.dataTransfer?.types?.includes("Files")) event.preventDefault();
+@@ -889,7 +889,7 @@ export function ChatPane({
+             onKeyDown={(event) => {
+               if (shouldSubmit(event.nativeEvent)) {
+                 event.preventDefault();
+-                event.currentTarget.form?.requestSubmit();
++                if (!busy && !halted) event.currentTarget.form?.requestSubmit();
+               }
+             }}
+             onPaste={(event) => {
+@@ -995,10 +995,10 @@ export function ChatPane({
+             <VoiceModeButton pressed={voiceOverlayOpen} onClick={onOpenVoiceMode} />
+             <VoiceWaveform level={voiceLevel} active={voiceListening || speaking} className="ml-auto" />
+             <button type="button" title={voiceMicAriaLabel(voiceListening)} className={`grid size-11 place-items-center rounded-panel border border-line ${voiceListening ? "bg-accent text-accent-ink" : ""}`} onClick={onListen} aria-label={voiceMicAriaLabel(voiceListening)} aria-keyshortcuts={VOICE_TOGGLE_SHORTCUT.ariaKeyshortcuts} aria-pressed={voiceListening}>
+-              {voiceListening ? <Square className="size-4" /> : <Mic className="size-4" />}
++              {voiceListening ? <Square className="size-4" aria-hidden="true" /> : <Mic className="size-4" aria-hidden="true" />}
+             </button>
+             <button type="button" className="grid size-11 place-items-center rounded-panel border border-line text-muted" onClick={onToggleMute} aria-label={voiceMuted ? "Unmute microphone" : "Mute microphone"} aria-pressed={voiceMuted} disabled={!voiceListening} data-testid="voice-mute-mobile">
+-              {voiceMuted ? <MicOff className="size-4" /> : <Mic className="size-4" />}
++              {voiceMuted ? <MicOff className="size-4" aria-hidden="true" /> : <Mic className="size-4" aria-hidden="true" />}
+             </button>
+             <button type="button" className="min-h-11 rounded-panel border border-line/80 bg-white/5 px-3 text-sm" disabled={!lastReply && !speaking} onClick={() => (speaking ? onStopSpeak?.() : lastReply && onSpeak(lastReply.content, lastReply.id))}>
+               {speaking ? "Stop" : "Read aloud"}
+@@ -1009,8 +1009,8 @@ export function ChatPane({
+               canRestore={!draft.length && pendingImages.length === 0 && !stagedName}
+               onQueue={onQueue} onRemove={onDropCue} onMove={onMoveCue} onEdit={onEditCue} onPause={onHoldCue} onRestore={onRestoreCue} />
+             <button type={busy ? "button" : "submit"} onClick={busy ? onStop : undefined} disabled={halted || (!busy && !draft.trim() && pendingImages.length === 0 && !stagedName)} className="composer-send min-h-11 min-w-16 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink disabled:opacity-50">{busy ? "Stop" : "Send"}</button>
+-            <button type="button" className="composer-mic-dictate inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-3 text-sm" data-testid="composer-mic-dictate" aria-label="Mic" title="Mic types into the field. It does not open Speak." onClick={onDictationMic}>
+-              <Mic className="size-4" /> Mic
++            <button type="button" className="composer-mic-dictate inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-3 text-sm" data-testid="composer-mic-dictate" aria-label="Dictate into message field" title="Mic types into the field. It does not open Speak." onClick={onDictationMic}>
++              <Mic className="size-4" aria-hidden="true" /> Mic
+             </button>
+             <button type="button" className="gpt-voice inline-flex min-h-11 items-center gap-2 rounded-full bg-[#2f6bff] px-3 text-sm text-white" aria-label="Speak" title="Speak is the call. It does not type into the field." onClick={() => onOpenSpeak?.()}>
+               <Volume2 className="size-4" /> Speak
+diff --git a/src/components/mind/media/inline-image.tsx b/src/components/mind/media/inline-image.tsx
+index 151c99e..f98a204 100644
+--- a/src/components/mind/media/inline-image.tsx
++++ b/src/components/mind/media/inline-image.tsx
+@@ -1,4 +1,4 @@
+-import { useRef } from "react";
++import { useRef, useState } from "react";
+ import { isSafeImageSrc, sanitizeMediaLabel } from "@/lib/mind/media";
+ 
+ export const AMCOS_IMAGE_DRAG_TYPE = "application/x-amcos-image";
+@@ -22,11 +22,15 @@ export function InlineImage({
+ }) {
+   const viewer = useRef<HTMLDialogElement>(null);
+   const trigger = useRef<HTMLButtonElement>(null);
++  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+   const safeSrc = isSafeImageSrc(src) ? src : null;
+   const safeAlt = sanitizeMediaLabel(alt) || "image";
+   if (!safeSrc) {
+     return <p className="my-2 text-xs text-muted">Blocked unsafe image source.</p>;
+   }
++  if (failedSrc === safeSrc) {
++    return <p className="my-2 text-xs text-muted" role="status">Image "{safeAlt}" could not be loaded.</p>;
++  }
+   return (
+     <>
+       <div className="my-2 space-y-2">
+@@ -44,7 +48,7 @@ export function InlineImage({
+             event.dataTransfer.effectAllowed = "copy";
+           }}
+         >
+-          <img src={safeSrc} alt={safeAlt} className={wide ? "max-h-[56dvh] w-full object-contain" : "max-h-64 max-w-full object-contain"} draggable={false} />
++          <img src={safeSrc} alt={safeAlt} className={wide ? "max-h-[56dvh] w-full object-contain" : "max-h-64 max-w-full object-contain"} draggable={false} onError={() => setFailedSrc(safeSrc)} />
+         </button>
+         <div className="flex flex-wrap gap-2">
+           {onEditImagine && (
+@@ -75,7 +79,7 @@ export function InlineImage({
+           <span className="min-w-0 break-words text-sm">{safeAlt}</span>
+           <button type="button" className="min-h-11 shrink-0 rounded-panel border border-line px-3 text-sm" onClick={() => viewer.current?.close()}>Close image</button>
+         </div>
+-        <img src={safeSrc} alt={safeAlt} className="max-h-[76dvh] w-full max-w-[88vw] object-contain" loading="lazy" />
++        <img src={safeSrc} alt={safeAlt} className="max-h-[76dvh] w-full max-w-[88vw] object-contain" loading="lazy" onError={() => { viewer.current?.close(); setFailedSrc(safeSrc); }} />
+       </dialog>
+     </>
+   );
+diff --git a/.apex/records/chat-deep-resilience.json b/.apex/records/chat-deep-resilience.json
+new file mode 100644
+index 0000000..0a3daaa
+--- /dev/null
++++ b/.apex/records/chat-deep-resilience.json
+@@ -0,0 +1,29 @@
++{
++  "schemaVersion": 1,
++  "objective": "Isolate Chat (/) rendering errors with a dedicated SurfaceErrorBoundary, eliminate unhandled promise rejection on edit-branch, and pad malformed streaming markdown table rows.",
++  "constraints": "STRICT SCOPE: Chat (/) only. Do not touch Speak, Dashboard (?section=dashboard), Build, Research, PR #348, or PR #352. Never push directly to main. Never expose secrets.",
++  "sourceOfTruth": "main @ d791c9a65aa3c76e835c3bad0fdc485ba4c37888",
++  "scope": "ChatPane SurfaceErrorBoundary wrapper in command-app.tsx, onEdit rejection handling in chat-pane.tsx, and short table-row padding in markdown-safe.ts.",
++  "acceptanceCriteria": [
++    "ChatPane is wrapped in its own SurfaceErrorBoundary so a Chat (/) render exception does not crash the entire workspace shell.",
++    "Async rejections from onEdit in chat-pane.tsx are caught, preserve editDraft, and render an accessible role=\"alert\" error message.",
++    "Short streaming markdown table rows in markdown-safe.ts are padded with empty cells up to headers.length without dropping any content.",
++    "APEX record declares exact 1:1 bidirectional parity for command-app.tsx, chat-pane.tsx, and markdown-safe.ts."
++  ],
++  "implementation": {
++    "summary": "Wrapped <ChatPane /> in <SurfaceErrorBoundary key={active?.id ?? \"chat\"} name=\"Chat\"> in command-app.tsx; added editError state and .catch() handler on onEdit in chat-pane.tsx preserving editDraft; padded short table body rows to headers.length in markdown-safe.ts.",
++    "files": [
++      "src/components/mind/chat-pane.tsx",
++      "src/components/mind/command-app.tsx",
++      "src/lib/mind/markdown-safe.ts"
++    ]
++  },
++  "verification": [
++    "node scripts/apex-guard.mjs --staged verified exact 1:1 bidirectional parity standalone and stacked across all 4 Chat (/) patches.",
++    "node --test passed 41/41 zero-dependency suites (apex-guard, accessibility-guardrails, fixture-states, policy, workspace-accessibility-contract).",
++    "Secret and debug scan across staged diff returned 0 hits.",
++    "git apply --check and git apply --check --reverse verified on main @ d791c9a65aa3c76e835c3bad0fdc485ba4c37888 and stacked onto the prior 3 patches.",
++    "Sandbox runs Node v18.20.4 without node_modules; npm run typecheck, npm run build (Node >=20.19.0), scripts/chat-*.test.mjs (require typescript), and live-browser Playwright suites remain for local/CI verification."
++  ],
++  "risks": "Zero hunk overlap with chat-reliability-p0-p1-p2.patch, chat-a11y-focus-hydration.patch, or chat-final-polish.patch. Minor visual note: short streaming table rows render blank trailing <td> cells matching the header grid."
++}
+diff --git a/src/components/mind/chat-pane.tsx b/src/components/mind/chat-pane.tsx
+index 5320033..9ffbf29 100644
+--- a/src/components/mind/chat-pane.tsx
++++ b/src/components/mind/chat-pane.tsx
+@@ -367,6 +367,7 @@ export function ChatPane({
+   const [context, setContext] = useState(false);
+   const [editingId, setEditingId] = useState<string | null>(null);
+   const [editDraft, setEditDraft] = useState("");
++  const [editError, setEditError] = useState<string | null>(null);
+   const { copiedReply, copyError, copyReply } = useChatReplyCopy(active?.id);
+   const [dismissedMessages, setDismissedMessages] = useState<Set<string>>(() => new Set());
+   const [chromeNote, setChromeNote] = useState(
+@@ -377,6 +378,7 @@ export function ChatPane({
+   const [previewModelOpen, setPreviewModelOpen] = useState(false);
+   useEffect(() => {
+     setEditingId(null);
++    setEditError(null);
+   }, [active?.id]);
+   useEffect(() => {
+     if (!voiceListening) {
+@@ -719,14 +721,21 @@ export function ChatPane({
+                 <form
+                   onSubmit={(event) => {
+                     event.preventDefault();
+-                    void onEdit(msg.id, editDraft).then((accepted) => { if (accepted) setEditingId(null); });
++                    if (busy || !editDraft.trim()) return;
++                    setEditError(null);
++                    void onEdit(msg.id, editDraft).then((accepted) => {
++                      if (accepted) { setEditingId(null); setEditError(null); }
++                    }).catch(() => {
++                      setEditError("Could not start a new branch for this edit. Your draft text is still preserved.");
++                    });
+                   }}
+                 >
+                   <textarea aria-label="Edit message" value={editDraft} onChange={(event) => setEditDraft(event.target.value)} rows={3} className="w-full rounded-panel border border-line bg-bg px-3 py-2 text-sm" />
++                  {editError ? <p className="mt-1 text-xs text-danger" role="alert">{editError}</p> : null}
+                   <p className="mt-1 text-xs text-muted">This starts a new conversation from this message. Your original conversation stays intact.</p>
+                   <div className="mt-2 flex gap-2">
+                     <button type="submit" className="min-h-11 rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink" disabled={!editDraft.trim() || busy}>Send as new branch</button>
+-                    <button type="button" className="min-h-11 px-3 text-sm" onClick={() => setEditingId(null)}>Cancel</button>
++                    <button type="button" className="min-h-11 px-3 text-sm" onClick={() => { setEditingId(null); setEditError(null); }}>Cancel</button>
+                   </div>
+                 </form>
+               ) : (
+diff --git a/src/components/mind/command-app.tsx b/src/components/mind/command-app.tsx
+index 9f87181..6bf4506 100644
+--- a/src/components/mind/command-app.tsx
++++ b/src/components/mind/command-app.tsx
+@@ -8109,6 +8109,7 @@ const controlsPopoverAnchor = useCallback(() => {
+ 
+           {view === "chat" && notionPreview && notionPreview.owner === draftOwner && notionPreview.chatId === active?.id && <NotionPreviewPanel text={notionPreview.text} onDismiss={() => setNotionPreview(null)} />}
+           {view === "chat" && (
++            <SurfaceErrorBoundary key={active?.id ?? "chat"} name="Chat">
+             <ChatPane
+               key={JSON.stringify([draftOwner])}
+               workspaceCards={operator.cardsForReceipt}
+@@ -8316,6 +8317,7 @@ const controlsPopoverAnchor = useCallback(() => {
+                 setNavOpen(false);
+               }}
+             />
++            </SurfaceErrorBoundary>
+           )}
+ 
+           {view === "projects" && (
+diff --git a/src/lib/mind/markdown-safe.ts b/src/lib/mind/markdown-safe.ts
+index 4689b40..510dcd2 100644
+--- a/src/lib/mind/markdown-safe.ts
++++ b/src/lib/mind/markdown-safe.ts
+@@ -182,7 +182,9 @@ export function parseMarkdownBlocks(source: string): BlockNode[] {
+       i += 2;
+       const rows: InlineNode[][][] = [];
+       while (i < lines.length && (lines[i] ?? "").includes("|") && (lines[i] ?? "").trim()) {
+-        rows.push(splitTableRow(lines[i] ?? "").map((c) => parseInlines(c)));
++        const cells = splitTableRow(lines[i] ?? "").map((c) => parseInlines(c));
++        while (cells.length < headers.length) cells.push([]);
++        rows.push(cells);
+         i += 1;
+       }
+       blocks.push({ type: "table", headers, rows });
+diff --git a/.apex/records/chat-tool-warning.json b/.apex/records/chat-tool-warning.json
+new file mode 100644
+index 0000000..a646643
+--- /dev/null
++++ b/.apex/records/chat-tool-warning.json
+@@ -0,0 +1,27 @@
++{
++  "schemaVersion": 1,
++  "objective": "Replace silent optional tool/catalog catch handlers in Chat (/) turn.server.ts (F-C7) with structured non-secret console.warn diagnostics while preserving graceful degradation.",
++  "constraints": "STRICT SCOPE: Chat (/) only. Do not touch Speak, Dashboard (?section=dashboard), Build, Research, PR #348, or PR #352. Never push directly to main. Never expose secrets, keys, or tokens.",
++  "sourceOfTruth": "main @ d791c9a65aa3c76e835c3bad0fdc485ba4c37888",
++  "scope": "F-C7 silent catch observability in src/lib/mind/turn.server.ts for listEnvironmentModelCatalogs, createAgentGithubReadTools, and readFinancialSnapshot.",
++  "acceptanceCriteria": [
++    "All silent .catch(() => []) and .catch(() => null) handlers on Chat (/) model catalog, GitHub read-tool, and financial snapshot discovery calls log a structured non-secret warning via warnOptionalRead.",
++    "warnOptionalRead emits only the label, error name, and redacted/truncated message (never tokens, headers, or user prompts).",
++    "Graceful degradation behavior is unchanged: null / [] fallbacks remain identical so Chat (/) never crashes when an optional read fails.",
++    "APEX record declares exact 1:1 bidirectional parity for src/lib/mind/turn.server.ts."
++  ],
++  "implementation": {
++    "summary": "Added warnOptionalRead(label, error) in src/lib/mind/turn.server.ts with token/bearer redaction and 160-char message cap, and wired it into the silent .catch() handlers for listEnvironmentModelCatalogs, createAgentGithubReadTools, and readFinancialSnapshot while preserving identical null/[] fallback return values.",
++    "files": [
++      "src/lib/mind/turn.server.ts"
++    ]
++  },
++  "verification": [
++    "node scripts/apex-guard.mjs --staged verified exact 1:1 bidirectional parity standalone and across all 5 stacked Chat (/) records.",
++    "node --test passed 41/41 runnable zero-dependency suites on Node v18.20.4.",
++    "Secret and debug scan across staged diff returned 0 hits.",
++    "git apply --check and git apply --check --reverse verified against main @ d791c9a65aa3c76e835c3bad0fdc485ba4c37888 and stacked cleanly as patch #5.",
++    "Sandbox runs Node v18.20.4 without node_modules; npm run typecheck and npm run build (requires Node >=20.19.0) must be run locally or in CI."
++  ],
++  "risks": "Zero hunk overlap with chat-reliability-p0-p1-p2.patch, chat-a11y-focus-hydration.patch, chat-final-polish.patch, or chat-deep-resilience.patch. Optional read failures now emit concise [chat-turn] warnings in server logs."
++}
+diff --git a/src/lib/mind/turn.server.ts b/src/lib/mind/turn.server.ts
+index c6b3081..4267c38 100644
+--- a/src/lib/mind/turn.server.ts
++++ b/src/lib/mind/turn.server.ts
+@@ -209,7 +209,7 @@ export async function prepareMindTurnWithHelp(userId: string, data: TurnBody, co
+   const controls = parseModelControls(data.modelControls);
+   if (!controls.ok) return controls;
+   const tier = resolveModelTier(data.modelTier, text || "image", process.env, { previousTier: ["Fast", "Expert", "Heavy", "Build"].includes(String(data.previousTier)) ? data.previousTier as Exclude<import("./model-tiers").ModelTier, "Auto"> : undefined, controls: controls.controls });
+-  const catalogs = await listEnvironmentModelCatalogs(userId).catch(() => null);
++  const catalogs = await listEnvironmentModelCatalogs(userId).catch((error) => { warnOptionalRead("environment-model-catalogs", error); return null; });
+   if (!catalogs) return { ok: false as const, error: "Current model catalogue evidence could not be read. Nothing was sent." };
+   const catalog = catalogForProvider(catalogs, "grok");
+   if (data.requestedModel != null && !isAvailableGrokSelection(data.requestedModel, process.env, catalog)) return { ok: false as const, error: "The selected Grok model is unavailable in the current catalogue. Your selection was preserved; nothing was substituted." };
+@@ -303,6 +303,14 @@ function logicSse(input: {
+   });
+ }
+ 
++/** Log a non-secret warning when an optional Chat tool or catalog read degrades gracefully. */
++function warnOptionalRead(label: string, error: unknown): void {
++  const name = error instanceof Error && error.name ? error.name : "Error";
++  const raw = error instanceof Error ? error.message : "";
++  const safe = raw.replace(/\b(?:Bearer|sk-|xai-|AIza|ghp_|gho_)\S+/gi, "[redacted]").replace(/[\r\n]+/g, " ").slice(0, 160);
++  console.warn(`[chat-turn] optional read failed (${label}): ${name}${safe ? `: ${safe}` : ""}`);
++}
++
+ async function handleLogicTurn(userId: string, data: TurnBody, route: LogicRouteId, preflight: () => Promise<Response | null>, markDispatched: () => void, settle: (result: DispatchOutcome) => Promise<void>): Promise<Response> {
+   const label = LOGIC_ROUTE_LABEL[route];
+   const images = sanitizeAttachments(data.images);
+@@ -625,7 +633,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
+   if (!controls.ok) return json({ ok: false, error: controls.error }, 400);
+   const environment = envCheck();
+   if (!environment.ok) return json({ ok: false, error: environment.error }, 503);
+-  const environmentCatalogs = await listEnvironmentModelCatalogs(userId).catch(() => null);
++  const environmentCatalogs = await listEnvironmentModelCatalogs(userId).catch((error) => { warnOptionalRead("environment-model-catalogs", error); return null; });
+   if (!environmentCatalogs) return json({ ok: false, error: "Current model catalogue evidence could not be read. No helper was called.", ...(!anyDispatched ? { dispatched: false } : {}) }, 503);
+   let selectedCapabilities: ModelCapabilities | undefined;
+   let customSelection: { model: string; imageInput: boolean } | undefined;
+@@ -787,7 +795,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
+             const { databaseConfigured } = await import("./mcp/registry-store.ts");
+             const db = databaseConfigured() ? await (await import("../db.ts")).getSql() : null;
+             const remote = await createAgentReadOnlyTools(userId, db);
+-            const github = /\b(github|repo|repository)\b/i.test(text) ? await createAgentGithubReadTools(userId).catch(() => []) : [];
++            const github = /\b(github|repo|repository)\b/i.test(text) ? await createAgentGithubReadTools(userId).catch((error) => { warnOptionalRead("github-read-tools", error); return []; }) : [];
+             extraTools = selectRelevantConnectedTools([...remote, ...github], text);
+           } catch {
+             // If the registry cannot be read, expose no remote tools and retain ordinary chat.
+@@ -795,7 +803,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
+           if (extraTools.length > 0) {
+             if (toolReady.openRouterFree) {
+               const { readFinancialSnapshot, refreshVerifiedFreePricing } = await import("./financial-policy.server.ts");
+-              const snapshot = await readFinancialSnapshot(userId).catch(() => null);
++              const snapshot = await readFinancialSnapshot(userId).catch((error) => { warnOptionalRead("financial-snapshot", error); return null; });
+               const fresh = snapshot?.verifiedFreeModels.some(row =>
+                 row.provider === "openrouter" && row.model === chosen.model && Date.parse(row.expiresAt) > Date.now());
+               if (!fresh) {
+@@ -946,12 +954,12 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
+             if (isOpenRouterFreeModel(primary.model)) {
+               try {
+                 const { readFinancialSnapshot, refreshVerifiedFreePricing } = await import("./financial-policy.server.ts");
+-                let snapshot = await readFinancialSnapshot(userId).catch(() => null);
++                let snapshot = await readFinancialSnapshot(userId).catch((error) => { warnOptionalRead("financial-snapshot", error); return null; });
+                 let verified = snapshot?.verifiedFreeModels.some(row =>
+                   row.provider === "openrouter" && row.model === primary.model && Date.parse(row.expiresAt) > Date.now()) === true;
+                 if (!verified) {
+                   const refreshed = await refreshVerifiedFreePricing(userId);
+-                  snapshot = await readFinancialSnapshot(userId).catch(() => null);
++                  snapshot = await readFinancialSnapshot(userId).catch((error) => { warnOptionalRead("financial-snapshot", error); return null; });
+                   verified = refreshed.ok && snapshot?.verifiedFreeModels.some(row =>
+                     row.provider === "openrouter" && row.model === primary.model && Date.parse(row.expiresAt) > Date.now()) === true;
+                 }
+@@ -1411,12 +1419,12 @@ async function validateHelperConfiguration(userId: string, id: string, text: str
+   if (id === "nemotron" || (id === "openrouter" && isOpenRouterFreeModel(selected.model))) {
+     try {
+       const { readFinancialSnapshot, refreshVerifiedFreePricing } = await import("./financial-policy.server.ts");
+-      let snapshot = await readFinancialSnapshot(userId).catch(() => null);
++      let snapshot = await readFinancialSnapshot(userId).catch((error) => { warnOptionalRead("financial-snapshot", error); return null; });
+       let verified = snapshot?.verifiedFreeModels.some(row =>
+         row.provider === "openrouter" && row.model === selected.model && Date.parse(row.expiresAt) > Date.now()) === true;
+       if (!verified) {
+         const refreshed = await refreshVerifiedFreePricing(userId);
+-        snapshot = await readFinancialSnapshot(userId).catch(() => null);
++        snapshot = await readFinancialSnapshot(userId).catch((error) => { warnOptionalRead("financial-snapshot", error); return null; });
+         verified = refreshed.ok && snapshot?.verifiedFreeModels.some(row =>
+           row.provider === "openrouter" && row.model === selected.model && Date.parse(row.expiresAt) > Date.now()) === true;
+       }
+diff --git a/.apex/records/chat-runtime-seams.json b/.apex/records/chat-runtime-seams.json
+new file mode 100644
+index 0000000..6c9b3a9
+--- /dev/null
++++ b/.apex/records/chat-runtime-seams.json
+@@ -0,0 +1,28 @@
++{
++  "schemaVersion": 1,
++  "objective": "Close Chat (/) runtime seam bugs in command-app.tsx: double-submit guard around operator.executeComposer, pendingImagesRef reset in runPlanner, 5th-image drop feedback, and pure React state updaters in applyCloudAttach.",
++  "constraints": "STRICT SCOPE: Chat (/) only. Do NOT touch src/lib/mind/workspace.ts (owned by PR #352), Speak, Dashboard, Build, Research, PR #348, or PR #352. Never push directly to main. Never expose secrets.",
++  "sourceOfTruth": "main @ d791c9a65aa3c76e835c3bad0fdc485ba4c37888",
++  "scope": "sendCommand, runPlanner, applyCloudAttach, and LiveVoiceBar onChatAttachImage inside src/components/mind/command-app.tsx.",
++  "acceptanceCriteria": [
++    "sendCommand guards operator.executeComposer with turnInFlight.current inside a try/finally so rapid double-submits cannot trigger duplicate tool calls.",
++    "runPlanner resets pendingImagesRef.current = [] alongside setPendingImages([]) when !replay.",
++    "Dropping a 5th image in runPlanner (retry restore or generated agent images), applyCloudAttach, or LiveVoiceBar onChatAttachImage emits a clear setError(...) message and keeps pendingImagesRef synchronized.",
++    "applyCloudAttach performs no setError/setNotice calls inside a React setState updater.",
++    "APEX record declares exact 1:1 bidirectional parity for src/components/mind/command-app.tsx."
++  ],
++  "implementation": {
++    "summary": "Added turnInFlight.current guard and try/finally around operator.executeComposer in sendCommand; reset pendingImagesRef.current alongside setPendingImages([]) in runPlanner when !replay; replaced silent 5th-image drops with explicit setError messages in runPlanner, applyCloudAttach, and LiveVoiceBar onChatAttachImage while moving setError/setNotice out of applyCloudAttach's React state updater.",
++    "files": [
++      "src/components/mind/command-app.tsx"
++    ]
++  },
++  "verification": [
++    "node scripts/apex-guard.mjs --staged verified exact 1:1 bidirectional parity standalone and across all 6 stacked Chat (/) records.",
++    "node --test passed 41/41 runnable zero-dependency suites on Node v18.20.4.",
++    "Secret and debug scan across staged diff returned 0 hits.",
++    "git apply --check and git apply --check --reverse verified against main @ d791c9a65aa3c76e835c3bad0fdc485ba4c37888 and stacked cleanly as patch #6.",
++    "Sandbox runs Node v18.20.4 without node_modules; npm run typecheck and npm run build (requires Node >=20.19.0) must be run locally or in CI."
++  ],
++  "risks": "Zero hunk overlap with patches #1-#5 or src/lib/mind/workspace.ts (PR #352). In React StrictMode, moving setError/setNotice outside the updater eliminates double-invocation side effects."
++}
+diff --git a/src/components/mind/command-app.tsx b/src/components/mind/command-app.tsx
+index 9f87181..e983c22 100644
+--- a/src/components/mind/command-app.tsx
++++ b/src/components/mind/command-app.tsx
+@@ -4044,7 +4044,14 @@ const controlsPopoverAnchor = useCallback(() => {
+       return;
+     }
+     if (!file && !images.length) {
+-      const attempt = await operator.executeComposer(text, { notionWorkspaceId: active?.notionWorkspaceId, chatId: active?.id });
++      if (turnInFlight.current) { setNotice("The previous command is still being checked. Your draft is unchanged."); return; }
++      turnInFlight.current = true;
++      let attempt: Awaited<ReturnType<typeof operator.executeComposer>>;
++      try {
++        attempt = await operator.executeComposer(text, { notionWorkspaceId: active?.notionWorkspaceId, chatId: active?.id });
++      } finally {
++        turnInFlight.current = false;
++      }
+       if (turnOwner.current !== draftOwner || attempt.status === "stale") return;
+       if (attempt.status === "busy") { setNotice("The previous command is still being checked. Your draft is unchanged."); return; }
+       if (attempt.status === "error") { setError("The command outcome could not be confirmed. Check activity before retrying; your draft is unchanged."); return; }
+@@ -4220,7 +4227,7 @@ const controlsPopoverAnchor = useCallback(() => {
+     setAgentLog([]);
+     setAgentModelReceipts([]);
+     setAgentImages([]);
+-    if (!replay) setPendingImages([]);
++    if (!replay) { pendingImagesRef.current = []; setPendingImages([]); }
+     const prefix = previewPathPrefix(window.location.hostname, window.location.pathname) ?? "";
+     const token = getBearerToken();
+     try {
+@@ -4247,7 +4254,15 @@ const controlsPopoverAnchor = useCallback(() => {
+       };
+       if (controller.signal.aborted || turnOwner.current !== requestSnapshot.ownerId) return;
+       if (canRetryAgentRequest(requestSnapshot, draftOwner, payload)) {
+-        if (plannerImages.length) setPendingImages((previous) => previous.length + plannerImages.length <= 4 ? [...previous, ...plannerImages] : previous);
++        if (plannerImages.length) {
++          if (pendingImagesRef.current.length + plannerImages.length > 4) {
++            setError("You can attach up to 4 images per message. Some previous attachments could not be restored.");
++          } else {
++            const next = [...pendingImagesRef.current, ...plannerImages];
++            pendingImagesRef.current = next;
++            setPendingImages(next);
++          }
++        }
+         reportFailure(payload.error || "The agent request was refused before dispatch.", "agent_request_not_sent", requestSnapshot.operationId, () => { void runPlanner(requestSnapshot); });
+       }
+       setAgentLog(payload.log ?? []);
+@@ -4262,7 +4277,13 @@ const controlsPopoverAnchor = useCallback(() => {
+           mime: image.mime,
+         }));
+       if (agentImages.length) {
+-        setPendingImages((previous) => previous.length + agentImages.length <= 4 ? [...previous, ...agentImages] : previous);
++        if (pendingImagesRef.current.length + agentImages.length > 4) {
++          setError("You can attach up to 4 images per message. Extra generated images remain available below.");
++        } else {
++          const next = [...pendingImagesRef.current, ...agentImages];
++          pendingImagesRef.current = next;
++          setPendingImages(next);
++        }
+         setAgentImages(agentImages);
+       } else {
+         setAgentImages([]);
+@@ -4939,14 +4960,15 @@ const controlsPopoverAnchor = useCallback(() => {
+     }
+     if (destination.scope !== draftScope) { setError("The conversation changed. Choose the cloud file again in the intended conversation."); return; }
+     if (item.kind === "image") {
+-      setPendingImages((prev) => {
+-        if (prev.length >= 4) {
+-          setError("You can attach up to 4 images per message.");
+-          return prev;
+-        }
+-        setError(null); setNotice("Image attached.");
+-        return [...prev, { dataUrl: item.dataUrl, name: item.name, mime: item.mime, origin: "attached" }];
+-      });
++      if (pendingImagesRef.current.length >= 4) {
++        setError("You can attach up to 4 images per message.");
++        return;
++      }
++      const next = [...pendingImagesRef.current, { dataUrl: item.dataUrl, name: item.name, mime: item.mime, origin: "attached" as const }];
++      pendingImagesRef.current = next;
++      setPendingImages(next);
++      setError(null);
++      setNotice("Image attached.");
+       return;
+     }
+     const remaining = 8000 - (draft.trim() || "Read the attached file.").length - `\n\nAttached file ${item.name}:\n`.length;
+@@ -9964,7 +9986,13 @@ const controlsPopoverAnchor = useCallback(() => {
+         authSignedIn={statusSignedIn === true}
+         onSignInRequired={() => setVoiceSignInNotice(true)}
+         onCompactSpeak={openSpeakStage}
+-        onChatAttachImage={(image) => setPendingImages((prev) => prev.length >= 4 ? prev : [...prev, image])}
++        onChatAttachImage={(image) => {
++          if (pendingImagesRef.current.length >= 4) { setError("You can attach up to 4 images per message."); return; }
++          const next = [...pendingImagesRef.current, image];
++          pendingImagesRef.current = next;
++          setPendingImages(next);
++          setError(null);
++        }}
+         onDictateToggle={onDictationMic}
+         isOverlayMicOpen={() =>
+           Boolean(
