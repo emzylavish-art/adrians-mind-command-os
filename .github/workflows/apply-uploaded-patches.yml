@@ -37,12 +37,6 @@ jobs:
           wc -c patches/11-v11.patch
           echo "v11 patch downloaded and SHA-256 verified"
 
-      - name: Restore provider-response.ts from known-good base
-        run: |
-          set -euo pipefail
-          git checkout 7feefd2 -- src/lib/mind/provider-response.ts
-          echo "provider-response.ts restored from 7feefd2"
-
       - name: Apply v11 paths
         run: |
           set -euo pipefail
@@ -86,7 +80,7 @@ jobs:
             echo "No changes to commit"
             exit 0
           fi
-          git commit -m "fix(chat): apply v11 files via Drive pull, restore provider-response.ts"
+          git commit -m "fix(chat): apply v11 files via Drive pull"
           git push origin HEAD:feat/chat-locked-visual-upgrade
 
       - name: Ensure Draft PR exists
