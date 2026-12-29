@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: apply-uploaded-patches-${{ github.ref }
+  group: apply-uploaded-patches-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -26,7 +26,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: feat/chat-locked-visual-upgrade
-          token: ${{ secrets.GOOGLE_TOKEN }
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Download verified v11 patch from Drive
         run: |
@@ -42,7 +42,7 @@ jobs:
           set -euo pipefail
           mkdir -p patches/applied
           echo "Applying v11 paths..."
-          git apply --whitespace=fix \
+          git apply --whitespace=false \
             --include='src/lib/mind/provider-response.ts' \
             --include='src/lib/mind/provider-call.ts' \
             --include='src/lib/mind/relay.ts' \
@@ -51,7 +51,7 @@ jobs:
             --include='src/components/mind/gpt-shell.css' \
             --include='src/components/mind/visual-system.css' \
             patches/11-v11.patch \
-          || git apply --3way --whitespace=fix \
+          || git apply --3way --whitespace=false \
             --include='src/lib/mind/provider-response.ts' \
             --include='src/lib/mind/provider-call.ts' \
             --include='src/lib/mind/relay.ts' \
@@ -85,7 +85,7 @@ jobs:
 
       - name: Ensure Draft PR exists
         env:
-          GH_TOKEN: ${{ secrets.GOOGLE_TOKEN }
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           existing=$(gh pr list --head feat/chat-locked-visual-upgrade --json number -q '.[0].number' || true)
