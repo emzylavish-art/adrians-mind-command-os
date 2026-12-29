@@ -25,17 +25,13 @@ export function providerResponse<T extends { ok: boolean; error?: string }>(work
       catch { send("error", { error: "The selected provider connection ended before completion. No fallback or repeat request was started.", code: "unknown" }); }
       finally { stopPing(); signal.removeEventListener("abort", stop); if (!closed) { closed = true; stream.close(); } }
     },
-    cancel() { stopPing(); closed = true; controller.abort(); signal.removeEventListener("abort", stop); },
-  }), { headers: { ...SSE_HEADERS } });
+    cancel() { stopPing(); closed = true; signal.removeEventListener("abort", stop); controller.abort(); },
+  }), { headers: { ...SSE_HEADERS, "x-content-type-options": "nosniff" } });
 }
 
-/** Deliver completed helper receipts before starting the primary; a later failure cannot erase their usage. */
-export function consultationResponse(work: () => Promise<Response>, completed: ConsultEvidence[], signal: AbortSignal): Response {
-  const consultation = normalizeConsultation(completed) ?? [];
-  const encoder = new TextEncoder();
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-  let closed = false;
-  let stop: (() => void) | undefined;
+/** Relay an upstream OpenAI-compatible SSE body and terminate with structured turn metadata. */
+export function providerStreamResponse(work: () => Promise<Response>, consultation: ConsultEvidence, signal: AbortSignal): Response {
+  const encoder = new TextEncoder(); let closed = false; let reader: ReadableStreamDefaultReader<Uint8Array> | undefined; let stop: (() => void) | undefined;
   let pingTimer: ReturnType<typeof setInterval> | undefined;
   const stopPing = () => { if (pingTimer !== undefined) { clearInterval(pingTimer); pingTimer = undefined; } };
   return new Response(new ReadableStream<Uint8Array>({
@@ -72,5 +68,5 @@ export function consultationResponse(work: () => Promise<Response>, completed: C
       } finally { finish(); }
     },
     cancel() { stopPing(); closed = true; if (stop) signal.removeEventListener("abort", stop); void reader?.cancel().catch(() => undefined); },
-  }), { headers: { ...SSE_HEADERS } });
+  }), { headers: { ...SSE_HEADERS, "x-content-type-options": "nosniff" } });
 }
