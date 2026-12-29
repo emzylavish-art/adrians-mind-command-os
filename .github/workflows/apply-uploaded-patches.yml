@@ -6,8 +6,8 @@ on:
       - 'feat/chat-locked-visual-upgrade'
     paths:
       - 'patches/*.patch'
-      - 'patches/parts/v6.part06.txt'
       - 'patches/run-drive-pull.txt'
+      - '.github/workflows/apply-uploaded-patches.yml'
   workflow_dispatch:
 
 concurrency:
@@ -29,32 +29,38 @@ jobs:
           ref: feat/chat-locked-visual-upgrade
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Pull verified patches from Google Drive
+      - name: Pull verified v11 patch from Google Drive
         run: |
           set -euo pipefail
           mkdir -p patches
-          echo "Downloading v6 full patch from Drive..."
-          curl -fsSL "https://drive.usercontent.google.com/download?id=1_JxMbFHBKcr5fXSrlBI6KZGfB60PMw8I&export=download&confirm=t" -o patches/01-v6.patch
-          echo "8a8799c14d6d3b0825f3387bb4d2a9ef7af8cacc5fbc1635eaa553bd98d331dd  patches/01-v6.patch" | sha256sum -c -
-          echo "Downloading follow-up 02-07 patch from Drive..."
-          curl -fsSL "https://drive.usercontent.google.com/download?id=1HRDdvts6LG3XOwL7F9e9aoGfPSKxLTyv&export=download&confirm=t" -o patches/02-followup.patch
-          echo "df38d84f2bf867df39eebd81ca98cf56c595c1d0ebe299b4954acf50edfb936e  patches/02-followup.patch" | sha256sum -c -
-          echo "Both patches downloaded and SHA-256 verified"
+          echo "Downloading v11 patch from Drive..."
+          curl -fsSL "https://drive.usercontent.google.com/download?id=1FreX_GE6C5-0KSB2RpY_SEBIEjFYAZhD&export=download&confirm=t" -o patches/11-v11.patch
+          echo "12b9bae65187a57a93935c7829317c8137b0d3a3c674471d5a035912d873f20e  patches/11-v11.patch" | sha256sum -c -
+          echo "v11 patch downloaded and SHA-256 verified"
 
-      - name: Remove leftover empty placeholder
-        run: |
-          set -euo pipefail
-          rm -f patches/chat-locked-visual-upgrade-v6.patch
-
-      - name: Apply verified patches only
+      - name: Apply remaining 6 v11 paths only
         run: |
           set -euo pipefail
           mkdir -p patches/applied
-          for p in patches/01-v6.patch patches/02-followup.patch; do
-            echo "Applying $p"
-            git apply --whitespace=fix "$p" || git apply --3way --whitespace=fix "$p"
-            mv "$p" "patches/applied/$(basename "$p")"
-          done
+          echo "Applying remaining 6 paths from v11..."
+          git apply --whitespace=fix \
+            --include='src/components/mind/command-app.tsx' \
+            --include='src/components/mind/gpt-shell.css' \
+            --include='src/components/mind/visual-system.css' \
+            --include='src/lib/mind/provider-call.ts' \
+            --include='src/lib/mind/relay.ts' \
+            --include='src/lib/mind/turn.server.ts' \
+            patches/11-v11.patch \
+          || git apply --3way --whitespace=fix \
+            --include='src/components/mind/command-app.tsx' \
+            --include='src/components/mind/gpt-shell.css' \
+            --include='src/components/mind/visual-system.css' \
+            --include='src/lib/mind/provider-call.ts' \
+            --include='src/lib/mind/relay.ts' \
+            --include='src/lib/mind/turn.server.ts' \
+            patches/11-v11.patch
+          mv patches/11-v11.patch patches/applied/11-v11.patch
+          git status --short
 
       - name: Verify gates
         run: |
@@ -74,7 +80,7 @@ jobs:
             echo "No changes to commit"
             exit 0
           fi
-          git commit -m "chore(chat): apply Drive-pulled patches (v6 + followup 02-07)"
+          git commit -m "fix(chat): apply remaining 6 v11 files via Drive pull"
           git push origin HEAD:feat/chat-locked-visual-upgrade
 
       - name: Ensure Draft PR exists
