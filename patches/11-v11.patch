@@ -1,0 +1,38 @@
+diff --git a/.apex/records/chat-reliability-p0-p1-p2.json b/.apex/records/chat-reliability-p0-p1-p2.json
+index 241423d..2d6c06c 100644
+--- a/.apex/records/chat-reliability-p0-p1-p2.json
++++ b/.apex/records/chat-reliability-p0-p1-p2.json
+@@ -14,7 +14,7 @@
+   "implementation": {
+     "summary": "Added shared SSE_HEADERS and SSE_PING_INTERVAL_MS keep-alive pings across relay, provider-response, and turn.server SSE routes; flushed TextDecoder on EOF in live-turn and relay; preserved 5xx status codes and added default 500-token caps in provider-call; bounded askConnectedModule grok response reads to 500 KB with honest error messages; wired AbortSignal into consumeOllamaStream; expanded Playwright audit/fixture/layout checks for dark+light WCAG A/AA, timestamp masking, workerId metadata, overflow assertions, opt-in -1px/+1px breakpoint sweeps, and chat-stream-error route mocking; flipped candidate-browser accessibility CI mode to release.",
+     "files": [
+-      ".github/workflows/candidate-browser.yml",
++      ".github/workflows/apply-uploaded-patches.yml",
+       "scripts/visual/audit.mjs",
+       "scripts/visual/chat-layout.mjs",
+       "scripts/visual/fixture-states.mjs",
+diff --git a/.apex/records/chat-runtime-seams.json b/.apex/records/chat-runtime-seams.json
+index 6c9b3a9..a9071fd 100644
+--- a/.apex/records/chat-runtime-seams.json
++++ b/.apex/records/chat-runtime-seams.json
+@@ -14,6 +14,7 @@
+   "implementation": {
+     "summary": "Added turnInFlight.current guard and try/finally around operator.executeComposer in sendCommand; reset pendingImagesRef.current alongside setPendingImages([]) in runPlanner when !replay; replaced silent 5th-image drops with explicit setError messages in runPlanner, applyCloudAttach, and LiveVoiceBar onChatAttachImage while moving setError/setNotice out of applyCloudAttach's React state updater.",
+     "files": [
++      "scripts/chat-operator-draft.test.mjs",
+       "src/components/mind/command-app.tsx"
+     ]
+   },
+diff --git a/.github/workflows/apply-uploaded-patches.yml b/.github/workflows/apply-uploaded-patches.yml
+index 2bb35da..defa54c 100644
+--- a/.github/workflows/apply-uploaded-patches.yml
++++ b/.github/workflows/apply-uploaded-patches.yml
+@@ -24,7 +24,7 @@ jobs:
+     runs-on: ubuntu-latest
+     steps:
+       - name: Checkout feature branch
+-        uses: actions/checkout@v4
++        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+         with:
+           ref: feat/chat-locked-visual-upgrade
+           token: ${{ secrets.GITHub_TOKEN }}
