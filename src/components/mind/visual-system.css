@@ -1826,7 +1826,6 @@ html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspa
   #mind-workspace #command-home > .home-guide [data-testid="first-steps-open"],
   .chat-locked-hero__brain,
   .chat-locked-hero__brain-img,
-  .chat-locked-hero__brain-img,
   .chat-locked-hero__tile,
   .chat-locked-hero__tile::after,
   .chat-locked-hero__card,
