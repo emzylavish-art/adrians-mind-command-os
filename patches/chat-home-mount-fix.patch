@@ -1,0 +1,80 @@
+diff --git a/src/components/mind/command-app.tsx b/src/components/mind/command-app.tsx
+index 670a6ed..7e820eb 100644
+--- a/src/components/mind/command-app.tsx
++++ b/src/components/mind/command-app.tsx
+@@ -20,6 +20,7 @@ import { ArchiveSettings, StorageSettings, SharedChatLinks } from "./storage-set
+ import { chord, submitOnKey, KEY_ACTIONS, type Action as ShortcutAction } from "@/lib/mind/interface-preferences";
+ import type { SettingsPane } from "@/lib/mind/app-location";
+ import { ChatPane, ComposerQueue, queueRemovalMatches, StagedTextActions, NotionPreviewPanel } from "./chat-pane";
++import { ChatEmptyHero } from "@/components/mind/chat-empty-hero";
+ import type { ChatReadingPositions } from "./chat-pane";
+ import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ProviderPicker } from "./chat-controls";
+ import { stamp, PRODUCT_LOGO, savedMcpPresentation, retryTargetMatches, chatTranscriptText, requestTranscriptDownload } from "./chat-presentation";
+@@ -7707,15 +7708,7 @@ const controlsPopoverAnchor = useCallback(() => {
+               <div className="masthead flex w-full items-center gap-3">
+                 <div className="flex w-full flex-wrap items-end justify-between gap-3">
+                   <div className="w-full min-w-0">
+-                    <div className="home-greeting">
+-                      <img src="/brand/logo-mark.jpg" alt="" width={52} height={52} />
+-                      <div>
+-                        <h1 className="font-display text-3xl font-bold md:text-4xl">
+-                          <span data-greeting={greet}>{greet}</span>, <span className="text-accent">Adrian</span>
+-                        </h1>
+-                        <p className="text-sm text-muted">What would you like to work on?</p>
+-                      </div>
+-                    </div>
++                    <ChatEmptyHero title="Adrian’s Mind OS" subtitle={`${greet}, Adrian`} />
+                     <ModuleSuggestions draft={draft} onPick={pickModule} />
+                     {ws.chats.length > 0 ? (
+                       <div className="mt-3 w-full" aria-label="Recent">
+diff --git a/src/components/mind/gpt-shell.css b/src/components/mind/gpt-shell.css
+index cf02e14..ee7d769 100644
+--- a/src/components/mind/gpt-shell.css
++++ b/src/components/mind/gpt-shell.css
+@@ -1939,7 +1939,11 @@ html[data-adrian-theme="daylight"] .main-stage .gpt-home form button.composer-se
+   }
+ }
+ 
+-.chat-head {
++.chat-head[hidden] {
++  display: none !important;
++}
++
++.chat-head:not([hidden]) {
+   display: flex !important;
+   flex-direction: column !important;
+   align-items: stretch !important;
+@@ -2360,9 +2364,9 @@ form.thread-composer {
+ }
+ 
+ .thread-shell .chat-head h2 {
+-  white-space: normal !important;
+-  overflow: visible !important;
+-  text-overflow: unset !important;
++  white-space: nowrap !important;
++  overflow: hidden !important;
++  text-overflow: ellipsis !important;
+ }
+ 
+   .thread-shell .composer-toolbar {
+diff --git a/src/components/mind/visual-system.css b/src/components/mind/visual-system.css
+index 1d29793..d064d4b 100644
+--- a/src/components/mind/visual-system.css
++++ b/src/components/mind/visual-system.css
+@@ -727,7 +727,7 @@ html[data-theme="light"] .provider-identity {
+   --home-width: min(100%, 52rem);
+   gap: clamp(12px, 2vw, 22px) !important;
+   padding-block-start: clamp(20px, 5vh, 52px) !important;
+-  background: radial-gradient(ellipse at 52% 0%, color-mix(in srgb, var(--mind-accent) 14%, transparent), transparent 65%), var(--mind-canvas) !important;
++  background: transparent !important;
+ }
+ 
+ #command-home .masthead,
+@@ -1406,11 +1406,11 @@ html[data-theme="light"] #mind-workspace .main-stage button:disabled {
+   100% { opacity: 1; transform: scaleX(1); }
+ }
+ 
+-#mind-workspace[data-view="chat"] .gpt-rail {
++#mind-workspace:is([data-view="chat"], [data-view="command"]) .gpt-rail {
+   animation: chat-enter-up 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.18s both;
+ }
