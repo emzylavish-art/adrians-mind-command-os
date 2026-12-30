@@ -1,0 +1,37 @@
+{
+  "name": "Adrian's API provider catalog stub",
+  "description": "Local stub. Live source of truth is https://free-llm.com/catalog.json. A weekly (or daily) job must refresh this file and write catalog_state in Supabase. Do not hard-code keys or private base URLs here.",
+  "source": "https://free-llm.com/catalog.json",
+  "mirror": "https://cdn.jsdelivr.net/gh/nejib1/Free-LLM@main/data/providers.json",
+  "schema_version": 1,
+  "generated_at": "2026-12-29T20:00:00Z",
+  "note": "101 providers / 578 models observed on free-llm.com as of 2026-12-30. This stub lists lane targets only. The Worker must fetch the live catalog at startup and on the rotation schedule.",
+  "lanes": {
+    "adrian-reasoning": {
+      "preferred_model_ids": ["nemotron-3-ultra-550b", "glm-5.3", "intellect-4"],
+      "notes": "Deep reasoning / architecture. Prefer highest quality free models."
+    },
+    "adrian-code": {
+      "preferred_model_ids": ["deepseek-v4.1-flash", "coding-glm-5.3-free", "coding-minimax-m3-free"],
+      "notes": "Coding and agent loops. Prefer speed + instruction following."
+    },
+    "adrian-vision": {
+      "preferred_model_ids": ["nemotron-3.5-super-vl", "gemma-4-31b", "particle-1"],
+      "notes": "Multimodal. Only models with vision: true."
+    },
+    "adrian-fast": {
+      "preferred_model_ids": ["nemotron-3.5-lightning", "glm-5.3-flash", "glm-4.7-flash-free"],
+      "notes": "Drafting, bulk, low-latency. Prefer highest tokens/sec free routes."
+    },
+    "adrian-uncensored": {
+      "preferred_model_ids": [],
+      "notes": "Research-only. Routed only through the local safety controller. Populate from verified abliterated providers at runtime; never default."
+    }
+  },
+  "refresh": {
+    "interval_hours": 24,
+    "on_startup": true,
+    "staging_hours": 24,
+    "dead_provider_policy": "remove from rotation after 3 consecutive probe failures"
+  }
+}
