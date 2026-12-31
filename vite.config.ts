@@ -169,6 +169,7 @@ export default defineConfig(({ command, isPreview }) => ({
     },
   },
   optimizeDeps: {
+    include: ["react", "react-dom", "react/jsx-runtime", "react/jsx-dev-runtime", "@radix-ui/react-dialog"],
     exclude: ["@nuancelabs/js-sdk"],
   },
   plugins: [

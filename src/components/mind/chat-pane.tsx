@@ -710,7 +710,7 @@ export function ChatPane({
             const last = active?.messages.at(-1);
             return (
             <article key={msg.id} id={"message-" + msg.id} tabIndex={-1} className={`turn w-full max-w-none px-1 py-2 text-sm ${msg.role === "user" ? "turn-user" : "turn-assistant"}`}>
-              <p className="mb-1 text-xs text-muted">{msg.role === "user" ? "You" : [msg.provider, msg.model].filter(Boolean).join(" · ") || "Assistant · model unreported"} · {stamp(msg.at)}</p>
+              {msg.role === "user" ? <p className="mb-1 text-xs text-muted">You · {stamp(msg.at)}</p> : <div className="turn-meta mb-1 flex flex-wrap items-center gap-2 text-xs text-muted"><span className="chat-model-badge" data-testid="model-router-badge">{[msg.provider, msg.model].filter(Boolean).join(" · ") || (msg.deliveryRoute ? [msg.deliveryRoute.provider, msg.deliveryRoute.model ?? msg.deliveryRoute.tier].filter(Boolean).join(" · ") : "Assistant · model unreported")}</span><span className="turn-timestamp">{stamp(msg.at)}</span></div>}
               {msg.partialReply ? <details className="mb-3 rounded-panel border border-line p-3" open><summary>Incomplete response · not included as a completed answer</summary><MessageBody text={msg.partialReply} /><button type="button" className="min-h-11 px-3 text-xs" onClick={() => { void copyReply(msg.id, "partial", msg.partialReply!); }}>{copiedReply?.id === msg.id && copiedReply.kind === "partial" ? "Copied incomplete response" : "Copy incomplete response"}</button></details> : null}
               {msg.delivery && !(busy && msg.delivery === "submitted" && last?.id === msg.id) && (
                 <p className="mb-1 text-xs text-muted" role="status">
@@ -847,13 +847,13 @@ export function ChatPane({
           {videoStatus && <p data-testid="video-operation-status" role="status" className={`rounded-panel border border-line bg-surface px-3 py-2 text-sm ${videoStatus.failed ? "text-danger" : "text-muted"}`}>{videoStatus.text}</p>}
           {busy && liveText && (
             <article className="turn turn-assistant w-full max-w-none px-1 py-2 text-sm">
-              <p className="mb-1 text-xs text-muted">{modelTier} · writing</p>
-              <div className="chat-live-answer"><MessageBody text={liveText} /></div>
+              <p className="mb-1 flex items-center gap-2 text-xs text-muted"><span className="chat-model-badge chat-model-badge--live" data-testid="model-router-badge-live">{modelTier}</span> · writing</p>
+              <div className="chat-live-answer"><MessageBody text={liveText} /><span className="chat-streaming-cursor" aria-hidden="true" /></div>
             </article>
           )}
           {busy && !liveText && toolTimeline.length === 0 && (
             <div className="turn turn-assistant w-full max-w-none px-1 py-2" role="status">
-              <p className="text-xs text-muted">{active?.messages.at(-1)?.content.startsWith("/video") ? "Rendering the video." : active?.messages.at(-1)?.content.startsWith("/imagine") ? "Creating the image." : "Waiting for the selected provider."}</p>
+              <p className="text-xs text-muted">{active?.messages.at(-1)?.content.startsWith("/video") ? "Rendering the video." : active?.messages.at(-1)?.content.startsWith("/imagine") ? "Creating the image." : <span className="chat-routing-state" data-testid="chat-routing-state"><span className="chat-routing-dot" aria-hidden="true" />Routing…</span>}</p>
             </div>
           )}
           {voiceListening ? <div className="flex items-center gap-2"><VoiceLevelMeter level={voiceLevel} listening={voiceListening} /></div> : null}

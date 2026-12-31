@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "objective": "Complete Chat r15: decode brain-side-view.png, fix desktop 1440x900/1440x777 composer clipping, fix cold-start Queue useState crash, fix mobile 320/390 placeholder overlap, and polish Chat UI (real-data model-router badge, streaming cursor, Routing… state, fixed mobile queue chip, code block Copy).",
+  "constraints": "Chat scope only; no changes to src/lib/mind/workspace.ts, .github/workflows, or command-app.tsx; no new dependencies; zero secrets; never force-push.",
+  "filesChanged": [
+    "public/assets/brain-side-view.png",
+    "src/components/mind/chat-pane.tsx",
+    "src/components/mind/markdown-prose.tsx",
+    "src/components/mind/visual-system.css",
+    "vite.config.ts",
+    ".apex/records/chat-r15-polish.json"
+  ],
+  "verification": {
+    "typecheck": "pass",
+    "build": "pass",
+    "screenshots": [
+      "/workspace/renders/chat-r15/desktop-1440x900.png",
+      "/workspace/renders/chat-r15/desktop-1440x777.png",
+      "/workspace/renders/chat-r15/mobile-390x844.png",
+      "/workspace/renders/chat-r15/mobile-320x640.png"
+    ]
+  },
+  "updatedAt": "2026-12-31"
+}

@@ -4102,3 +4102,382 @@ html[data-adrian-theme="daylight"] #mind-workspace #chat-thread .chat-reading-co
     margin-bottom: 8px !important;
   }
 }
+
+/* ==========================================================================
+   ADRIAN MIND OS CHAT - RESPONSIVE LAYOUT & POLISH OVERRIDES
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. Desktop Composer & Brain Hero Fixes (min-width: 768px)
+   -------------------------------------------------------------------------- */
+
+@media (min-width: 768px) {
+  /* Prevent transcript-pane min-height: 450px from pushing composer off-screen at 1440x900 and 1440x777 */
+  #mind-workspace #chat-thread .transcript-pane {
+    flex: 1 1 0 !important;
+    min-height: 160px !important;
+    overflow-y: auto !important;
+  }
+}
+
+@media (min-width: 768px) and (max-height: 840px) {
+  /* Prevent brain clipping at short desktop heights (e.g. 1440x777) */
+  #mind-workspace #command-home:has(.chat-locked-hero) {
+    overflow-y: auto !important;
+  }
+
+  #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__brain {
+    --brain-size: min(46vh, 420px) !important;
+    max-height: 46vh !important;
+    width: auto !important;
+    object-fit: contain !important;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   2. Mobile Viewport Fixes (max-width: 767px: 320x640, 390x844)
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 767px) {
+  /* Command Home locked hero view: allow scroll and prevent bottom strip clipping */
+  #mind-workspace #command-home:has(.chat-locked-hero) {
+    overflow-y: auto !important;
+    padding-bottom: 16px !important;
+  }
+
+  /* Form flex layout: textarea on dedicated top row, buttons wrapped below */
+  #mind-workspace #command-home:has(.chat-locked-hero) .composer-dock form {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    gap: 6px !important;
+  }
+
+  #mind-workspace #command-home:has(.chat-locked-hero) .composer-dock form textarea {
+    flex: 1 0 100% !important;
+    width: 100% !important;
+    order: -1 !important;
+    min-height: 56px !important;
+    height: auto !important;
+    max-height: 120px !important;
+    line-height: 1.4 !important;
+    white-space: normal !important;
+    margin-bottom: 6px !important;
+  }
+
+  #mind-workspace #command-home:has(.chat-locked-hero) .composer-dock form .composer-send {
+    margin-inline-start: auto !important;
+    order: 10 !important;
+    min-height: 40px !important;
+    min-width: 40px !important;
+  }
+
+  #mind-workspace #command-home:has(.chat-locked-hero) .composer-dock form .composer-queue,
+  #mind-workspace .composer-queue {
+    flex: 0 0 auto !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 4px !important;
+    white-space: nowrap !important;
+    min-height: 40px !important;
+    padding-inline: 10px !important;
+    box-sizing: border-box !important;
+  }
+
+  /* Chat Thread Viewport: prevent form clipping and textarea placeholder overlap */
+  #mind-workspace #chat-thread .transcript-pane {
+    flex: 1 1 0 !important;
+    min-height: 140px !important;
+    overflow-y: auto !important;
+  }
+
+  #mind-workspace #chat-thread form.thread-composer textarea {
+    min-height: 48px !important;
+    height: auto !important;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   3. Chat Polish Components (Dark Default + Light/Daylight Parity)
+   -------------------------------------------------------------------------- */
+
+/* Model Badge Pill */
+.chat-model-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  padding: 3px 8px;
+  border-radius: 9999px;
+  background: rgba(139, 92, 246, 0.14);
+  color: #c4b5fd;
+  border: 1px solid rgba(139, 92, 246, 0.32);
+  vertical-align: middle;
+}
+
+html[data-theme="light"] .chat-model-badge,
+html[data-adrian-theme="daylight"] .chat-model-badge {
+  background: rgba(109, 40, 217, 0.08);
+  color: #6d28d9;
+  border: 1px solid rgba(109, 40, 217, 0.22);
+}
+
+.chat-model-badge--live {
+  position: relative;
+  box-shadow: 0 0 0 0 rgba(139, 92, 246, 0.4);
+  animation: chat-model-badge-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+html[data-theme="light"] .chat-model-badge--live,
+html[data-adrian-theme="daylight"] .chat-model-badge--live {
+  box-shadow: 0 0 0 0 rgba(109, 40, 217, 0.3);
+}
+
+@keyframes chat-model-badge-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(139, 92, 246, 0.4);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(139, 92, 246, 0);
+  }
+}
+
+/* Streaming Cursor */
+.chat-streaming-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  vertical-align: -0.15em;
+  margin-inline-start: 2px;
+  background-color: var(--adrian-accent, #8b5cf6);
+  border-radius: 1px;
+  animation: chat-cursor-blink 1s steps(2, start) infinite;
+}
+
+html[data-theme="light"] .chat-streaming-cursor,
+html[data-adrian-theme="daylight"] .chat-streaming-cursor {
+  background-color: var(--adrian-accent, #7c3aed);
+}
+
+@keyframes chat-cursor-blink {
+  to {
+    visibility: hidden;
+  }
+}
+
+/* Routing State & Dot */
+.chat-routing-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 500;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #a1a1aa;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+html[data-theme="light"] .chat-routing-state,
+html[data-adrian-theme="daylight"] .chat-routing-state {
+  background: rgba(0, 0, 0, 0.04);
+  color: #52525b;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.chat-routing-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: #38bdf8;
+  animation: chat-routing-pulse 1.4s ease-in-out infinite;
+}
+
+html[data-theme="light"] .chat-routing-dot,
+html[data-adrian-theme="daylight"] .chat-routing-dot {
+  background-color: #0284c7;
+}
+
+@keyframes chat-routing-pulse {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+/* Markdown Code Container & Header */
+.md-code-wrap {
+  position: relative;
+  margin: 12px 0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #0d1117;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+html[data-theme="light"] .md-code-wrap,
+html[data-adrian-theme="daylight"] .md-code-wrap {
+  background: #f8fafc;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+}
+
+.md-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+html[data-theme="light"] .md-code-header,
+html[data-adrian-theme="daylight"] .md-code-header {
+  background: rgba(0, 0, 0, 0.03);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+.md-code-lang {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+
+html[data-theme="light"] .md-code-lang,
+html[data-adrian-theme="daylight"] .md-code-lang {
+  color: #64748b;
+}
+
+.md-code-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  min-width: 36px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 6px;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.06);
+  color: #e2e8f0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.md-code-copy:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+
+html[data-theme="light"] .md-code-copy,
+html[data-adrian-theme="daylight"] .md-code-copy {
+  background: #ffffff;
+  color: #334155;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+}
+
+html[data-theme="light"] .md-code-copy:hover,
+html[data-adrian-theme="daylight"] .md-code-copy:hover {
+  background: #f1f5f9;
+  border-color: rgba(0, 0, 0, 0.2);
+  color: #0f172a;
+}
+
+.md-code-wrap pre,
+.md-code-wrap .md-code-block {
+  margin: 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* Jump to Latest Floating Pill */
+.jump-to-latest-anchor {
+  position: relative;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 25;
+}
+
+.jump-to-latest {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 9999px;
+  transform: translateY(-50%);
+  cursor: pointer;
+  background: #18181b;
+  color: #f4f4f5;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  transition: transform 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.jump-to-latest:hover {
+  transform: translateY(calc(-50% - 1px));
+  background: #27272a;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+html[data-theme="light"] .jump-to-latest,
+html[data-adrian-theme="daylight"] .jump-to-latest {
+  background: #ffffff;
+  color: #18181b;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+}
+
+html[data-theme="light"] .jump-to-latest:hover,
+html[data-adrian-theme="daylight"] .jump-to-latest:hover {
+  background: #f4f4f5;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+}
+
+/* --------------------------------------------------------------------------
+   4. Accessibility: Prefers-Reduced-Motion Support
+   -------------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-model-badge--live,
+  .chat-streaming-cursor,
+  .chat-routing-dot {
+    animation: none !important;
+  }
+
+  .jump-to-latest,
+  .md-code-copy {
+    transition: none !important;
+  }
+}
+
+@media (max-width: 767px) {
+  #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero {
+    flex: 0 0 auto !important;
+    min-height: 0 !important;
+    padding-block: 8px 14px !important;
+  }
+  #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__brain {
+    --brain-size: min(56vw, 210px) !important;
+  }
+}

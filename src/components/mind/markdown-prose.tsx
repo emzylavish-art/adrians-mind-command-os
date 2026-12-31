@@ -1,7 +1,53 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { BlockNode, InlineNode } from "@/lib/mind/markdown-safe";
 import { parseMarkdownBlocks } from "@/lib/mind/markdown-safe";
 import { isWorkRunLink } from "@/lib/mind/app-location";
+
+interface CodeBlockProps {
+  code: string;
+  lang?: string;
+}
+
+function CodeBlock({ code, lang }: CodeBlockProps) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard?.writeText(code);
+      setCopied(true);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard write access rejected or unavailable
+    }
+  };
+
+  return (
+    <div className="md-code-wrap">
+      <div className="md-code-header">
+        <span className="md-code-lang">{lang || "code"}</span>
+        <button
+          type="button"
+          className="md-code-copy"
+          aria-label={copied ? "Copied code" : "Copy code"}
+          onClick={handleCopy}
+        >
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+      <pre className="md-code-block" tabIndex={0} aria-label={lang ? `${lang} code snippet` : "Code snippet"}>
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
 
 function renderInlines(nodes: InlineNode[], keyPrefix: string): ReactNode[] {
   return nodes.map((node, i) => {
@@ -104,11 +150,7 @@ function renderBlocks(blocks: BlockNode[], keyPrefix = "b"): ReactNode[] {
       case "hr":
         return <hr key={key} className="md-hr" />;
       case "code":
-        return (
-          <pre key={key} className="md-code-block" tabIndex={0} aria-label={block.lang ? `${block.lang} code snippet` : "Code snippet"}>
-            <code>{block.code}</code>
-          </pre>
-        );
+        return <CodeBlock key={key} code={block.code} lang={block.lang} />;
       default:
         return null;
     }
