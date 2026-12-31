@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "objective": "Remove the unintended white focus shadow from the Speak dialog while preserving focus indicators on interactive elements inside Speak and keeping Chat UI unchanged.",
+  "constraints": "Do not modify src/lib/mind/workspace.ts or .github/workflows, do not add new imports or dependencies in command-app.tsx, never weaken existing tests.",
+  "sourceOfTruth": "Reference video /workspace/reference/mike/ref-b.mp4, visual reference renders /workspace/renders/speak-ref1/ and /workspace/renders/release-2/speak-1440x900.png.",
+  "scope": "Only the CSS rule for .speak-stage focus-visible in src/styles.css; no JavaScript changes.",
+  "acceptanceCriteria": [
+    "Speak dialog shows no white border/shadow on desktop and mobile.",
+    "Keyboard navigation can still focus the Speak dialog (tabIndex=-1) without visual clutter.",
+    "Focus outlines on buttons, inputs, and other controls inside Speak remain visible.",
+    "Chat UI appearance and behavior are unchanged.",
+    "All existing tests pass."
+  ],
+  "implementation": {
+    "summary": "Add a highly specific CSS override immediately after the existing generic focus-visible rule to cancel the box‑shadow and outline on the .speak-stage container when it receives :focus-visible.",
+    "files": [
+      "src/styles.css"
+    ]
+  },
+  "verification": [
+    "Run TypeScript typecheck (npm run typecheck).",
+    "Run architectural linting.",
+    "Build the production bundle (npm run build).",
+    "Execute targeted e2e tests for Speak UI (desktop and mobile).",
+    "Execute targeted e2e tests for Chat UI.",
+    "Run the full test suite.",
+    "Generate production screenshots of Speak and compare against /workspace/renders/speak-ref1/ and /workspace/renders/release-2/speak-1440x900.png."
+  ],
+  "risks": "The override removes the focus ring on the dialog container, which could reduce visibility for users relying on that indicator; however keyboard navigation still works and inner controls retain their indicators. No risk to other components as selector is highly specific."
+}

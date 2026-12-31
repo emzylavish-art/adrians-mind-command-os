@@ -4676,6 +4676,7 @@ body:has([data-testid="persona-directory"]) :focus-visible,
     0 0 0 4px #f4f4f5,
     0 0 22px rgb(255 255 255 / 0.18) !important;
 }
+.speak-stage[data-testid="speak-stage"]:focus-visible { outline: none !important; box-shadow: none !important; }
 html[data-theme="light"] body:has([data-testid="login-password-submit"]) :focus-visible,
 html[data-theme="light"] .persona-directory :focus-visible {
   box-shadow:
