@@ -29,6 +29,7 @@ import { Route as ApiMindAccountProfileRouteImport } from './routes/api/mind/acc
 import { Route as ApiMindAgentRouteImport } from './routes/api/mind/agent'
 import { Route as ApiMindDesktopUpdateRouteImport } from './routes/api/mind/desktop-update'
 import { Route as ApiMindDispatchPolicyRouteImport } from './routes/api/mind/dispatch-policy'
+import { Route as ApiMindGatewayRouterRouteImport } from './routes/api/mind/gateway-router'
 import { Route as ApiMindHealthRouteImport } from './routes/api/mind/health'
 import { Route as ApiMindManagedBrowserRouteImport } from './routes/api/mind/managed-browser'
 import { Route as ApiMindMemoryPolicyRouteImport } from './routes/api/mind/memory-policy'
@@ -215,6 +216,11 @@ const ApiMindDesktopUpdateRoute = ApiMindDesktopUpdateRouteImport.update({
 const ApiMindDispatchPolicyRoute = ApiMindDispatchPolicyRouteImport.update({
   id: '/api/mind/dispatch-policy',
   path: '/api/mind/dispatch-policy',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMindGatewayRouterRoute = ApiMindGatewayRouterRouteImport.update({
+  id: '/api/mind/gateway-router',
+  path: '/api/mind/gateway-router',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiMindHealthRoute = ApiMindHealthRouteImport.update({
@@ -686,6 +692,7 @@ export interface FileRoutesByFullPath {
   '/api/mind/agent': typeof ApiMindAgentRoute
   '/api/mind/desktop-update': typeof ApiMindDesktopUpdateRoute
   '/api/mind/dispatch-policy': typeof ApiMindDispatchPolicyRoute
+  '/api/mind/gateway-router': typeof ApiMindGatewayRouterRoute
   '/api/mind/health': typeof ApiMindHealthRoute
   '/api/mind/managed-browser': typeof ApiMindManagedBrowserRoute
   '/api/mind/memory-policy': typeof ApiMindMemoryPolicyRoute
@@ -795,6 +802,7 @@ export interface FileRoutesByTo {
   '/api/mind/agent': typeof ApiMindAgentRoute
   '/api/mind/desktop-update': typeof ApiMindDesktopUpdateRoute
   '/api/mind/dispatch-policy': typeof ApiMindDispatchPolicyRoute
+  '/api/mind/gateway-router': typeof ApiMindGatewayRouterRoute
   '/api/mind/health': typeof ApiMindHealthRoute
   '/api/mind/managed-browser': typeof ApiMindManagedBrowserRoute
   '/api/mind/memory-policy': typeof ApiMindMemoryPolicyRoute
@@ -905,6 +913,7 @@ export interface FileRoutesById {
   '/api/mind/agent': typeof ApiMindAgentRoute
   '/api/mind/desktop-update': typeof ApiMindDesktopUpdateRoute
   '/api/mind/dispatch-policy': typeof ApiMindDispatchPolicyRoute
+  '/api/mind/gateway-router': typeof ApiMindGatewayRouterRoute
   '/api/mind/health': typeof ApiMindHealthRoute
   '/api/mind/managed-browser': typeof ApiMindManagedBrowserRoute
   '/api/mind/memory-policy': typeof ApiMindMemoryPolicyRoute
@@ -1016,6 +1025,7 @@ export interface FileRouteTypes {
     | '/api/mind/agent'
     | '/api/mind/desktop-update'
     | '/api/mind/dispatch-policy'
+    | '/api/mind/gateway-router'
     | '/api/mind/health'
     | '/api/mind/managed-browser'
     | '/api/mind/memory-policy'
@@ -1125,6 +1135,7 @@ export interface FileRouteTypes {
     | '/api/mind/agent'
     | '/api/mind/desktop-update'
     | '/api/mind/dispatch-policy'
+    | '/api/mind/gateway-router'
     | '/api/mind/health'
     | '/api/mind/managed-browser'
     | '/api/mind/memory-policy'
@@ -1234,6 +1245,7 @@ export interface FileRouteTypes {
     | '/api/mind/agent'
     | '/api/mind/desktop-update'
     | '/api/mind/dispatch-policy'
+    | '/api/mind/gateway-router'
     | '/api/mind/health'
     | '/api/mind/managed-browser'
     | '/api/mind/memory-policy'
@@ -1344,6 +1356,7 @@ export interface RootRouteChildren {
   ApiMindAgentRoute: typeof ApiMindAgentRoute
   ApiMindDesktopUpdateRoute: typeof ApiMindDesktopUpdateRoute
   ApiMindDispatchPolicyRoute: typeof ApiMindDispatchPolicyRoute
+  ApiMindGatewayRouterRoute: typeof ApiMindGatewayRouterRoute
   ApiMindHealthRoute: typeof ApiMindHealthRoute
   ApiMindManagedBrowserRoute: typeof ApiMindManagedBrowserRoute
   ApiMindMemoryPolicyRoute: typeof ApiMindMemoryPolicyRoute
@@ -1572,6 +1585,13 @@ declare module '@tanstack/react-router' {
       path: '/api/mind/dispatch-policy'
       fullPath: '/api/mind/dispatch-policy'
       preLoaderRoute: typeof ApiMindDispatchPolicyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/mind/gateway-router': {
+      id: '/api/mind/gateway-router'
+      path: '/api/mind/gateway-router'
+      fullPath: '/api/mind/gateway-router'
+      preLoaderRoute: typeof ApiMindGatewayRouterRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/mind/health': {
@@ -2218,6 +2238,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiMindAgentRoute: ApiMindAgentRoute,
   ApiMindDesktopUpdateRoute: ApiMindDesktopUpdateRoute,
   ApiMindDispatchPolicyRoute: ApiMindDispatchPolicyRoute,
+  ApiMindGatewayRouterRoute: ApiMindGatewayRouterRoute,
   ApiMindHealthRoute: ApiMindHealthRoute,
   ApiMindManagedBrowserRoute: ApiMindManagedBrowserRoute,
   ApiMindMemoryPolicyRoute: ApiMindMemoryPolicyRoute,
