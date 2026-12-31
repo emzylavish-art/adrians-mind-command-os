@@ -146,3 +146,31 @@
 #mind-workspace > .rail nav button[aria-current="page"] :is(svg, svg *) {
   fill: none !important;
 }
+
+/* Keep the new sidebar icons as outlines with visible gradient accents. */
+html body svg.sidebar-icon.sidebar-icon.sidebar-icon.sidebar-icon.sidebar-icon > path {
+  fill: none !important;
+  stroke: currentColor !important;
+  stroke-width: 1.75 !important;
+  stroke-linecap: round !important;
+  stroke-linejoin: round !important;
+  color: inherit !important;
+}
+
+html body svg.sidebar-icon.sidebar-icon.sidebar-icon.sidebar-icon.sidebar-icon > path[data-sidebar-accent] {
+  stroke: var(--sidebar-icon-accent) !important;
+}
+
+html body svg.sidebar-icon.sidebar-icon.sidebar-icon.sidebar-icon.sidebar-icon {
+  fill: none !important;
+}
+
+#mind-workspace aside#workspace-sidebar svg.sidebar-icon > path {
+  fill: none !important;
+  color: inherit !important;
+  stroke: currentColor !important;
+  stroke-width: 1.75 !important;
+}
+#mind-workspace aside#workspace-sidebar svg.sidebar-icon > path[data-sidebar-accent] {
+  stroke: var(--sidebar-icon-accent) !important;
+}
