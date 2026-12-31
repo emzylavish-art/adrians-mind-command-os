@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release the combined Chat, Speak, gateway auto-router, app bug fixes and sidebar icons to main as requested by Mike.",
+  "constraints": "Do not modify src/lib/mind/workspace.ts or .github/workflows. No new imports or dependencies in command-app.tsx. Never weaken tests. Preserve existing APEX records. Never force-push.",
+  "sourceOfTruth": "preview/chat-r16 fbacf3763, preview/speak-studio-r1 ab61f386c, preview/app-bugfix-sweep 7fa1d98, preview/sidebar-icons 39ea1fa43, and existing APEX release records.",
+  "scope": "Gateway auto-router and its API endpoint, together with the other records in this release.",
+  "acceptanceCriteria": [
+    "All four requested commits are included.",
+    "Typecheck and build pass.",
+    "Only the known keyboard-settings test may fail."
+  ],
+  "implementation": {
+    "summary": "Includes the gateway auto-router, which selects code, reasoning, chat or vision models with free-model fallback, and exposes routing results through /api/mind/gateway-router.",
+    "files": [
+      "gateway/route.py",
+      "gateway/route.sh",
+      "gateway/test_route.py",
+      "scripts/security/endpoint-inventory.json",
+      "src/lib/mind/gateway-auto-router.server.ts",
+      "src/lib/mind/gateway-auto-router.test.ts",
+      "src/lib/mind/gateway-auto-router.ts",
+      "src/routeTree.gen.ts",
+      "src/routes/api/mind/gateway-router.ts"
+    ]
+  },
+  "verification": [
+    "Merged release typecheck passed.",
+    "Merged release build passed.",
+    "Full suite: 5183 tests, 5176 passed, 6 skipped, 1 known keyboard-settings failure."
+  ],
+  "risks": "Free providers may be rate-limited. Gateway replies at chat-r16 fbacf3763 skip the server receipt and memory extraction pipeline; a separate follow-up addresses this."
+}

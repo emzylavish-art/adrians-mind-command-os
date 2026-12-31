@@ -11,7 +11,8 @@
   "implementation": {
     "files": [
       "src/styles.css"
-    ]
+    ],
+    "summary": "Append a dark-theme override at the end of src/styles.css that keeps each glass rule's sheen gradient and drops only the frost-card-texture.jpg image layer on workspace panels."
   },
   "verification": [
     "Local preview screenshots of Scheduled and Help show clean panels.",

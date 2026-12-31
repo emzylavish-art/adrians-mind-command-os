@@ -10,7 +10,20 @@
     "vite.config.ts",
     ".apex/records/chat-r15-polish.json"
   ],
-  "verification": {
+  "verification": [
+    "Typecheck passed.",
+    "Build passed.",
+    "Desktop and mobile screenshots are listed in previousVerification."
+  ],
+  "updatedAt": "2026-12-31",
+  "sourceOfTruth": "preview/chat-r15 and the Chat reference designs; src/components/mind/chat-pane.tsx and src/components/mind/visual-system.css.",
+  "scope": "Chat brain image, composer layout, Queue loading, mobile layout, model-router badge, streaming cursor and code block Copy.",
+  "acceptanceCriteria": [
+    "The brain image displays.",
+    "Desktop and mobile Chat controls remain visible without overlap.",
+    "Queue opens without a duplicate-React crash."
+  ],
+  "previousVerification": {
     "typecheck": "pass",
     "build": "pass",
     "screenshots": [
@@ -20,5 +33,14 @@
       "/workspace/renders/chat-r15/mobile-320x640.png"
     ]
   },
-  "updatedAt": "2026-12-31"
+  "implementation": {
+    "summary": "Complete Chat r15: decode brain-side-view.png, fix desktop 1440x900/1440x777 composer clipping, fix cold-start Queue useState crash, fix mobile 320/390 placeholder overlap, and polish Chat UI (real-data model-router badge, streaming cursor, Routing… state, fixed mobile queue chip, code block Copy).",
+    "files": [
+      "src/components/mind/chat-pane.tsx",
+      "src/components/mind/markdown-prose.tsx",
+      "src/components/mind/visual-system.css",
+      "vite.config.ts"
+    ]
+  },
+  "risks": "Visual layout depends on browser rendering; remaining differences may require further visual checks."
 }

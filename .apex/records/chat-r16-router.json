@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "objective": "Route the Chat turn through the gateway auto-router so the Chat model-router badge shows the real provider/model/category and (fallback) from router records, with Routing\u2026 while the router picks.",
+  "objective": "Route the Chat turn through the gateway auto-router so the Chat model-router badge shows the real provider/model/category and (fallback) from router records, with Routing… while the router picks.",
   "constraints": "Chat scope only. Do not modify src/lib/mind/workspace.ts or .github/workflows. No new imports in command-app.tsx. Respect chat-pane.tsx budget (<=1154 lines, largestFunctionLines <=1088; AA056). Never weaken tests. Push preview/chat-r16 only.",
   "sourceOfTruth": "origin/preview/chat-r15 51b2646f2 merged with origin/preview/gateway-router 0353b5d; src/lib/mind/gateway-auto-router(.server).ts and /api/mind/gateway-router.",
   "scope": "New client helper src/lib/mind/chat-gateway-route.ts called from consumeMindTurn; command-app.tsx only adds the x-mind-chat-gateway: 1 header to the existing turn request. chat-pane.tsx unchanged. Orchestrator turns, image turns without data URLs, router errors, non-2xx and 90s timeout fall back to the existing /api/mind/turn path.",
@@ -9,17 +9,21 @@
     "Typecheck passed",
     "Production build passed",
     "Targeted tests: chat-gateway-route 6/6, plus live-turn, gateway-auto-router, frontend-architecture and adrian-audit-client-ui 38/38",
-    "Playwright dev server chat turn: badge 'Auto \u00b7 code \u00b7 groq/openai/gpt-oss-120b' at 1440x900 and 390x844; Routing\u2026 captured while the router picked",
+    "Playwright dev server chat turn: badge 'Auto · code · groq/openai/gpt-oss-120b' at 1440x900 and 390x844; Routing… captured while the router picked",
     "Full suite: 5181 tests, 5174 pass, 6 skipped, 1 fail (only the known allowed keyboard-settings failure)"
   ],
   "implementation": {
-    "summary": "Opted-in Chat turns POST the recent history plus the new message to /api/mind/gateway-router; on success the reply carries provider 'Auto \u00b7 <category>' and model '<provider>/<model>[ (fallback)]', which the existing badge joins with ' \u00b7 '. Any failure returns null and the existing turn path answers.",
+    "summary": "Opted-in Chat turns POST the recent history plus the new message to /api/mind/gateway-router; on success the reply carries provider 'Auto · <category>' and model '<provider>/<model>[ (fallback)]', which the existing badge joins with ' · '. Any failure returns null and the existing turn path answers.",
     "files": [
       "src/lib/mind/chat-gateway-route.ts",
       "src/lib/mind/chat-gateway-route.test.ts",
       "src/lib/mind/live-turn.ts",
-      "src/components/mind/command-app.tsx",
-      ".apex/records/chat-r16-router.json"
+      "src/components/mind/command-app.tsx"
     ]
-  }
+  },
+  "acceptanceCriteria": [
+    "Chat badge shows the real router data.",
+    "Routing state is displayed while routing.",
+    "Failed gateway requests fall back to the existing turn path."
+  ]
 }
