@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "objective": "Match the Chat home/empty state and its entrance animation to Mike's reference video ref-a.mp4 (1170x620) and fix mobile 390x844 brain/greeting overlap and guidance card cutoff.",
+  "constraints": "No changes to src/lib/mind/workspace.ts or .github/workflows; no new imports or dependencies in command-app.tsx; stay within command-app.tsx and chat-pane.tsx architecture budgets; preserve all existing navigation, keyboard scroll, router badge, queue chip, Copy, and reduced-motion behavior.",
+  "sourceOfTruth": "/workspace/reference/mike/ref-a.mp4, /workspace/reference/chat/GAPS.md, /workspace/renders/release-1/chat-390x844.png, src/components/mind/chat-empty-hero.tsx, src/components/mind/visual-system.css, src/components/mind/command-app.tsx.",
+  "scope": "Update ChatEmptyHero with crystal A tile, 'What would you like to work on?' subtitle, shared brand stack wrapper, and decorative 4-point star; move secondary home modes (Research/Agent/Build) into ComposerMore while labeling the primary chip 'Ask Adrian'; append scoped reference-match layout, motion timeline, and mobile 390x844 CSS overrides to visual-system.css.",
+  "acceptanceCriteria": [
+    "1170x620 settled layout matches ref-a.mp4 across sidebar (191px, 16 items visible), topbar, vivid #6C4DDF Chat/Work toggle, 492x390 brain extending behind composer, crystal A tile, greeting/subtitle, single-row composer with full-width input and round purple send button, 4 glass suggestion cards with diagonal sheen, muted Step 1 of 4 strip, and bottom-right 4-point star.",
+    "Entrance animation follows the ~2.7s reference sequence (1100ms brain scale-in at 200ms, sidebar/header ~800-900ms, brand stack rise ~1350ms, composer ~1750ms, step strip ~1950ms, staggered cards ~2100-2700ms) with prefers-reduced-motion preserved.",
+    "Mobile 390x844 has zero brain/greeting overlap, zero horizontal overflow, and full Step 1 of 4 guidance card visible above the fold.",
+    "Typecheck, architecture check, production build, and test suite pass."
+  ],
+  "implementation": {
+    "summary": "Implemented Chat home reference match and mobile 390x844 fix via Blood across chat-empty-hero.tsx, visual-system.css, and compact home mode chips in command-app.tsx.",
+    "files": [
+      "src/components/mind/chat-empty-hero.tsx",
+      "src/components/mind/visual-system.css",
+      "src/components/mind/command-app.tsx"
+    ]
+  },
+  "verification": [
+    "npm run typecheck -> exit 0",
+    "npm run check:architecture -> ok: true, violations: []",
+    "node --test scripts/visual/accessibility-guardrails.test.mjs src/lib/mind/greeting.test.ts src/lib/mind/first-steps.test.ts -> pass",
+    "npm run build -> exit 0",
+    "Playwright renders & side-by-sides at 1170x620 (0.5s, 1.0s, 1.5s, 2.0s, 3.0s), 1440x900, and 390x844 in /workspace/renders/chat-ref1/",
+    "npm test (full suite) -> 5181 pass, 6 skipped, 1 fail (only the allowed 'persisted keyboard settings reject reserved, duplicate and invalid bindings')"
+  ],
+  "risks": "Home-only overrides are tightly scoped to #mind-workspace:has(#command-home .chat-locked-hero) so active chat threads and light/daylight themes remain unaffected."
+}

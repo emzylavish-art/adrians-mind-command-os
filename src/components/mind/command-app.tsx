@@ -7811,21 +7811,7 @@ const controlsPopoverAnchor = useCallback(() => {
                        {homeAction === "image" ? "Image" : homeAction === "video" ? "Video" : homeAction === "write" ? "Write" : "Search"} ×
                      </button>
                    ) : null}
-                    {([
-                      ["ask", "Ask"],
-                      ["research", "Research"],
-                      ["agent", "Agent"],
-                      ["build", "Build"],
-                    ] as const).map(([id, label]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        className={`min-h-11 rounded-full px-3 text-sm ${commandMode === id ? "bg-accent text-accent-ink tile-active" : "border border-line/80 bg-white/5 text-muted"}`}
-                        onClick={() => setCommandMode(id)}
-                      >
-                        {label}
-                      </button>
-                    ))}
+                    <button type="button" className={`min-h-11 rounded-full px-3 text-sm ${commandMode === "ask" ? "bg-accent text-accent-ink tile-active" : "border border-line/80 bg-white/5 text-muted"}`} onClick={() => setCommandMode("ask")}>{commandMode === "ask" ? "Ask Adrian" : commandMode === "research" ? "Research" : commandMode === "agent" ? "Agent" : "Build"}</button>
                   </div>
                   <textarea
                     value={draft}
@@ -7858,6 +7844,11 @@ const controlsPopoverAnchor = useCallback(() => {
                   {staged && <StagedTextActions name={staged.name} label="Attached:" onExport={(format) => void exportStagedLongText(staged, format, setError, setNotice)} onRemove={() => { setStaged(null); setNotice(null); }} />}
                   <div className="composer-toolbar mt-2 flex flex-wrap items-center gap-2">
                     <ComposerMore testId="home-composer-more-menu" onOpen={() => { setContextOpen(false); setToolsOpen(false); }}>
+                        <MenuCluster label="Modes">
+                          {([["ask", "Ask Adrian"], ["research", "Research"], ["agent", "Agent"], ["build", "Build"]] as const).map(([id, label]) => (
+                            <button key={id} type="button" style={menuChip} className={`inline-flex items-center gap-2 rounded-panel border px-3 text-sm ${commandMode === id ? "border-accent bg-accent text-accent-ink" : "border-line text-muted"}`} onClick={() => { setCommandMode(id); document.querySelectorAll("details.composer-more[open]").forEach((node) => node.removeAttribute("open")); }}>{label}</button>
+                          ))}
+                        </MenuCluster>
                         <MenuCluster label="Files">
                           {composerExtras}
                           <button type="button" style={menuChip} onClick={browseComposerPlugins}>Plugins</button>

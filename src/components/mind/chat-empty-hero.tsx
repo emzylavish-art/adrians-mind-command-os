@@ -103,90 +103,112 @@ export function ChatEmptyHero(props: { title: string; subtitle?: string; childre
         </div>
       </div>
 
-      <div className="chat-locked-hero__header chat-hero-fade-header">
-        <div className="chat-hero-logo">
-          <div className="chat-locked-hero__tile" aria-hidden="true">
-            <svg className="chat-locked-hero__mark" viewBox="0 0 80 80" focusable="false" aria-hidden="true">
-              <defs>
-                <linearGradient id="mind-mark-stroke" x1="6%" y1="8%" x2="94%" y2="90%">
-                  <stop offset="0%" stopColor="#22d3ee" />
-                  <stop offset="48%" stopColor="#60a5fa" />
-                  <stop offset="100%" stopColor="#a78bfa" />
-                </linearGradient>
-              </defs>
-              <g fill="none" stroke="url(#mind-mark-stroke)" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M 40 9 L 69 64 L 11 64 Z" strokeWidth="6.5" />
-                <path d="M 24 49 L 56 49" strokeWidth="5.5" />
-              </g>
-            </svg>
+      <div className="chat-hero-brand-stack">
+        <div className="chat-locked-hero__header chat-hero-fade-header">
+          <div className="chat-hero-logo">
+            <div className="chat-locked-hero__tile" aria-hidden="true">
+              <svg className="chat-locked-hero__mark" viewBox="0 0 80 80" focusable="false" aria-hidden="true">
+                <defs>
+                  <linearGradient id="crystal-cyan" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="#67e8f9" />
+                    <stop offset="100%" stopColor="#22d3ee" />
+                  </linearGradient>
+                  <linearGradient id="crystal-white" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="#f0f9ff" />
+                    <stop offset="100%" stopColor="#dbeafe" />
+                  </linearGradient>
+                  <linearGradient id="crystal-violet" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="#a78bfa" />
+                    <stop offset="100%" stopColor="#7c3aed" />
+                  </linearGradient>
+                </defs>
+                {/* Left Bevel Plane */}
+                <path d="M40 10 L15 70 L32 70 L40 30 Z" fill="url(#crystal-cyan)" fillOpacity="0.85" />
+                {/* Right Bevel Plane */}
+                <path d="M40 10 L65 70 L48 70 L40 30 Z" fill="url(#crystal-violet)" fillOpacity="0.85" />
+                {/* Inner Crossbar Plane */}
+                <path d="M28 50 L52 50 L50 58 L30 58 Z" fill="url(#crystal-violet)" />
+                {/* Luminous Top Highlight */}
+                <path d="M40 10 L35 22 L45 22 Z" fill="url(#crystal-white)" fillOpacity="0.9" />
+                {/* Crisp Edge Accent */}
+                <path d="M40 10 L41 30 L40 31 L39 30 Z" fill="url(#crystal-white)" fillOpacity="0.6" />
+              </svg>
+            </div>
           </div>
+        </div>
+
+        <div className="relative z-10 flex w-full min-w-0 flex-col items-center gap-4 chat-hero-greeting">
+          <p className="sr-only">{props.title}</p>
+          <h2 className="chat-locked-hero__greeting chat-hero-rise">
+            {props.subtitle ?? "Good night, Adrian"}
+          </h2>
+          <p className="chat-locked-hero__subtitle chat-hero-rise chat-hero-rise--sub">What would you like to work on?</p>
+
+          <motion.div
+            className="os-hero-links chat-locked-hero__actions"
+            role="group"
+            aria-label="Quick OS navigation"
+            variants={reduced ? undefined : actionsContainerVariants}
+            initial={reduced ? false : "hidden"}
+            animate="visible"
+          >
+            <motion.div
+              className="min-w-0"
+              variants={reduced ? undefined : actionItemVariants}
+              whileTap={reduced ? undefined : { scale: 0.97 }}
+            >
+              <Link to="/dashboard" className="os-hero-pill chat-locked-hero__card w-full">
+                <LayoutDashboard size={15} aria-hidden="true" />
+                <span>Command Nexus</span>
+              </Link>
+            </motion.div>
+            <motion.div
+              className="min-w-0"
+              variants={reduced ? undefined : actionItemVariants}
+              whileTap={reduced ? undefined : { scale: 0.97 }}
+            >
+              <Link to="/frontier" className="os-hero-pill chat-locked-hero__card w-full">
+                <Sparkles size={15} aria-hidden="true" />
+                <span>Frontier Spine</span>
+              </Link>
+            </motion.div>
+            <motion.div
+              className="min-w-0"
+              variants={reduced ? undefined : actionItemVariants}
+              whileTap={reduced ? undefined : { scale: 0.97 }}
+            >
+              <Link to="/memory" className="os-hero-pill chat-locked-hero__card w-full">
+                <Cpu size={15} aria-hidden="true" />
+                <span>Memory</span>
+              </Link>
+            </motion.div>
+            <motion.div
+              className="min-w-0"
+              variants={reduced ? undefined : actionItemVariants}
+              whileTap={reduced ? undefined : { scale: 0.97 }}
+            >
+              <button
+                type="button"
+                className="os-hero-pill chat-locked-hero__card w-full"
+                onClick={openOsCommandPalette}
+              >
+                <Search size={15} aria-hidden="true" />
+                <span>Omnibar ⌘K</span>
+              </button>
+            </motion.div>
+          </motion.div>
+
+          <p className="sr-only">Nothing is sent until you press Send.</p>
+          {props.children}
         </div>
       </div>
 
-      <div className="relative z-10 flex w-full min-w-0 flex-col items-center gap-4 chat-hero-greeting">
-        <p className="sr-only">{props.title}</p>
-        <h2 className="chat-locked-hero__greeting chat-hero-rise">
-          {props.subtitle ?? "Good night, Adrian"}
-        </h2>
-        <p className="chat-locked-hero__subtitle chat-hero-rise chat-hero-rise--sub">Your mind, ready when you are.</p>
-
-        <motion.div
-          className="os-hero-links chat-locked-hero__actions"
-          role="group"
-          aria-label="Quick OS navigation"
-          variants={reduced ? undefined : actionsContainerVariants}
-          initial={reduced ? false : "hidden"}
-          animate="visible"
-        >
-          <motion.div
-            className="min-w-0"
-            variants={reduced ? undefined : actionItemVariants}
-            whileTap={reduced ? undefined : { scale: 0.97 }}
-          >
-            <Link to="/dashboard" className="os-hero-pill chat-locked-hero__card w-full">
-              <LayoutDashboard size={15} aria-hidden="true" />
-              <span>Command Nexus</span>
-            </Link>
-          </motion.div>
-          <motion.div
-            className="min-w-0"
-            variants={reduced ? undefined : actionItemVariants}
-            whileTap={reduced ? undefined : { scale: 0.97 }}
-          >
-            <Link to="/frontier" className="os-hero-pill chat-locked-hero__card w-full">
-              <Sparkles size={15} aria-hidden="true" />
-              <span>Frontier Spine</span>
-            </Link>
-          </motion.div>
-          <motion.div
-            className="min-w-0"
-            variants={reduced ? undefined : actionItemVariants}
-            whileTap={reduced ? undefined : { scale: 0.97 }}
-          >
-            <Link to="/memory" className="os-hero-pill chat-locked-hero__card w-full">
-              <Cpu size={15} aria-hidden="true" />
-              <span>Memory</span>
-            </Link>
-          </motion.div>
-          <motion.div
-            className="min-w-0"
-            variants={reduced ? undefined : actionItemVariants}
-            whileTap={reduced ? undefined : { scale: 0.97 }}
-          >
-            <button
-              type="button"
-              className="os-hero-pill chat-locked-hero__card w-full"
-              onClick={openOsCommandPalette}
-            >
-              <Search size={15} aria-hidden="true" />
-              <span>Omnibar ⌘K</span>
-            </button>
-          </motion.div>
-        </motion.div>
-
-        <p className="text-[11px] text-muted opacity-80">Nothing is sent until you press Send.</p>
-        {props.children}
-      </div>
+      <svg className="chat-hero-corner-star" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+        <path
+          d="M20 2 C21.5 14 26 18.5 38 20 C26 21.5 21.5 26 20 38 C18.5 26 14 21.5 2 20 C14 18.5 18.5 14 20 2 Z"
+          fill="currentColor"
+        />
+      </svg>
     </div>
   );
 }

@@ -4498,3 +4498,227 @@ html[data-adrian-theme="daylight"] .jump-to-latest:hover {
   outline: 2px solid color-mix(in srgb, currentColor 45%, transparent);
   outline-offset: -2px;
 }
+
+/* === CHAT HOME REFERENCE MATCH (ref-a.mp4) === */
+/* 1. Background & Decorative Star */
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) .main-stage:has(#command-home .chat-locked-hero) {
+  background: radial-gradient(ellipse 48% 42% at 22% 72%, rgba(20,184,166,0.09), transparent 70%), radial-gradient(ellipse 46% 42% at 86% 14%, rgba(124,58,237,0.16), transparent 70%), linear-gradient(180deg, #0b111e 0%, #0c121f 60%, #090e1a 100%) !important;
+}
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-corner-star {
+  position: fixed; right: 28px; bottom: 24px; width: 34px; height: 34px; fill: rgba(148,163,184,0.28); pointer-events: none; z-index: 2;
+}
+
+/* 2. Sidebar (Desktop) */
+@media (min-width: 768px) {
+  html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) aside.gpt-rail:not([data-collapsed="true"]) { width: 191px !important; background: rgba(12,18,30,0.95) !important; border-right: 1px solid rgba(148,163,184,0.1) !important; }
+  html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) .gpt-rail-head { height: 42px !important; padding: 4px 10px !important; }
+  html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) .gpt-rail-head span.truncate { font-size: 14px !important; line-height: 20px !important; font-weight: 600 !important; }
+  html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) .gpt-rail-head button { width: 26px !important; height: 26px !important; min-height: 26px !important; min-width: 26px !important; }
+  html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) aside.gpt-rail nav { padding: 2px 8px 4px !important; }
+  html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) aside.gpt-rail nav button, 
+  html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) aside.gpt-rail nav a { height: 27px !important; min-height: 27px !important; padding: 0 8px !important; font-size: 11px !important; gap: 7px !important; line-height: 1.2 !important; }
+  html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) aside.gpt-rail .meta-label { font-size: 9px !important; margin: 5px 0 2px !important; padding: 0 8px !important; }
+  html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) .gpt-rail-foot { height: 42px !important; min-height: 42px !important; max-height: 42px !important; padding: 6px 10px !important; }
+  html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) .gpt-rail-foot .gpt-chat-pill { height: 29px !important; min-height: 29px !important; padding: 0 14px !important; font-size: 11.5px !important; background: #7857E9 !important; border-radius: 999px !important; }
+  html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) .gpt-rail-foot > button[aria-label="Open Settings"] { width: 29px !important; height: 29px !important; min-height: 29px !important; min-width: 29px !important; }
+}
+
+/* 3. Header (.topbar) */
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) .topbar { height: 38px !important; min-height: 38px !important; padding: 4px 12px !important; }
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) .topbar .surface-breadcrumb { font-size: 11px !important; }
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) .topbar .os-contexts-trigger, 
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) .topbar > button[aria-label="Speak"], 
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) .topbar .command-search input { height: 26px !important; min-height: 26px !important; font-size: 11px !important; }
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) .topbar > button[aria-label^="Account menu"] { width: 26px !important; height: 26px !important; min-height: 26px !important; min-width: 26px !important; }
+
+/* 4. Chat/Work Toggle */
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) nav.workspace-mode-strip { margin-top: 4px !important; margin-bottom: 0 !important; padding: 0 !important; }
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) nav.workspace-mode-strip > div { padding: 3px !important; border-radius: 999px !important; background: rgba(20,28,44,0.75) !important; border: 1px solid rgba(148,163,184,0.16) !important; }
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) nav.workspace-mode-strip button { height: 26px !important; min-height: 26px !important; min-width: 48px !important; padding: 0 12px !important; font-size: 11.5px !important; font-weight: 600 !important; }
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) nav.workspace-mode-strip button[aria-current="page"], 
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) nav.workspace-mode-strip button[aria-pressed="true"], 
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) nav.workspace-mode-strip button.bg-accent { background: #6C4DDF !important; color: #fff !important; }
+
+/* 5. Brain, Tile, Greeting & Subtitle */
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home { padding: 4px 16px 10px !important; overflow-y: auto !important; overflow-x: hidden !important; justify-content: flex-start !important; }
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .masthead { order: 1 !important; flex: 0 0 auto !important; }
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero { min-height: 222px !important; padding: 12px 12px 6px !important; justify-content: flex-end !important; overflow: visible !important; gap: 6px !important; }
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__brain { width: min(492px, 82vw) !important; aspect-ratio: 488 / 387 !important; top: 4px !important; left: 50% !important; transform: translateX(-50%) !important; z-index: 0 !important; pointer-events: none !important; }
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-brand-stack { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; }
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__tile { width: 64px !important; height: 64px !important; border-radius: 14px !important; background: rgba(20,28,44,0.74) !important; border: 1px solid rgba(148,163,184,0.2) !important; backdrop-filter: blur(10px) !important; display: grid !important; place-items: center !important; box-shadow: 0 10px 28px rgba(0,0,0,0.35) !important; }
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__mark { width: 46px !important; height: 46px !important; }
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__greeting { font-size: 27px !important; line-height: 1.15 !important; font-weight: 700 !important; color: #DDE4EF !important; margin: 2px 0 0 !important; }
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__subtitle { font-size: 12.5px !important; line-height: 1.3 !important; font-weight: 400 !important; color: #94a3b8 !important; margin: 0 !important; }
+
+/* 6. Composer Block */
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock { order: 2 !important; position: relative; z-index: 3; width: min(592px, 100%) !important; max-width: min(592px, 100%) !important; padding: 8px 10px !important; margin: 4px auto 0 !important; border-radius: 12px !important; background: rgba(22,30,42,0.78) !important; backdrop-filter: blur(14px) !important; border: 1px solid rgba(148,163,184,0.16) !important; gap: 6px !important; display: flex !important; flex-wrap: wrap !important; align-items: center !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock [data-testid="browser-activity"] { order: 1 !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock .composer-modes { order: 2 !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock .composer-more { order: 3 !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock .composer-queue { order: 4 !important; margin-left: auto !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock .gpt-voice { order: 5 !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock .composer-mic-dictate { order: 6 !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock .composer-send { order: 7 !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock :is([data-testid="browser-activity"] button, .composer-modes button, .composer-more > summary, .composer-queue button) { height: 28px !important; min-height: 28px !important; padding: 0 9px !important; font-size: 11px !important; border-radius: 8px !important; background: rgba(255,255,255,0.04) !important; border: 1px solid rgba(148,163,184,0.12) !important; color: #cbd5e1 !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock :is(.gpt-voice, .composer-mic-dictate) { width: 28px !important; min-width: 28px !important; height: 28px !important; min-height: 28px !important; padding: 0 !important; font-size: 0 !important; background: transparent !important; border: 0 !important; color: #94a3b8 !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock :is(.gpt-voice, .composer-mic-dictate) svg { width: 14px !important; height: 14px !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock .composer-send { width: 30px !important; min-width: 30px !important; height: 30px !important; min-height: 30px !important; margin: 0 !important; padding: 0 !important; font-size: 0 !important; border-radius: 999px !important; background: #7E5AE4 !important; color: #fff !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock .composer-send svg { width: 14px !important; height: 14px !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock textarea { order: 10 !important; flex: 1 0 100% !important; width: 100% !important; min-height: 36px !important; height: 36px !important; padding: 7px 10px !important; font-size: 12px !important; border-radius: 8px !important; background: rgba(10,15,25,0.52) !important; border: 1px solid rgba(148,163,184,0.12) !important; }
+
+/* 7. Suggestion Cards */
+@keyframes chat-card-sheen { from { transform: translateX(-150%) skewX(-25deg); } to { transform: translateX(250%) skewX(-25deg); } }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters { order: 3 !important; position: relative; z-index: 3; display: grid !important; grid-template-columns: repeat(4, minmax(0, 1fr)) !important; gap: 9px !important; width: min(592px, 100%) !important; max-width: min(592px, 100%) !important; margin: 10px auto 0 !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters > button { position: relative; overflow: hidden; display: flex !important; flex-direction: column !important; align-items: center !important; justify-content: center !important; gap: 8px !important; height: 84px !important; min-height: 84px !important; padding: 10px 8px !important; border-radius: 11px !important; background: linear-gradient(180deg, rgba(29,39,53,0.72), rgba(18,24,37,0.84)) !important; backdrop-filter: blur(12px) !important; border: 1px solid rgba(148,163,184,0.16) !important; color: #e2e8f0 !important; font-size: 11.5px !important; font-weight: 600 !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters > button::after { content: ''; position: absolute; top: 0; left: 0; width: 40px; height: 100%; background: linear-gradient(90deg, transparent, rgba(255,255,255,0.08), transparent); animation: chat-card-sheen 4s infinite linear; }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters > button:nth-child(1) { border-color: rgba(139,114,244,0.65) !important; box-shadow: inset 0 0 18px rgba(124,58,237,0.14) !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters > button svg { width: 28px !important; height: 28px !important; color: #cbd5e1 !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters > button:nth-child(1) svg { color: #a5b4fc !important; }
+
+/* 8. Step Strip */
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .home-guide.home-guide--strip { order: 4 !important; position: relative; z-index: 3; width: min(592px, 100%) !important; max-width: min(592px, 100%) !important; height: auto !important; min-height: 52px !important; padding: 8px 12px !important; margin: 10px auto 0 !important; border-radius: 11px !important; background: rgba(19,27,39,0.82) !important; backdrop-filter: blur(10px) !important; border: 1px solid rgba(148,163,184,0.14) !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) :is(.home-guide__step-label, .home-guide__title) { font-size: 11px !important; line-height: 1.2 !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) .home-guide__body { font-size: 10.5px !important; line-height: 1.25 !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) .home-guide__action-primary { min-height: 27px !important; height: 27px !important; padding: 0 12px !important; border-radius: 7px !important; background: rgba(51,65,85,0.62) !important; border: 1px solid rgba(148,163,184,0.2) !important; color: #e2e8f0 !important; font-size: 11px !important; font-weight: 600 !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) .home-guide__action-ghost { min-height: 27px !important; height: 27px !important; padding: 0 6px !important; border: 0 !important; background: transparent !important; color: #94a3b8 !important; font-size: 11px !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .home-guide + div:has(.suggestion-chip) { order: 5 !important; display: none !important; }
+
+/* 9. Motion Timeline */
+@keyframes chat-ref-brain-in { from { opacity: 0; transform: scale(0.38); } to { opacity: 1; transform: scale(1); } }
+@keyframes chat-ref-brand-rise { from { opacity: 0; transform: translateY(160px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes chat-ref-composer-rise { from { opacity: 0; transform: translateY(56px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes chat-ref-card-rise { from { opacity: 0; transform: translateY(28px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes chat-ref-sidebar-in { from { opacity: 0; transform: translateX(-18px); } to { opacity: 1; transform: translateX(0); } }
+
+#mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-brain__enter { animation: chat-ref-brain-in 1100ms cubic-bezier(0.42,0,0.32,1) 200ms backwards !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-brain__float { animation: chat-hero-float 10s cubic-bezier(0.45,0,0.55,1) 1350ms infinite !important; }
+@media (min-width: 768px) { #mind-workspace:has(#command-home .chat-locked-hero) .gpt-rail { animation: chat-ref-sidebar-in 450ms cubic-bezier(0.22,1,0.36,1) 800ms backwards !important; } }
+#mind-workspace:has(#command-home .chat-locked-hero) .topbar { animation: chat-hero-fade 600ms cubic-bezier(0.22,1,0.36,1) 900ms backwards !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) nav.workspace-mode-strip > div { animation: chat-hero-fade 300ms cubic-bezier(0.22,1,0.36,1) 1400ms backwards !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-brand-stack { animation: chat-ref-brand-rise 1100ms cubic-bezier(0.22,1,0.36,1) 1350ms backwards !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) :is(.chat-hero-logo, .chat-locked-hero__greeting, .chat-locked-hero__subtitle) { animation: none !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock { animation: chat-ref-composer-rise 550ms cubic-bezier(0.22,1,0.36,1) 1750ms backwards !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .home-guide { animation: chat-ref-card-rise 550ms cubic-bezier(0.22,1,0.36,1) 1950ms backwards !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters > button:nth-child(1) { animation: chat-ref-card-rise 420ms cubic-bezier(0.22,1,0.36,1) 2100ms backwards !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters > button:nth-child(2) { animation: chat-ref-card-rise 420ms cubic-bezier(0.22,1,0.36,1) 2200ms backwards !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters > button:nth-child(3) { animation: chat-ref-card-rise 420ms cubic-bezier(0.22,1,0.36,1) 2300ms backwards !important; }
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters > button:nth-child(4) { animation: chat-ref-card-rise 420ms cubic-bezier(0.22,1,0.36,1) 2400ms backwards !important; }
+
+@media (prefers-reduced-motion: reduce) { 
+  #mind-workspace:has(#command-home .chat-locked-hero) * { animation: none !important; opacity: 1 !important; transform: none !important; transition: none !important; } 
+}
+
+/* 10. Responsive Overrides */
+@media (max-width: 767px) {
+  #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__brain { width: min(92vw, 320px) !important; }
+  #mind-workspace:has(#command-home .chat-locked-hero) .home-guide__inner { flex-wrap: wrap !important; }
+  #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock { flex-wrap: wrap !important; height: auto !important; }
+}
+
+/* === CHAT HOME REFERENCE MATCH REFINEMENTS === */
+/* 1. UNHIDE & STYLE SUGGESTION CARDS */
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters { position: relative !important; inset: auto !important; clip: auto !important; clip-path: none !important; overflow: visible !important; white-space: normal !important; order: 3 !important; z-index: 3 !important; display: grid !important; grid-template-columns: repeat(4, minmax(0, 1fr)) !important; gap: 9px !important; width: min(592px, 100%) !important; max-width: min(592px, 100%) !important; height: auto !important; max-height: none !important; margin: 10px auto 0 !important; padding: 0 !important; }
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters > button { position: relative !important; overflow: hidden !important; display: flex !important; flex-direction: column !important; align-items: center !important; justify-content: center !important; gap: 7px !important; width: 100% !important; height: 82px !important; min-height: 82px !important; padding: 10px 8px !important; border-radius: 11px !important; background: linear-gradient(180deg, rgba(29,39,53,0.74), rgba(18,24,37,0.86)) !important; backdrop-filter: blur(12px) !important; border: 1px solid rgba(148,163,184,0.16) !important; color: #e2e8f0 !important; font-size: 11.5px !important; font-weight: 600 !important; line-height: 1.2 !important; }
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters > button:nth-child(1) { border-color: rgba(139,114,244,0.7) !important; box-shadow: inset 0 0 18px rgba(124,58,237,0.16) !important; }
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters > button svg { width: 26px !important; height: 26px !important; color: #cbd5e1 !important; }
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters > button:nth-child(1) svg { color: #a5b4fc !important; }
+
+/* 2. COMPOSER SINGLE-ROW TOP BAR */
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock { display: flex !important; flex-wrap: wrap !important; align-items: center !important; padding: 7px 10px !important; gap: 6px 5px !important; width: min(592px, 100%) !important; max-width: min(592px, 100%) !important; }
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock [data-testid="browser-activity"] button,
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock .composer-modes button,
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock .composer-more > summary,
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock .composer-queue button { height: 26px !important; min-height: 26px !important; padding: 0 8px !important; font-size: 11px !important; line-height: 1 !important; border-radius: 7px !important; gap: 5px !important; background: rgba(255,255,255,0.04) !important; border: 1px solid rgba(148,163,184,0.12) !important; color: #cbd5e1 !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; }
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock [data-testid="browser-activity"] button svg,
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock .composer-queue button svg { width: 13px !important; height: 13px !important; }
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock .composer-queue { display: inline-flex !important; align-items: center !important; gap: 4px !important; margin-left: auto !important; order: 4 !important; }
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock .gpt-voice { order: 5 !important; width: 26px !important; min-width: 26px !important; height: 26px !important; min-height: 26px !important; padding: 0 !important; font-size: 0 !important; background: transparent !important; border: 0 !important; color: #94a3b8 !important; }
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock .composer-mic-dictate { order: 6 !important; width: 26px !important; min-width: 26px !important; height: 26px !important; min-height: 26px !important; padding: 0 !important; font-size: 0 !important; background: transparent !important; border: 0 !important; color: #94a3b8 !important; }
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock .composer-send { order: 7 !important; width: 28px !important; min-width: 28px !important; height: 28px !important; min-height: 28px !important; margin: 0 !important; padding: 0 !important; font-size: 0 !important; border-radius: 999px !important; background: #7E5AE4 !important; color: #fff !important; }
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock textarea { order: 10 !important; flex: 1 0 100% !important; width: 100% !important; min-height: 34px !important; height: 34px !important; padding: 7px 10px !important; font-size: 12px !important; }
+
+/* 3. BRAIN HEIGHT & OVERLAP */
+html #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero { min-height: 205px !important; padding: 10px 12px 4px !important; justify-content: flex-end !important; overflow: visible !important; }
+html #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__brain { width: 492px !important; height: 390px !important; max-height: none !important; aspect-ratio: auto !important; top: -4px !important; left: 50% !important; transform: translateX(-50%) !important; z-index: 0 !important; position: absolute !important; }
+html #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__brain-img { width: 100% !important; height: 100% !important; object-fit: contain !important; }
+
+/* 4. DECORATIVE STAR */
+html #mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-corner-star { position: fixed !important; right: 26px !important; bottom: 22px !important; width: 32px !important; height: 32px !important; color: #94a3b8 !important; fill: #94a3b8 !important; opacity: 0.28 !important; pointer-events: none !important; z-index: 1 !important; }
+
+/* 5. STEP STRIP COMPACT */
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .home-guide.home-guide--strip { height: 52px !important; min-height: 52px !important; padding: 7px 12px !important; margin: 9px auto 0 !important; }
+@media (min-width: 768px) { 
+  html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .home-guide.home-guide--strip .home-guide__body { white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; }
+}
+
+/* 6. MOBILE 390x844 FIXES */
+@media (max-width: 767px) {
+  html #mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-corner-star { display: none !important; }
+  html #mind-workspace:has(#command-home .chat-locked-hero) #command-home { padding: 6px 12px 16px !important; overflow-y: auto !important; }
+  html #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero { min-height: auto !important; padding: 6px 4px 6px !important; gap: 6px !important; display: flex !important; flex-direction: column !important; align-items: center !important; position: relative !important; }
+  html #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__brain { position: relative !important; top: auto !important; left: auto !important; transform: none !important; width: 196px !important; height: 152px !important; margin: 0 auto 2px !important; display: block !important; }
+  html #mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-brand-stack { gap: 4px !important; }
+  html #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__tile { width: 44px !important; height: 44px !important; border-radius: 11px !important; }
+  html #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__mark { width: 30px !important; height: 30px !important; }
+  html #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__greeting { font-size: 22px !important; }
+  html #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__subtitle { font-size: 12px !important; }
+  html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock textarea { min-height: 44px !important; height: auto !important; line-height: 1.35 !important; }
+  html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 7px !important; margin: 8px auto 0 !important; }
+  html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters > button { height: 58px !important; min-height: 58px !important; gap: 4px !important; font-size: 11px !important; padding: 6px !important; }
+  html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters > button svg { width: 20px !important; height: 20px !important; }
+  html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .home-guide.home-guide--strip { height: auto !important; min-height: 0 !important; padding: 8px 10px !important; margin: 8px auto 0 !important; }
+  html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .home-guide.home-guide--strip .home-guide__body { white-space: normal !important; }
+}
+
+/* === CHAT HOME REFERENCE MATCH FIX3 === */
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters.gpt-starters.gpt-starters[data-testid="start-shelf"] {
+  position: relative !important; inset: auto !important; clip: auto !important; clip-path: none !important; overflow: visible !important; white-space: normal !important; order: 3 !important; z-index: 3 !important; flex: 0 0 auto !important; display: grid !important; grid-template-columns: repeat(4, minmax(0, 1fr)) !important; gap: 9px !important; width: min(592px, 100%) !important; max-width: min(592px, 100%) !important; height: auto !important; max-height: none !important; margin: 9px auto 0 !important; padding: 0 !important; border: 0 !important;
+}
+
+@media (max-width: 767px) {
+  html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters.gpt-starters.gpt-starters[data-testid="start-shelf"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 7px !important; margin: 8px auto 0 !important;
+  }
+}
+
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock [data-testid="browser-activity"] :is(button, label) {
+  display: inline-flex !important; align-items: center !important; justify-content: center !important; height: 26px !important; min-height: 26px !important; padding: 0 8px !important; font-size: 11px !important; line-height: 1 !important; border-radius: 7px !important; gap: 5px !important; background: rgba(255,255,255,0.04) !important; border: 1px solid rgba(148,163,184,0.12) !important; color: #cbd5e1 !important; white-space: nowrap !important;
+}
+
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock [data-testid="browser-activity"] :is(button, label) svg {
+  width: 13px !important; height: 13px !important;
+}
+
+.chat-hero-corner-star {
+  top: 432px !important; bottom: auto !important; right: 16px !important; position: absolute !important; width: 32px !important; height: 32px !important; color: #94a3b8 !important; fill: #94a3b8 !important; opacity: 0.28 !important;
+}
+
+@media (max-width: 767px) {
+  .chat-hero-corner-star {
+    display: none !important;
+  }
+}
+
+/* === CHAT HOME REFERENCE MATCH FIX4 === */
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock [data-testid="browser-activity"] :is(button, summary) { display: inline-flex !important; align-items: center !important; justify-content: center !important; height: 26px !important; min-height: 26px !important; padding: 0 8px !important; font-size: 11px !important; line-height: 1 !important; border-radius: 7px !important; gap: 5px !important; background: rgba(255,255,255,0.04) !important; border: 1px solid rgba(148,163,184,0.12) !important; color: #cbd5e1 !important; white-space: nowrap !important; list-style: none !important; }
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock [data-testid="browser-activity"] summary svg { width: 13px !important; height: 13px !important; }
+.chat-locked-hero { min-height: 192px !important; padding: 6px 12px 2px !important; }
+.gpt-starters > button { height: 78px !important; min-height: 78px !important; }
+.home-guide.home-guide--strip { height: 50px !important; min-height: 50px !important; margin: 8px auto 0 !important; }
+
+@media (max-width: 767px) {
+  .chat-locked-hero { min-height: auto !important; padding: 4px 4px 4px !important; gap: 4px !important; }
+  .chat-locked-hero__brain { width: 164px !important; height: 120px !important; margin: 0 auto !important; }
+  .chat-locked-hero__tile { width: 40px !important; height: 40px !important; border-radius: 10px !important; }
+  .chat-locked-hero__mark { width: 28px !important; height: 28px !important; }
+  .chat-locked-hero__greeting { font-size: 21px !important; margin-top: 2px !important; }
+  .chat-locked-hero__subtitle { font-size: 11.5px !important; }
+  #command-home > .composer-dock { padding: 7px 8px !important; gap: 5px 5px !important; }
+  #command-home > .composer-dock textarea { min-height: 40px !important; height: 40px !important; padding: 6px 8px !important; font-size: 11.5px !important; }
+  #command-home > .gpt-starters.gpt-starters.gpt-starters[data-testid="start-shelf"] > button { height: 48px !important; min-height: 48px !important; flex-direction: row !important; gap: 6px !important; padding: 6px 8px !important; font-size: 11px !important; }
+  #command-home > .gpt-starters.gpt-starters.gpt-starters[data-testid="start-shelf"] > button svg { width: 16px !important; height: 16px !important; }
+  #command-home > .home-guide.home-guide--strip { padding: 8px 10px !important; margin: 7px auto 0 !important; height: auto !important; min-height: auto !important; }
+  .home-guide__inner > div.mt-3 { display: flex !important; flex-direction: row !important; align-items: center !important; gap: 4px !important; margin-top: 4px !important; }
+  .home-guide__action-primary { width: auto !important; flex: 0 0 auto !important; }
+}
