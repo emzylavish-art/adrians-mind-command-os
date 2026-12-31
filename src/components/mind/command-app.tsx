@@ -7252,7 +7252,7 @@ const controlsPopoverAnchor = useCallback(() => {
           <div className="surface-breadcrumb hidden min-w-0 shrink-0 items-center gap-2 text-sm text-muted sm:flex" aria-label="Current location">
             <span className="truncate">Adrian's Mind OS</span>
             <span aria-hidden="true" className="text-muted/60">/</span>
-            <span className="max-w-40 truncate font-medium text-fg">{TITLES[view] ?? "Chat"}</span>
+            <span className="max-w-48 truncate font-medium text-fg">{speakStageOpen && !speakMinimized ? "Speak / Controls" : (TITLES[view] ?? "Chat")}</span>
           </div>
           <HeaderContextControls temporary={temporary} onToggleTemporary={() => setTemporary((on) => !on)} projectCount={ws.projects.filter((project) => !project.archived).length} memoryCount={ws.memories.length} activeModelLabel={controlsModelLabel} onOpenProjects={() => { setView("projects"); setNavOpen(false); closeMenus(); }} onOpenMemory={() => { setView("memory"); setNavOpen(false); closeMenus(); }} onOpenControls={() => { closeMenus("controls"); setControlsOpen(true); }} spacesActive={view === "projects"} onToggleSpaces={() => { setView(view === "projects" ? "command" : "projects"); setNavOpen(false); closeMenus(); }} />
           <div className="command-search relative min-w-0 flex-1">
@@ -7476,8 +7476,9 @@ const controlsPopoverAnchor = useCallback(() => {
 
           <button
             type="button"
-            className="inline-flex h-11 min-h-11 shrink-0 items-center gap-1 rounded-full border border-line bg-white/5 px-3 text-sm"
+            className={`inline-flex h-11 min-h-11 shrink-0 items-center gap-1 rounded-full border border-line bg-white/5 px-3 text-sm${speakStageOpen && !speakMinimized ? " speak-header-btn--active" : ""}`}
             aria-label="Speak"
+            aria-pressed={speakStageOpen && !speakMinimized}
             title="Speak is the call. It does not type into the field."
             onClick={openSpeakStage}
           >

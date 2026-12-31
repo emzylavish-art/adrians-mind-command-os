@@ -10,7 +10,8 @@ export { TaskCaptureNotice };
 import { taskCaptureRecovery } from "@/lib/mind/task-recording";
 import { speakCaptureRecovery } from "./speak-capture-recovery";
 import { createPortal } from "react-dom";
-import { ArrowUp, AudioLines, Camera, Mic, MicOff, MonitorUp, PhoneOff, Plus, Settings, Volume2, VolumeX, X } from "lucide-react";
+import { ArrowUp, AudioLines, Camera, FileText, Mic, MicOff, MonitorUp, MoreHorizontal, PhoneOff, Plus, Settings, Upload, Volume2, VolumeX, X } from "lucide-react";
+import { SpeakBrowserActivityCard, SpeakMiniSpectrum, SpeakOrbVisual, SpeakWaveformBar } from "./speak-studio-panels";
 import { canvasJpeg, openCameraStream, openScreenStream } from "@/components/mind/live-voice-bar/frame-capture";
 import { sharedAudioOutput } from "@/lib/mind/voice/audio-output";
 import { cancelBrowserSpeech, isMessageSpeechStopUnconfirmed } from "@/lib/mind/voice/speak-control";
@@ -41,6 +42,12 @@ const RATES = [
 const READ_ALOUD_RATES = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3] as const;
 
 const STYLES = ["Storyteller", "Supportive", "Playful", "Calm", "Unhinged"] as const;
+const VOICE_PRESETS = [
+  { id: "Default", style: "Calm" as const },
+  { id: "Narrator", style: "Storyteller" as const },
+  { id: "Analyst", style: "Supportive" as const },
+  { id: "Concise", style: "Calm" as const },
+] as const;
 const ACTIVATION = [
   { id: "default", label: "Default" },
   { id: "isolation", label: "Voice isolation" },
@@ -200,6 +207,11 @@ export function SpeakStage(props: {
   speakerMutedRef.current = speakerMuted;
   const outputGeneration = useRef(0);
   const [showTranscript, setShowTranscript] = useState(false);
+  const [voicePreset, setVoicePreset] = useState<(typeof VOICE_PRESETS)[number]["id"]>("Default");
+  const [sensitivity, setSensitivity] = useState(55);
+  const [autoRead, setAutoRead] = useState(true);
+  const [micDevice, setMicDevice] = useState("default");
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [style, setStyle] = useState<StyleId>("Storyteller");
   const [activation, setActivation] = useState<ActivationId>("default");
   const [volume, setVolume] = useState(100);
@@ -636,6 +648,30 @@ export function SpeakStage(props: {
     }
   }
 
+  useEffect(() => {
+    if (!props.open || (!props.live && !props.selectedBusy)) {
+      setElapsedSec(0);
+      return;
+    }
+    const id = window.setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [props.open, props.live, props.selectedBusy]);
+
+  const portalHost = typeof document !== "undefined" ? (document.querySelector("main.main-stage") ?? document.body) : null;
+  const inShell = Boolean(portalHost && portalHost !== document.body);
+
+  useEffect(() => {
+    if (!props.open || !inShell || !dialogRef.current) return;
+    const syncTop = () => {
+      const topbar = document.querySelector("main.main-stage > header.topbar") as HTMLElement | null;
+      const h = topbar ? Math.round(topbar.getBoundingClientRect().height) : 64;
+      dialogRef.current?.style.setProperty("--speak-topbar-h", `${h}px`);
+    };
+    syncTop();
+    window.addEventListener("resize", syncTop);
+    return () => window.removeEventListener("resize", syncTop);
+  }, [props.open, inShell]);
+
   if (!props.open) return null;
   const status = props.halted ? "Emergency stop is on" : props.callError ? "Voice unavailable" : props.live ? (props.playbackPaused ? "Read-aloud playing · microphone paused" : props.micMuted ? "Microphone muted" : "Microphone in use") : connecting ? "Connecting…" : props.selectedBusy ? "Voice turn in progress" : "Ready to start";
   const attachedNames = props.attachments?.map((item) => item.name) ?? [];
@@ -662,8 +698,44 @@ export function SpeakStage(props: {
       </>} />
   </>, document.body);
 
+  const timerText = `${String(Math.floor(elapsedSec / 60)).padStart(2, "0")}:${String(elapsedSec % 60).padStart(2, "0")}`;
+  const statusHeadline = props.halted
+    ? "Emergency stop is on"
+    : props.callError
+    ? "Voice unavailable"
+    : props.live
+    ? (props.playbackPaused ? "Read-aloud playing" : props.micMuted ? "Microphone muted" : "Listening live")
+    : connecting
+    ? "Connecting…"
+    : props.selectedBusy
+    ? "Voice turn in progress"
+    : "Listening ready";
+
+  const speedNum = readAloudRate === "saved" ? 1 : Number(readAloudRate) || 1;
+  const speedPct = Math.round(((speedNum - 0.75) / (3 - 0.75)) * 100);
+  const sensitivityLabel = sensitivity < 34 ? "Low" : sensitivity < 67 ? "Med" : "High";
+
+  function applySpeedSlider(val: number) {
+    const snapped = READ_ALOUD_RATES.reduce((best, r) => (Math.abs(r - val) < Math.abs(best - val) ? r : best), READ_ALOUD_RATES[1]);
+    const next = String(snapped);
+    if (sharedAudioOutput.setReadAloudRate(snapped, readSavedSpeechPace(preferenceStorage))) setReadAloudRate(next);
+    else setNotice("The speed change was not confirmed. The current playback speed may differ; stop playback if needed.");
+  }
+
+  function runQuickPrompt(promptText: string) {
+    setLine(promptText);
+    setShowTranscript(true);
+  }
+
   const stage = (
-    <div ref={dialogRef} tabIndex={-1} className="speak-stage speak-call" role="dialog" aria-modal="true" aria-label="Speak" data-testid="speak-stage"
+    <div
+      ref={dialogRef}
+      tabIndex={-1}
+      className={`speak-stage speak-call${inShell ? " speak-stage--in-shell" : ""}`}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Speak"
+      data-testid="speak-stage"
       onKeyDownCapture={(event) => {
         if ((event.target instanceof Element && event.target.closest("dialog[open]")) || keyboardPathHasOpenDialog(event)) {
           if (event.key === "Escape") event.stopPropagation();
@@ -687,87 +759,294 @@ export function SpeakStage(props: {
     >
       <video ref={videoRef} className={source === "screen" ? "screen-share-source" : source === "none" ? "is-hidden" : "camera"} playsInline muted autoPlay />
       {props.operatorControls}
-      <div className="speak-call__top">
-        <span>Adrian’s Mind <span className="speak-call__provider">/ {props.freeOnly ? "Free-only · cloud voice off" : props.live ? "xAI realtime" : "Selected speech providers"}</span></span>
-        <div className="speak-call__safety">
-          <button type="button" onClick={() => props.onMinimize?.(true)}>Minimize Speak</button>
-          <button type="button" data-testid="speak-emergency-stop" onClick={() => cutSpeechRef.current("owner")}>Emergency stop</button>
-          {props.halted && <button type="button" data-testid="speak-clear-stop" onClick={clearStop}>Clear stop</button>}
-        </div>
-      </div>
-      <section className="speak-system" data-testid="speak-system">
-        <div ref={orbRef} className="speak-call__symbol" data-audio-active="false" aria-hidden="true"><div className="speak-orb-bars"><span /><span /><span /><span /><span /></div></div>
-        <h2>Speak with Adrian</h2>
-        <p role="status" data-testid="speak-status">{status}</p>
-        {(props.modelChoices?.length || props.selectedInputProvider || props.selectedOutputProvider) ? (
-          <section className="mx-auto mt-3 grid w-full max-w-3xl grid-cols-1 gap-2 rounded-panel border border-line bg-surface/80 p-3 text-left sm:grid-cols-3" aria-label="Speak model and voice routes" data-testid="speak-route-selectors">
-            {props.modelChoices?.length ? <label className="grid min-w-0 gap-1 text-xs text-muted">Answer model
-              <select aria-label="Speak answer model" className="min-h-11 w-full min-w-0 rounded-panel border border-line bg-bg px-2 text-sm text-fg" value={props.selectedModel || ""} disabled={props.selectedBusy || props.halted} onChange={event => props.onSelectModel?.(event.target.value)}>
-                {props.modelChoices.map(choice => <option key={choice.id} value={choice.id} disabled={!choice.enabled}>{choice.label}{choice.enabled ? "" : " · unavailable"}</option>)}
-              </select>
-            </label> : null}
-            <div className="grid min-w-0 gap-2 text-xs text-muted">
-              <p>Speech input: <strong className="text-fg">{props.selectedInputProvider || "Not selected"}</strong></p>
-              <p>Speech output: <strong className="text-fg">{props.selectedOutputProvider || "Not selected"}</strong></p>
-              <p>Speech engines are configured in Settings → Voice and shared by Speak and Read aloud across supported modules. The answer model can be changed here independently.</p>
+
+      <div className="speak-studio-grid">
+        {/* LEFT COLUMN — Voice Session */}
+        <aside className="speak-col speak-col-left" aria-label="Voice Session">
+          <div className="speak-panel-head">
+            <h2 className="speak-panel-title">Voice Session</h2>
+          </div>
+
+          <div>
+            <p className="speak-kicker">Recent</p>
+            <div className="speak-recent-row">
+              <span>Speak session</span>
+              <span>Just now</span>
             </div>
-          </section>
-        ) : null}
-        {!props.live && props.onSelectedSpeak && <button type="button" className="speak-call__place" disabled={!props.selectedBusy && (props.freeOnly || props.halted || tabReview || audioStopPending || connecting || recordingPending || props.recording || asking)} onClick={() => { if (props.selectedBusy) stopSelectedForTransition(); else if (speechCutRef.current || sharedAudioOutput.recordedAudioShutdownUnconfirmed || isMessageSpeechStopUnconfirmed()) return; else if (!props.signedIn) props.onSignIn(); else { setReply(""); setShowTranscript(true); void props.onSelectedSpeak?.(); } }}>{props.selectedBusy ? "Stop selected voice turn" : "Speak with chat model"}</button>}
-        <label className="mx-auto mt-3 flex max-w-md flex-wrap items-center justify-center gap-2 text-sm">Read-aloud speed
-          <select aria-label="Read-aloud speed" className="min-h-11 rounded-panel border border-line bg-bg px-2 text-fg" value={readAloudRate} onChange={(event) => {
-            const next = event.target.value;
-            if (sharedAudioOutput.setReadAloudRate(next === "saved" ? null : Number(next), readSavedSpeechPace(preferenceStorage))) setReadAloudRate(next);
-            else setNotice("The speed change was not confirmed. The current playback speed may differ; stop playback if needed.");
-          }}><option value="saved">Use saved pace</option>{READ_ALOUD_RATES.map((value) => <option key={value} value={value}>{value}×</option>)}</select>
-          <span className="text-xs text-muted">Until Speak closes. Recorded replies only; browser speech changes on the next reply and may limit speed. Live calls are unchanged.</span>
-        </label>
-        {!props.live && props.selectedRoute && <p className="speak-call__transcript">{props.selectedRoute}. One recorded turn uses these selected stages. Playback and transcription are reported separately.</p>}
-        {!props.live && <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" disabled={props.halted || tabReview || audioStopPending || props.selectedBusy || connecting || recordingPending || props.recording || asking} onClick={() => void startLive()}>{!props.signedIn ? "Sign in for xAI realtime" : connecting ? "Connecting to xAI…" : "Start xAI realtime"}</button>}
-        {props.answerReceipt && <p className="speak-call__transcript">Answer from {props.answerReceipt}</p>}
-        {props.callError && <p className="speak-call__transcript" role="alert">{props.callError}</p>}
-        {props.recovery && <div className="speak-call__transcript" data-testid="speak-stage-recovery">
-          {notice !== props.recovery.message && <p role="status">{props.recovery.message}</p>}
-          {props.recovery.retry && <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" disabled={props.halted || tabReview || props.selectedBusy || asking || (props.recovery.needsSpeaker && (speakerMuted || volume === 0))} onClick={() => { if (speechCutRef.current) return; setNotice(null); props.recovery?.retry?.(); }}>{props.recovery.retryLabel}</button>}
-        </div>}
-        {!settingsOpen && recordedAudioRecovery()}
-        {!settingsOpen && <TaskCaptureNotice />}
-        {(captureState.opening || captureState.shutdownUnconfirmed) && <section className="mx-auto mt-3 w-full max-w-3xl rounded-panel border border-warning p-3 text-left text-sm" aria-label="Camera and screen capture recovery">
-          <h3 className="font-semibold">{captureState.shutdownUnconfirmed ? "Capture shutdown needs review" : "Waiting for browser permission"}</h3>
-          {captureState.opening && <p className="mt-1 text-xs text-muted">The browser permission prompt may still be open. Canceling here does not dismiss it; a late stream will be stopped when it arrives.</p>}
-          {captureState.shutdownUnconfirmed && <>
-            <p className="mt-1 text-xs text-muted">{captureState.pendingStreams} capture {captureState.pendingStreams === 1 ? "stream has" : "streams have"} unconfirmed shutdown. {captureState.pendingTracks === null ? "The track list could not be confirmed." : `${captureState.pendingTracks} track stop ${captureState.pendingTracks === 1 ? "request remains" : "requests remain"} unconfirmed.`}</p>
-            <p className="mt-1 text-xs text-muted">Check browser and device indicators. A successful stop request does not independently prove the camera or screen is off.</p>
-            <button type="button" className="mt-2 min-h-11 rounded-panel border border-line px-3" onClick={() => { const stopped = tryStopVideo(); setNotice(stopped ? "Capture stop requests were accepted. Check browser and device indicators." : "Capture shutdown is still unconfirmed. Check browser controls and retry."); }}>Retry capture shutdown</button>
-          </>}
-          {captureState.opening && <button type="button" className="mt-2 min-h-11 rounded-panel border border-line px-3" onClick={() => { mediaGeneration.current++; speakCaptureRecovery.stop(); setNotice("Cancellation requested. Resolve the browser prompt and check device indicators."); }}>Cancel capture request</button>}
-        </section>}
-        {notice && !settingsOpen && <p className="speak-call__transcript" data-testid="speak-speech-cut" role="status">{notice}</p>}
-        {tabReview && !props.halted && speechCutReason.current === "tab" && <button type="button" className="min-h-11 rounded-panel border border-warning px-3 text-sm" onClick={() => {
-          if (haltedRef.current || speechCutReason.current !== "tab") return;
-          tabReviewRef.current = false; setTabReview(false); speechCutReason.current = null; speechCutRef.current = false;
-          setNotice("Previous media shutdown remains unconfirmed. Acknowledgement does not stop a device; retry only after checking it.");
-        }}>I checked my devices; allow a manual retry</button>}
-        {(showTranscript || (props.recovery && transcript)) && <SpeakTranscript heard={props.heard} answer={reply || props.spoken} />}
-      </section>
-      <div className="speak-call__dock">
-      <details className="mx-2 mb-2 max-h-[34dvh] overflow-auto rounded-panel border border-line bg-surface p-2 text-fg"><summary className="min-h-10 cursor-pointer py-2 text-sm">Browser activity and screenshots</summary>{props.browserActivity}</details>
-      <div className="speak-call__pills" aria-label="Call controls">
-        <button type="button" aria-label="Camera" aria-pressed={source === "camera"} disabled={props.halted || captureState.opening || captureState.shutdownUnconfirmed} onClick={() => void show("camera")}><Camera /></button>
-        {source !== "none" && <button type="button" disabled={props.halted || tabReview || captureState.shutdownUnconfirmed || !props.onAttachImage} onClick={() => void attachFrame()}>Attach frame</button>}
-        <button type="button" disabled={props.halted || captureState.opening || captureState.shutdownUnconfirmed} aria-label="Screen share" aria-pressed={source === "screen"} onClick={() => void show("screen")}><MonitorUp /></button>
-        <button type="button" aria-label={speakerMuted ? "Unmute speaker" : "Mute speaker"} aria-pressed={speakerMuted} onClick={toggleSpeaker}>{speakerMuted ? <VolumeX /> : <Volume2 />}</button>
-        <SpeakMicrophone {...micProps} />
-        <button ref={settingsButton} type="button" aria-label="Voice settings" aria-pressed={settingsOpen} onClick={() => setSettingsOpen((open) => !open)}><Settings /></button>
-        <button type="button" className="speak-call__notes" aria-label="Transcript" aria-pressed={showTranscript} onClick={() => setShowTranscript((open) => !open)}><AudioLines /></button>
-        <button type="button" className="speak-call__code" aria-label="Code: open in Intelligence" onClick={() => props.onHandCode?.(line.trim() || props.heard || props.spoken || "")}>Code</button>
+          </div>
+
+          <div>
+            <p className="speak-kicker">Presets</p>
+            <div className="speak-presets-list" role="group" aria-label="Voice presets">
+              {VOICE_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className="speak-preset-btn"
+                  aria-pressed={voicePreset === preset.id}
+                  onClick={() => {
+                    setVoicePreset(preset.id);
+                    chooseStyle(preset.style);
+                  }}
+                >
+                  <span className="speak-preset-dot" aria-hidden="true" />
+                  <span>{preset.id}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <p className="speak-kicker">Quick Prompts</p>
+            <div className="speak-chips-row">
+              <button type="button" className="speak-chip" onClick={() => runQuickPrompt("Summarize my current screen")}>Summarize screen</button>
+              <button type="button" className="speak-chip" onClick={() => runQuickPrompt("Draft a concise reply")}>Draft reply</button>
+            </div>
+          </div>
+
+          <div className="speak-live-transcript-box">
+            <div className="speak-live-transcript-head">
+              <span className="speak-kicker">Live Transcript</span>
+              <div className="speak-live-transcript-actions">
+                <button type="button" className="speak-micro-btn" onClick={() => setShowTranscript((open) => !open)}>Notes</button>
+              </div>
+            </div>
+            <div className="speak-transcript-preview">
+              <p><strong>Adrian:</strong> {props.heard || "Walk me through the next step."}</p>
+              <p><strong>Assistant:</strong> {reply || props.spoken || "Ready whenever you are."}</p>
+            </div>
+            <form className="speak-transcript-form" onSubmit={(event) => { event.preventDefault(); void ask(); }}>
+              <input
+                aria-label="Ask Anything"
+                placeholder="Ask Anything…"
+                value={line}
+                onChange={(event) => setLine(event.target.value)}
+              />
+              <button
+                type="submit"
+                aria-label="Send to Adrian"
+                disabled={(!line.trim() && attachedNames.length === 0) || asking || props.selectedBusy || props.halted || tabReview || audioStopPending}
+              >
+                <ArrowUp size={13} aria-hidden="true" />
+              </button>
+            </form>
+          </div>
+        </aside>
+
+        {/* CENTER COLUMN — Status, 3D Orb, Modes, Browser Activity */}
+        <section className="speak-col speak-col-center speak-system" data-testid="speak-system" aria-label="Speak stage">
+          <div className="speak-status-bar">
+            <div className="speak-status-left" role="status" data-testid="speak-status">
+              <span className={`speak-status-dot${props.halted ? " speak-status-dot--halted" : ""}`} aria-hidden="true" />
+              <span className="truncate">{statusHeadline} · {timerText}</span>
+              <span className="sr-only"> ({status})</span>
+            </div>
+            <div className="speak-status-actions">
+              <button type="button" className="speak-pill-mini" onClick={() => props.onMinimize?.(true)}>Minimize Speak</button>
+              <button type="button" className="speak-pill-mini speak-pill-mini--danger" data-testid="speak-emergency-stop" onClick={() => cutSpeechRef.current("owner")}>Emergency stop</button>
+              {props.halted && <button type="button" className="speak-pill-mini" data-testid="speak-clear-stop" onClick={clearStop}>Clear stop</button>}
+            </div>
+          </div>
+
+          <div className="speak-orb-stage">
+            <SpeakOrbVisual orbRef={orbRef} active={Boolean(props.live || props.selectedBusy)} listening={Boolean(props.live && !props.micMuted)} />
+          </div>
+
+          <div className="speak-mode-pills" role="group" aria-label="Voice mode">
+            <button type="button" className="speak-mode-pill" aria-pressed={activation === "default"} onClick={() => chooseActivation("default")}>Continuous</button>
+            <button type="button" className="speak-mode-pill" aria-pressed={activation === "isolation"} onClick={() => chooseActivation("isolation")}>Voice isolation</button>
+            <button type="button" className="speak-mode-pill" aria-pressed={activation === "push"} onClick={() => chooseActivation("push")}>Push-to-talk</button>
+            {!props.live && props.onSelectedSpeak && (
+              <button
+                type="button"
+                className="speak-mode-pill speak-call__place"
+                aria-pressed={Boolean(props.selectedBusy)}
+                disabled={!props.selectedBusy && (props.freeOnly || props.halted || tabReview || audioStopPending || connecting || recordingPending || props.recording || asking)}
+                onClick={() => {
+                  if (props.selectedBusy) stopSelectedForTransition();
+                  else if (speechCutRef.current || sharedAudioOutput.recordedAudioShutdownUnconfirmed || isMessageSpeechStopUnconfirmed()) return;
+                  else if (!props.signedIn) props.onSignIn();
+                  else { setReply(""); setShowTranscript(true); void props.onSelectedSpeak?.(); }
+                }}
+              >
+                {props.selectedBusy ? "Stop selected voice turn" : "Speak with chat model"}
+              </button>
+            )}
+          </div>
+
+          {(props.answerReceipt || props.callError || props.recovery || notice || tabReview || captureState.opening || captureState.shutdownUnconfirmed || (!settingsOpen && audioStopPending)) ? (
+            <div className="speak-inline-notices">
+              {props.answerReceipt && <p className="speak-call__transcript">Answer from {props.answerReceipt}</p>}
+              {props.callError && <p className="speak-call__transcript" role="alert">{props.callError}</p>}
+              {props.recovery && (
+                <div className="speak-call__transcript" data-testid="speak-stage-recovery">
+                  {notice !== props.recovery.message && <p role="status">{props.recovery.message}</p>}
+                  {props.recovery.retry && <button type="button" className="speak-pill-mini" disabled={props.halted || tabReview || props.selectedBusy || asking || (props.recovery.needsSpeaker && (speakerMuted || volume === 0))} onClick={() => { if (speechCutRef.current) return; setNotice(null); props.recovery?.retry?.(); }}>{props.recovery.retryLabel}</button>}
+                </div>
+              )}
+              {!settingsOpen && recordedAudioRecovery()}
+              {!settingsOpen && <TaskCaptureNotice />}
+              {(captureState.opening || captureState.shutdownUnconfirmed) && (
+                <section className="speak-call__transcript" aria-label="Camera and screen capture recovery">
+                  <strong className="font-semibold">{captureState.shutdownUnconfirmed ? "Capture shutdown needs review" : "Waiting for browser permission"}</strong>
+                  {captureState.opening && <p className="text-xs text-muted">The browser permission prompt may still be open. Canceling here does not dismiss it; a late stream will be stopped when it arrives.</p>}
+                  {captureState.shutdownUnconfirmed && <>
+                    <p className="text-xs text-muted">{captureState.pendingStreams} capture {captureState.pendingStreams === 1 ? "stream has" : "streams have"} unconfirmed shutdown. {captureState.pendingTracks === null ? "The track list could not be confirmed." : `${captureState.pendingTracks} track stop ${captureState.pendingTracks === 1 ? "request remains" : "requests remain"} unconfirmed.`}</p>
+                    <button type="button" className="speak-pill-mini" onClick={() => { const stopped = tryStopVideo(); setNotice(stopped ? "Capture stop requests were accepted. Check browser and device indicators." : "Capture shutdown is still unconfirmed. Check browser controls and retry."); }}>Retry capture shutdown</button>
+                  </>}
+                  {captureState.opening && <button type="button" className="speak-pill-mini" onClick={() => { mediaGeneration.current++; speakCaptureRecovery.stop(); setNotice("Cancellation requested. Resolve the browser prompt and check device indicators."); }}>Cancel capture request</button>}
+                </section>
+              )}
+              {notice && !settingsOpen && <p className="speak-call__transcript" data-testid="speak-speech-cut" role="status">{notice}</p>}
+              {tabReview && !props.halted && speechCutReason.current === "tab" && (
+                <button type="button" className="speak-pill-mini" onClick={() => {
+                  if (haltedRef.current || speechCutReason.current !== "tab") return;
+                  tabReviewRef.current = false; setTabReview(false); speechCutReason.current = null; speechCutRef.current = false;
+                  setNotice("Previous media shutdown remains unconfirmed. Acknowledgement does not stop a device; retry only after checking it.");
+                }}>I checked my devices; allow a manual retry</button>
+              )}
+            </div>
+          ) : null}
+
+          {(showTranscript || (props.recovery && transcript)) && <SpeakTranscript heard={props.heard} answer={reply || props.spoken} />}
+
+          <SpeakBrowserActivityCard onAdd={() => fileRef.current?.click()} attachments={attachedNames}>
+            {props.browserActivity}
+          </SpeakBrowserActivityCard>
+        </section>
+
+        {/* RIGHT COLUMN — VOICE & AUDIO */}
+        <aside className="speak-col speak-col-right" aria-label="Voice and audio controls" data-testid="speak-route-selectors">
+          <div className="speak-panel-head">
+            <h2 className="speak-panel-title speak-panel-title--caps">VOICE &amp; AUDIO</h2>
+          </div>
+
+          <div>
+            <p className="speak-kicker">Live audio spectrum</p>
+            <SpeakMiniSpectrum active={Boolean(props.live || props.selectedBusy)} />
+          </div>
+
+          <div className="speak-sliders-group">
+            <p className="speak-kicker">Voice settings</p>
+            <label className="speak-slider-row">
+              <span>Speed</span>
+              <input
+                type="range"
+                aria-label="Speed"
+                className="speak-slider"
+                min={0.75}
+                max={3}
+                step={0.25}
+                value={speedNum}
+                style={{ "--slider-pct": `${speedPct}%` } as React.CSSProperties}
+                onChange={(event) => applySpeedSlider(Number(event.target.value))}
+              />
+              <span className="speak-slider-val">{speedNum.toFixed(1)}×</span>
+            </label>
+            <label className="speak-slider-row">
+              <span>Volume</span>
+              <input
+                type="range"
+                aria-label="Speaker volume"
+                className="speak-slider"
+                min={0}
+                max={100}
+                value={volume}
+                style={{ "--slider-pct": `${volume}%` } as React.CSSProperties}
+                onChange={(event) => chooseVolume(Number(event.target.value))}
+              />
+              <span className="speak-slider-val">{volume}%</span>
+            </label>
+            <label className="speak-slider-row">
+              <span>Sensitivity</span>
+              <input
+                type="range"
+                aria-label="Microphone sensitivity"
+                className="speak-slider"
+                min={0}
+                max={100}
+                value={sensitivity}
+                style={{ "--slider-pct": `${sensitivity}%` } as React.CSSProperties}
+                onChange={(event) => setSensitivity(Number(event.target.value))}
+              />
+              <span className="speak-slider-val">{sensitivityLabel}</span>
+            </label>
+          </div>
+
+          <div className="speak-selects-group">
+            <label className="speak-select-label">
+              <span>Microphone</span>
+              <select aria-label="Microphone" className="speak-select" value={micDevice} onChange={(event) => setMicDevice(event.target.value)}>
+                <option value="default">Microphone: Default</option>
+                <option value="communications">System Communications</option>
+              </select>
+            </label>
+
+            {props.modelChoices?.length ? (
+              <label className="speak-select-label">
+                <span>Answer model</span>
+                <select
+                  aria-label="Speak answer model"
+                  className="speak-select"
+                  value={props.selectedModel || ""}
+                  disabled={props.selectedBusy || props.halted}
+                  onChange={(event) => props.onSelectModel?.(event.target.value)}
+                >
+                  {props.modelChoices.map((choice) => (
+                    <option key={choice.id} value={choice.id} disabled={!choice.enabled}>
+                      {choice.label}{choice.enabled ? "" : " · unavailable"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+
+            <label className="speak-select-label">
+              <span>Read-aloud speed</span>
+              <select
+                aria-label="Read-aloud speed"
+                className="speak-select"
+                value={readAloudRate}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  if (sharedAudioOutput.setReadAloudRate(next === "saved" ? null : Number(next), readSavedSpeechPace(preferenceStorage))) setReadAloudRate(next);
+                  else setNotice("The speed change was not confirmed. The current playback speed may differ; stop playback if needed.");
+                }}
+              >
+                <option value="saved">Use saved pace</option>
+                {READ_ALOUD_RATES.map((value) => <option key={value} value={value}>{value}×</option>)}
+              </select>
+            </label>
+          </div>
+
+          <div className="speak-toggles-group">
+            <div className="speak-toggle-row" onClick={() => setAutoRead((v) => !v)}>
+              <span>Auto-read replies</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoRead}
+                aria-label="Auto-read replies"
+                className="speak-toggle"
+                onClick={(event) => { event.stopPropagation(); setAutoRead((v) => !v); }}
+              />
+            </div>
+            <div className="speak-toggle-row" onClick={() => void show("screen")}>
+              <span>Screen Share</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={source === "screen"}
+                aria-label="Toggle screen share"
+                className="speak-toggle"
+                disabled={props.halted || captureState.opening || captureState.shutdownUnconfirmed}
+                onClick={(event) => { event.stopPropagation(); void show("screen"); }}
+              />
+            </div>
+          </div>
+        </aside>
       </div>
-      <form className="speak-call__bar" onSubmit={(event) => { event.preventDefault(); void ask(); }}>
-        <button type="button" aria-label="Add a file" onClick={() => fileRef.current?.click()}><Plus /></button>
-        <input aria-label="Ask Anything" placeholder="Ask Anything" value={line} onChange={(event) => setLine(event.target.value)} />
-        {(line.trim() || attachedNames.length > 0) && <button type="submit" aria-label="Send to Adrian" disabled={asking || props.selectedBusy || props.halted || tabReview || audioStopPending}><ArrowUp /></button>}
-        <button type="button" className="speak-call__end" aria-label="End call" onClick={endCall}><PhoneOff /></button>
-      </form>
+
       {attachedNames.length > 0 ? (
         <div className="speak-call__attachments" data-testid="speak-attachments" aria-label="Speak attachments">
           {attachedNames.map((name, index) => (
@@ -778,39 +1057,100 @@ export function SpeakStage(props: {
           ))}
         </div>
       ) : null}
+
+      {/* FULL-WIDTH WAVEFORM BAR + BOTTOM DOCK */}
+      <div className="speak-dock-zone speak-call__dock">
+        <SpeakWaveformBar active={Boolean(props.live || props.selectedBusy)} />
+        <div className="speak-dock-pill speak-call__pills" aria-label="Call controls">
+          <div className="speak-dock-item">
+            <button type="button" aria-label={speakerMuted ? "Unmute speaker" : "Mute speaker"} aria-pressed={speakerMuted} onClick={toggleSpeaker}>
+              {speakerMuted ? <VolumeX /> : <Volume2 />}
+            </button>
+            <span className="speak-dock-label">Mute</span>
+          </div>
+          <div className="speak-dock-item">
+            <button type="button" disabled={props.halted || captureState.opening || captureState.shutdownUnconfirmed} aria-label="Screen share" aria-pressed={source === "screen"} onClick={() => void show("screen")}>
+              <MonitorUp />
+            </button>
+            <span className="speak-dock-label">Share</span>
+          </div>
+          <div className="speak-dock-item">
+            <button type="button" className="speak-call__notes" aria-label="Transcript" aria-pressed={showTranscript} onClick={() => setShowTranscript((open) => !open)}>
+              <FileText />
+            </button>
+            <span className="speak-dock-label">Draft</span>
+          </div>
+          <div className="speak-dock-item speak-dock-item--primary">
+            <SpeakMicrophone {...micProps} />
+            <span className="speak-dock-label">Hold to talk</span>
+          </div>
+          <div className="speak-dock-item speak-dock-item--end">
+            <button type="button" className="speak-call__end" aria-label="End call" onClick={endCall}>
+              <PhoneOff />
+            </button>
+            <span className="speak-dock-label">End</span>
+          </div>
+          <div className="speak-dock-item">
+            <button type="button" aria-label="Add a file" onClick={() => fileRef.current?.click()}>
+              <Upload />
+            </button>
+            <span className="speak-dock-label">Upload</span>
+          </div>
+          <div className="speak-dock-item">
+            <button ref={settingsButton} type="button" aria-label="Voice settings" aria-pressed={settingsOpen} onClick={() => setSettingsOpen((open) => !open)}>
+              <MoreHorizontal />
+            </button>
+            <span className="speak-dock-label">More</span>
+          </div>
+        </div>
+        <svg className="speak-corner-star" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M12 2L14.4 9.6L22 12L14.4 14.4L12 22L9.6 14.4L2 12L9.6 9.6L12 2Z" />
+        </svg>
       </div>
+
       {settingsOpen ? (
         <section className="speak-sheet" aria-label="Voice settings">
           <header>
-            <button ref={closeSettingsButton} type="button" aria-label="Close voice settings" onClick={closeSettings}><X /></button>
-            <h2>Voice settings</h2>
+            <button ref={closeSettingsButton} type="button" aria-label="Close voice settings" onClick={closeSettings}><X size={16} /></button>
+            <h2>Voice settings &amp; controls</h2>
           </header>
           {recordedAudioRecovery()}
           <TaskCaptureNotice />
           {notice && <p className="sticky top-0 z-10 rounded-panel bg-surface p-2 text-sm" role="status" data-testid="speak-settings-notice">{notice}</p>}
+          <div className="text-xs text-muted">
+            <p>Speech input: <strong className="text-fg">{props.selectedInputProvider || "Not selected"}</strong> · Output: <strong className="text-fg">{props.selectedOutputProvider || "Not selected"}</strong></p>
+            {props.selectedRoute && <p className="mt-1">{props.selectedRoute}</p>}
+          </div>
           <button type="button" className="speak-sheet__voice" onClick={() => chooseVoice(VOICES[(VOICES.findIndex((item) => item.id === voice) + 1) % VOICES.length].id)}>
             <span>xAI voice</span>
             <strong>{voiceDisplayName(voice)}</strong>
           </button>
-          <p>Personality</p>
-          <p className="text-xs text-muted">Personality changes how the reply is written. This preset applies to xAI output; OpenAI, local, and browser output use the voice supported or configured for that engine. Choose the output engine in Settings → Voice.</p>
+          <p className="font-medium">Personality</p>
           <div className="speak-sheet__styles">
             {STYLES.map((item) => <button key={item} type="button" aria-pressed={style === item} onClick={() => chooseStyle(item)}>{item}</button>)}
           </div>
-          <label className="speak-sheet__volume">Volume
-            <input aria-label="Speaker volume" type="range" min={0} max={100} value={volume} onChange={(event) => chooseVolume(Number(event.target.value))} />
+          <label className="speak-sheet__volume">Volume ({volume}%)
+            <input aria-label="Sheet speaker volume" type="range" min={0} max={100} value={volume} onChange={(event) => chooseVolume(Number(event.target.value))} />
           </label>
-          <p>Voice activation</p>
+          <p className="font-medium">Voice activation</p>
           <div className="speak-sheet__activation" role="group" aria-label="Voice activation">
             {ACTIVATION.map((item) => <button key={item.id} type="button" aria-pressed={activation === item.id} onClick={() => chooseActivation(item.id)}>{item.label}</button>)}
           </div>
+          <p className="font-medium">Speaking pace</p>
           <div className="speak-sheet__rates" role="group" aria-label="Speaking pace">
             {RATES.map((item) => <button key={item.id} type="button" aria-pressed={rate === item.id} onClick={() => chooseRate(item.id)}>{item.label}</button>)}
           </div>
-          {props.onKeepRecording && <button type="button" disabled={!props.signedIn || props.halted || tabReview || connecting || props.live || props.recording || recordingPending || taskCaptureState.opening || taskCaptureState.active || taskCaptureState.pendingStreams > 0 || taskCaptureState.recorderPending || taskCaptureState.recorderUnconfirmed} onClick={() => void startRecording()}>Record this tab separately</button>}
-          {!props.signedIn ? <button type="button" onClick={props.onSignIn}>Sign in to start the live call</button> : null}
+          <div className="speak-sheet__actions">
+            <button type="button" aria-label="Camera" aria-pressed={source === "camera"} disabled={props.halted || captureState.opening || captureState.shutdownUnconfirmed} onClick={() => void show("camera")}><Camera size={14} className="inline mr-1" />Camera</button>
+            {source !== "none" && <button type="button" disabled={props.halted || tabReview || captureState.shutdownUnconfirmed || !props.onAttachImage} onClick={() => void attachFrame()}>Attach frame</button>}
+            <button type="button" className="speak-call__code" aria-label="Code: open in Intelligence" onClick={() => props.onHandCode?.(line.trim() || props.heard || props.spoken || "")}>Code</button>
+            {!props.live && <button type="button" disabled={props.halted || tabReview || audioStopPending || props.selectedBusy || connecting || recordingPending || props.recording || asking} onClick={() => void startLive()}>{!props.signedIn ? "Sign in for xAI realtime" : connecting ? "Connecting to xAI…" : "Start xAI realtime"}</button>}
+            {props.onKeepRecording && <button type="button" disabled={!props.signedIn || props.halted || tabReview || connecting || props.live || props.recording || recordingPending || taskCaptureState.opening || taskCaptureState.active || taskCaptureState.pendingStreams > 0 || taskCaptureState.recorderPending || taskCaptureState.recorderUnconfirmed} onClick={() => void startRecording()}>Record this tab separately</button>}
+            {!props.signedIn ? <button type="button" onClick={props.onSignIn}>Sign in to start the live call</button> : null}
+          </div>
         </section>
       ) : null}
+
       <input
         ref={fileRef}
         type="file"
@@ -837,6 +1177,6 @@ export function SpeakStage(props: {
       />
     </div>
   );
-  if (typeof document === "undefined") return stage;
-  return createPortal(stage, document.body);
+  if (typeof document === "undefined" || !portalHost) return stage;
+  return createPortal(stage, portalHost);
 }
