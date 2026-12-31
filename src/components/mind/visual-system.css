@@ -4481,3 +4481,20 @@ html[data-adrian-theme="daylight"] .jump-to-latest:hover {
     --brain-size: min(56vw, 210px) !important;
   }
 }
+
+/* Keyboard focus for the Chat transcript and wide content. */
+#mind-workspace #chat-thread .transcript-pane[data-testid="conversation-scroll-area"] {
+  overflow: auto;
+}
+
+#mind-workspace #chat-thread .transcript-pane[data-testid="conversation-scroll-area"]:focus,
+#mind-workspace #chat-thread .transcript-pane[data-testid="conversation-scroll-area"]:focus-visible {
+  outline: 2px solid color-mix(in srgb, currentColor 45%, transparent);
+  outline-offset: -2px;
+}
+
+#mind-workspace #chat-thread .transcript-pane[data-testid="conversation-scroll-area"] pre:focus,
+#mind-workspace #chat-thread .transcript-pane[data-testid="conversation-scroll-area"] .md-table-wrap:focus {
+  outline: 2px solid color-mix(in srgb, currentColor 45%, transparent);
+  outline-offset: -2px;
+}

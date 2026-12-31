@@ -1,25 +1,40 @@
 {
   "schemaVersion": 1,
-  "objective": "Route the Chat turn through the gateway auto-router so the Chat model-router badge shows the real provider/model/category and (fallback) from router records, with Routing\u2026 while the router picks.",
+  "objective": "Route the Chat turn through the gateway auto-router so the Chat model-router badge shows the real provider/model/category and (fallback) from router records, with Routing… while the router picks.",
   "constraints": "Chat scope only. Do not modify src/lib/mind/workspace.ts or .github/workflows. No new imports in command-app.tsx. Respect chat-pane.tsx budget (<=1154 lines, largestFunctionLines <=1088; AA056). Never weaken tests. Push preview/chat-r16 only.",
   "sourceOfTruth": "origin/preview/chat-r15 51b2646f2 merged with origin/preview/gateway-router 0353b5d; src/lib/mind/gateway-auto-router(.server).ts and /api/mind/gateway-router.",
-  "scope": "New client helper src/lib/mind/chat-gateway-route.ts called from consumeMindTurn; command-app.tsx only adds the x-mind-chat-gateway: 1 header to the existing turn request. chat-pane.tsx unchanged. Orchestrator turns, image turns without data URLs, router errors, non-2xx and 90s timeout fall back to the existing /api/mind/turn path.",
-  "risks": "Gateway answers skip the server turn pipeline (server receipts, memory extraction) for that reply; the reply is still stored in the client workspace. Browser fetch must be bound to globalThis or it throws Illegal invocation. Transports injected via fetchImpl (test harnesses) skip the gateway so send-boundary tests see exactly the original transport calls.",
+  "scope": "Opted-in Chat turns go to /api/mind/turn. The authenticated server turn pipeline prepares the full context, checks privacy and dispatch limits, calls the gateway auto-router as its model step, saves requested memory, and returns the route record for the badge. If the router fails, the existing server model path continues. command-app.tsx only adds the x-mind-chat-gateway header. The Chat transcript is a focusable log that uses native keyboard scrolling.",
+  "risks": "Gateway generation has a bounded time budget and falls back to the existing model path. Confidential, orchestrator and consultation turns keep their existing path. Previously, the browser called the gateway directly and skipped server receipts and memory handling.",
   "verification": [
     "Typecheck passed",
     "Production build passed",
     "Targeted tests: chat-gateway-route 6/6, plus live-turn, gateway-auto-router, frontend-architecture and adrian-audit-client-ui 38/38",
-    "Playwright dev server chat turn: badge 'Auto \u00b7 code \u00b7 groq/openai/gpt-oss-120b' at 1440x900 and 390x844; Routing\u2026 captured while the router picked",
-    "Full suite: 5181 tests, 5174 pass, 6 skipped, 1 fail (only the known allowed keyboard-settings failure)"
+    "Playwright dev server chat turn: badge 'Auto · code · groq/openai/gpt-oss-120b' at 1440x900 and 390x844; Routing… captured while the router picked",
+    "Full suite: 5181 tests, 5174 pass, 6 skipped, 1 fail (only the known allowed keyboard-settings failure)",
+    "Server pipeline: live browser turn through /api/mind/turn returned a gateway route and context receipt; GET turn receipt state was responded.",
+    "Integration test executes the actual server gateway block with real context assembly: saved memory is included, requested memory is saved, usage receipt records the actual provider, and client displays the router badge; covers memory off, fallback, blocked preflight and non-opted-in turns.",
+    "Typecheck and production build passed; 100/100 targeted tests passed.",
+    "Playwright scripts/chat-transcript-keyboard.playwright.mjs passed: click focuses the transcript, ArrowDown 636 to 676, ArrowUp back to 636, horizontal scrolling, focused code block scrolling, and composer input isolation.",
+    "Typecheck and architecture checks passed after moving the server gateway block outside a source range extracted by existing tests."
   ],
   "implementation": {
-    "summary": "Opted-in Chat turns POST the recent history plus the new message to /api/mind/gateway-router; on success the reply carries provider 'Auto \u00b7 <category>' and model '<provider>/<model>[ (fallback)]', which the existing badge joins with ' \u00b7 '. Any failure returns null and the existing turn path answers.",
+    "summary": "Move gateway routing into dispatchMindTurn after authentication, receipt claiming and privacy filtering. Server receipt data retains the actual provider and model; the client derives the Auto badge from gatewayRoute.",
     "files": [
+      "src/lib/mind/turn.server.ts",
+      "src/lib/mind/turn-gateway.server.ts",
+      "src/lib/mind/turn-gateway.server.test.ts",
+      "src/lib/mind/gateway-auto-router.server.ts",
       "src/lib/mind/chat-gateway-route.ts",
       "src/lib/mind/chat-gateway-route.test.ts",
       "src/lib/mind/live-turn.ts",
+      "src/lib/mind/stream.ts",
       "src/components/mind/command-app.tsx",
-      ".apex/records/chat-r16-router.json"
+      ".apex/records/chat-r16-router.json",
+      "src/components/mind/chat-pane.tsx",
+      "src/components/mind/chat-presentation.ts",
+      "src/components/mind/transcript-focus.ts",
+      "src/components/mind/visual-system.css",
+      "scripts/chat-transcript-keyboard.playwright.mjs"
     ]
   }
 }

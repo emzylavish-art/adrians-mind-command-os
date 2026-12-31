@@ -44,7 +44,7 @@ import { skillReceiptSummary } from "@/lib/mind/skill-activation";
 
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ModelTierPicker, ProviderPicker } from "./chat-controls";
 
-import { stamp, LONG_TEXT_PASTE_THRESHOLD, toolActivityLabel, useChatReplyCopy, ChatMessageSearch, useChatSearchNavigation, ChatToolActivity, ToolArguments, ChatRetryReview, ChatTranscriptReview, type RetryReviewTarget } from "./chat-presentation";
+import { focusTranscript, isTranscriptJumpToLatest, stamp, LONG_TEXT_PASTE_THRESHOLD, toolActivityLabel, useChatReplyCopy, ChatMessageSearch, useChatSearchNavigation, ChatToolActivity, ToolArguments, ChatRetryReview, ChatTranscriptReview, type RetryReviewTarget } from "./chat-presentation";
 import { ConversationComparison, ConversationStyleSettings, StagedTextActions, NotionPreviewPanel, ChatRailStatusDetails, ChatConnectionsRail } from "./conversation-comparison";
 import { ConversationStylePicker } from "./conversation-style-picker";
 export { StagedTextActions, NotionPreviewPanel };
@@ -601,17 +601,14 @@ export function ChatPane({
         <div
           ref={transcript}
           tabIndex={0}
-          role="region"
+          role="log"
+          aria-live="off"
           aria-label="Conversation history. Use arrow keys to scroll and Ctrl or Command plus End to jump to the latest message."
           aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight PageUp PageDown Home End Control+End Meta+End"
           data-testid="conversation-scroll-area"
           data-following={!detached}
           className="transcript-pane min-h-0 flex-1 overflow-auto p-4 focus-visible:outline focus-visible:outline-2"
-          onClick={(event) => {
-            const target = event.target;
-            if (target instanceof Element && target.closest("button, a, input, textarea, select, [contenteditable='true'], [role='menu'], [role='menuitem']")) return;
-            event.currentTarget.focus({ preventScroll: true });
-          }}
+          onClick={focusTranscript}
           onWheel={(event) => {
             const pane = event.currentTarget;
             if (event.shiftKey && pane.scrollWidth > pane.clientWidth) {
@@ -621,27 +618,15 @@ export function ChatPane({
             }
           }}
           onKeyDown={(event) => {
-            const target = event.target;
-            if (target instanceof Element && target.closest("button, a, input, textarea, select, [contenteditable='true'], [role='menu'], [role='menuitem'], [data-shortcut-capture='true']")) return;
-            const pane = event.currentTarget;
-            const step = 56;
-            if ((event.ctrlKey || event.metaKey) && event.key === "End") {
-              event.preventDefault();
+            if (isTranscriptJumpToLatest(event)) {
               following.current = true;
               lastScrollInput.current = -Infinity;
               setDetached(false);
+              const pane = event.currentTarget;
               pane.scrollTop = pane.scrollHeight;
               previousScrollTop.current = pane.scrollTop;
               savePosition(pane.scrollTop);
-            } else if (event.key === "ArrowUp") { pane.scrollTop -= step; event.preventDefault(); }
-            else if (event.key === "ArrowDown") { pane.scrollTop += step; event.preventDefault(); }
-            else if (event.key === "ArrowLeft" && pane.scrollWidth > pane.clientWidth) { pane.scrollLeft -= step; event.preventDefault(); }
-            else if (event.key === "ArrowRight" && pane.scrollWidth > pane.clientWidth) { pane.scrollLeft += step; event.preventDefault(); }
-            else if (event.key === "PageUp") { pane.scrollTop -= pane.clientHeight * 0.85; event.preventDefault(); }
-            else if (event.key === "PageDown") { pane.scrollTop += pane.clientHeight * 0.85; event.preventDefault(); }
-            else if (event.key === "Home") { pane.scrollTop = 0; event.preventDefault(); }
-            else if (event.key === "End") { pane.scrollTop = pane.scrollHeight; event.preventDefault(); }
-            else if (event.key === " ") { pane.scrollTop += pane.clientHeight * 0.85; event.preventDefault(); }
+            }
           }}
           onWheelCapture={noteScrollInput}
           onTouchMoveCapture={noteScrollInput}

@@ -42,7 +42,7 @@ function redact(text: string, env: Record<string, string | undefined>): string {
 }
 
 export async function routeGatewayRequest(
-  input: { text: string; images?: string[]; forced?: GatewayCategory | null; timeoutMs?: number; maxAttempts?: number },
+  input: { text: string; images?: string[]; forced?: GatewayCategory | null; classificationText?: string; timeoutMs?: number; maxAttempts?: number },
   deps: { fetchImpl?: typeof fetch; env?: Record<string, string | undefined>; now?: () => number } = {}
 ): Promise<{ record: GatewayRouteRecord; text: string | null }> {
   const fetcher = deps.fetchImpl || fetch;
@@ -52,7 +52,7 @@ export async function routeGatewayRequest(
   const maxAttempts = input.maxAttempts || 8;
 
   const { category, reasons } = classifyGatewayRequest({ 
-    text: input.text, 
+    text: input.classificationText ?? input.text, 
     hasImages: (input.images?.length ?? 0) > 0, 
     forced: input.forced 
   });

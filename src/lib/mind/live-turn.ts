@@ -9,7 +9,7 @@ import { normalizeTurnCallEvidence, pullMindEvents, type ModelUsage, type TurnCa
 import { outcomeFromDoneEvent, rememberTierOutcome } from "./model-tier-memory.ts";
 import { CHAT_DISCONNECT_REPLY, CHAT_TIMEOUT_REPLY, isTimeoutAbort } from "./turn-timeouts.ts";
 import { turnErrorCode, type TurnErrorCode } from "./turn-error.ts";
-import { routeChatTurnViaGateway } from "./chat-gateway-route.ts";
+import { gatewayBadgeFields, type GatewayRouteView } from "./chat-gateway-route.ts";
 
 export const STOPPED_REPLY = "Stopped listening for this reply. Any received partial text is kept as incomplete; provider cancellation is unconfirmed.";
 const MAX_TURN_PREPARE_RESPONSE_BYTES = 16_000;
@@ -18,7 +18,7 @@ const MAX_TURN_ERROR_RESPONSE_BYTES = 64_000;
 export { CHAT_TIMEOUT_REPLY, CHAT_DISCONNECT_REPLY };
 
 export type LiveTurnResult =
-  | ({ ok: true; text: string; model: string; usage: ModelUsage | null; usedIds: string[]; requestId: string | null; modelTier?: string; requestedReasoningEffort?: RequestedReasoningEffort;
+  | ({ ok: true; gatewayRoute?: GatewayRouteView; text: string; model: string; usage: ModelUsage | null; usedIds: string[]; requestId: string | null; modelTier?: string; requestedReasoningEffort?: RequestedReasoningEffort;
   resolvedTier?: string; tierReason?: string; memorySaved?: boolean; savedMemoryId?: string | null; provider?: string; requestedModel?: string; credentialFallback?: string | null; contextReceipt?: ContextReceipt; consultation?: ConsultEvidence[]; skillReceipts?: SkillApplicationReceipt[]; delivery?: "streamed" | "buffered"; actualCostMicros?: number; currency?: "USD" } & TurnCallEvidence)
   | ({ ok: false; error: string; code?: TurnErrorCode; deliveryUncertain?: true } & TurnCallEvidence);
 
@@ -97,20 +97,6 @@ export async function consumeMindTurn(input: {
   fetchImpl?: typeof fetch;
   onDelta: (text: string) => void;
 }): Promise<LiveTurnResult> {
-  // Injected transports (tests, harnesses) keep the existing path untouched.
-  if (!input.fetchImpl) try {
-    const gatewayResult = await routeChatTurnViaGateway({
-      url: input.url,
-      body: input.body,
-      headers: input.headers,
-      signal: input.signal,
-      fetchImpl: input.fetchImpl ?? fetch,
-      onDelta: input.onDelta,
-    });
-    if (gatewayResult !== null) return gatewayResult;
-  } catch {
-    // The gateway is optional; the existing turn path answers instead.
-  }
   const fetchImpl = input.fetchImpl ?? fetch;
   let response: Response;
   try {
@@ -229,7 +215,8 @@ export async function consumeMindTurn(input: {
           skillReceipts: event.skillReceipts,
           delivery: event.delivery,
           text: event.text,
-          model: event.model,
+          model: event.gatewayRoute ? gatewayBadgeFields(event.gatewayRoute).model : event.model,
+          ...(event.gatewayRoute ? { gatewayRoute: event.gatewayRoute } : {}),
           usage: event.usage,
           usedIds: event.usedIds,
           requestId: event.requestId,
@@ -239,7 +226,7 @@ export async function consumeMindTurn(input: {
           tierReason: event.tierReason,
           memorySaved: event.memorySaved === true,
           savedMemoryId: event.savedMemoryId ?? null,
-          provider: event.provider,
+          provider: event.gatewayRoute ? gatewayBadgeFields(event.gatewayRoute).provider : event.provider,
           requestedModel: event.requestedModel,
           consult: event.consult,
           credentialFallback: event.credentialFallback ?? null,
