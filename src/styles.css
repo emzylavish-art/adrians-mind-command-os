@@ -8449,3 +8449,38 @@ html[data-theme="light"] .dash3d-chart-card svg line {
     height: auto;
   }
 }
+
+/* —— Bug sweep (Dec 31): frost-card-texture.jpg is a picture of one frosted panel,
+   not seamless noise. Tiled at 260–320px it prints ghost rounded rectangles across
+   wide workspace panels (Scheduled, Help, Skills, Intelligence, Dashboard…).
+   Keep each rule's sheen gradient and drop only the image layer, as the
+   shared-chat reader and auth pages already do. Composer dock/bar left to the Chat lane. —— */
+html:not([data-theme="light"]) .page-hero,
+html:not([data-theme="light"]) .dash3d-charts-panel.dash3d-glass,
+html:not([data-theme="light"]) .dash3d-charts-panel,
+html:not([data-theme="light"]) .dash3d-skybar-card,
+html:not([data-theme="light"]) .dash3d-node-detail,
+html:not([data-theme="light"]) .dash3d-chart-card,
+html:not([data-theme="light"]) .dash3d-chart-card [data-testid="chart-empty"],
+html:not([data-theme="light"]) .empty-state,
+html:not([data-theme="light"]) .main-stage li.rounded-panel.border,
+html:not([data-theme="light"]) .main-stage .page-hero + .rounded-panel,
+html:not([data-theme="light"]) .main-stage .prose,
+html:not([data-theme="light"]) .main-stage [class*="help"] .rounded-panel,
+html:not([data-theme="light"]) .main-stage .empty-state,
+html:not([data-theme="light"]) .main-stage .rounded-panel.border.border-line.bg-surface,
+html:not([data-theme="light"]) .main-stage .rounded-panel.border.border-line.p-4,
+html:not([data-theme="light"]) .main-stage .rounded-panel.border.border-line.p-5,
+html:not([data-theme="light"]) .main-stage .rounded-panel.border.border-line.p-6,
+html:not([data-theme="light"]) .main-stage .mx-auto > .rounded-panel.border.border-line:first-child,
+html:not([data-theme="light"]) .main-stage section.mx-auto.max-w-3xl.space-y-3 .dense-card,
+html:not([data-theme="light"]) .main-stage section.mx-auto.max-w-3xl ul.space-y-2 > li.dense-card,
+html:not([data-theme="light"]) .main-stage section.mx-auto.max-w-3xl.space-y-3 > ul > li.dense-card,
+html:not([data-theme="light"]) .main-stage section.p-4 .masthead,
+html:not([data-theme="light"]) .main-stage section.flex.min-w-0.flex-1.flex-col > .masthead,
+html:not([data-theme="light"]) .main-stage .glow-card.whitespace-pre-wrap.rounded-panel,
+html:not([data-theme="light"]) [data-testid="memory-manager"] .page-hero {
+  background-image: linear-gradient(180deg, rgb(255 255 255 / 0.06), transparent 42%) !important;
+  background-size: auto !important;
+  background-repeat: no-repeat !important;
+}

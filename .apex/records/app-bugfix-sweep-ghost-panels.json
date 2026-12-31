@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Remove the ghost rounded rectangles printed across wide workspace panels by the tiled frost-card-texture.jpg.",
+  "constraints": "Do not modify src/lib/mind/workspace.ts or .github/workflows; no new imports in command-app.tsx; never weaken tests; composer dock/bar texture left to the Chat lane.",
+  "sourceOfTruth": "src/styles.css, public/brand/textures/frost-card-texture.jpg, /workspace/hunt/20261231-121326/REPORT.md",
+  "scope": "Append a dark-theme override at the end of src/styles.css that keeps each glass rule's sheen gradient and drops only the frost-card-texture.jpg image layer on workspace panels.",
+  "acceptanceCriteria": [
+    "Scheduled, Help, Skills and Intelligence panels no longer show tiled ghost rectangles.",
+    "Typecheck, tests and build pass."
+  ],
+  "implementation": {
+    "files": [
+      "src/styles.css"
+    ]
+  },
+  "verification": [
+    "Local preview screenshots of Scheduled and Help show clean panels.",
+    "tsc --noEmit passed.",
+    "npm test: 5161 pass, 0 fail after reverting a Social copy change locked by scripts/social-shell-contract.test.mjs.",
+    "npm run build passed."
+  ],
+  "risks": "Panel backgrounds lose the frosted texture and keep the gradient sheen only; light theme untouched."
+}
