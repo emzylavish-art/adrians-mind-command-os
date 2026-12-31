@@ -116,3 +116,45 @@ export async function routeChatTurnViaGateway(input: {
     input.signal.removeEventListener("abort", onAbort);
   }
 }
+
+// src/lib/mind/chat-gateway-route.ts
+export interface GatewayRouteView {
+  category: string;
+  provider: string;
+  model: string;
+  fellBack: boolean;
+}
+
+export function readGatewayRoute(value: unknown): GatewayRouteView | undefined {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    Array.isArray(value)
+  )
+    return undefined;
+
+  const obj = value as Record<string, unknown>;
+
+  const category = typeof obj.category === "string" ? obj.category : "";
+  const validCategories = ["code", "reasoning", "chat", "vision"];
+  if (!validCategories.includes(category)) return undefined;
+
+  const provider = typeof obj.provider === "string" && obj.provider.length > 0 ? obj.provider : "";
+  const model = typeof obj.model === "string" && obj.model.length > 0 ? obj.model : "";
+  const attempts = Array.isArray(obj.attempts) ? obj.attempts : [];
+
+  if (!provider || !model) return undefined;
+
+  const fellBack =
+    attempts.filter(
+      (a) => a && typeof a === "object" && (a as any).status !== "skipped_no_key"
+    ).length > 1;
+
+  return { category, provider, model, fellBack };
+}
+
+export function gatewayBadgeFields(route: GatewayRouteView): { provider: string; model: string } {
+  const provider = `Auto · ${route.category}`;
+  const model = `${route.provider}/${route.model}${route.fellBack ? " (fallback)" : ""}`;
+  return { provider, model };
+}

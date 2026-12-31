@@ -628,6 +628,76 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
     return reservation.ok ? null : json({ ok: false, error: reservation.error, approvalId: reservation.approvalId, ...(!anyDispatched ? { dispatched: false } : {}) }, reservation.status, reservation.retryAfter === undefined ? undefined : String(reservation.retryAfter));
   };
   if (body.composerMode === "orchestrator") body = { ...body, provider: typeof body.orchestrator === "string" && body.orchestrator ? body.orchestrator : body.provider };
+  // Opt-in Chat turns use the gateway auto-router inside the existing server pipeline.
+  if (request.headers.get("x-mind-chat-gateway")==="1" && body.composerMode!=="orchestrator" && !body.orchestrator && !body.consult && body.confidential!==true && parseModelControls(body.modelControls).ok) {
+    const gwText = typeof body.text==="string" ? body.text.trim() : "";
+    const gwImages = Array.isArray(body.images) ? sanitizeAttachments(body.images).map(a => a.dataUrl) : [];
+    if ((gwText || gwImages.length) && gwImages.length <= 4 && (!Array.isArray(body.images) || gwImages.length === body.images.length)) {
+      const gwRefusal = consequentialSpeechRefusal(gwText) || destructiveSpeechRefusal(gwText);
+      if (gwRefusal) return json({ ok: false, error: gwRefusal });
+      const gwSaveMem = typeof body.saveMemory === "string" ? body.saveMemory.trim() : "";
+      const gwChatId = typeof body.chatId === "string" ? body.chatId.trim() : "";
+      if (body.memory === "on" && gwSaveMem && !gwChatId) return json({ ok: false, error: "Select a conversation before saving chat memory." }, 400);
+      const gwCtx = directTurnContext(body, gwText || "Describe the attached image.", initialHistory, "", { supportsImages: true });
+      if (!gwCtx.ok) return json(gwCtx, 400);
+      const { gatewayTurnPrompt, runTurnGateway, gatewayTurnSse } = await import("./turn-gateway.server.ts");
+      const gwPrompt = gatewayTurnPrompt(gwCtx.messages);
+      if (gwPrompt) {
+        const gwBlocked = await preflight(); if (gwBlocked) return gwBlocked;
+        const gwRouted = await runTurnGateway({
+          prompt: gwPrompt,
+          userText: gwText || "Describe the attached image.",
+          images: gwImages,
+          signal: request.signal,
+          onDispatch: markPrimaryDispatched,
+          budgetMs: Math.max(1000, Math.floor(chatTurnTimeoutMs() * 0.6))
+        });
+        await settlePrimary({ ok: !!gwRouted, dispatched: primaryDispatched });
+        primaryReservationId = undefined;
+        if (request.signal.aborted) return json({ ok: false, error: "This send was canceled.", code: "user_stopped" }, 499);
+        if (gwRouted) {
+          void recordRouterClassification(userId, gwText || "Describe the attached image.", gwCtx.personaRoute);
+          let gwMemorySaved = false; let gwSavedMemoryId: string | null = null;
+          const { shouldPersistTurnMemory, memorySignalFromSave } = await import("./memory/signal");
+          if (shouldPersistTurnMemory({ memory: body.memory === "on" ? "on" : "off", saveText: gwSaveMem })) {
+            const gwAssertMem = await assertCurrentMemoryContext(userId, body);
+            const gwAssertOwner = await assertOwnerMemoryDispatch(userId, true);
+            const gwStop = await checkStop();
+            if (gwAssertMem.ok && gwAssertOwner.ok && !gwStop) {
+              try {
+                const { getSql } = await import("../db");
+                const { createOwnerMemory } = await import("./memory/owner-ops");
+                const gwSaved = await createOwnerMemory(await getSql(), userId, {
+                  scope: "chat",
+                  text: gwSaveMem,
+                  source: "turn",
+                  projectId: null,
+                  chatId: gwChatId
+                });
+                const gwSig = memorySignalFromSave(gwSaved.ok ? { ok: true, id: gwSaved.item.id } : { ok: false });
+                gwMemorySaved = gwSig.memorySaved; gwSavedMemoryId = gwSig.savedMemoryId;
+              } catch { }
+            }
+          }
+          return gatewayTurnSse(gwRouted.text, {
+            text: gwRouted.text,
+            provider: gwRouted.record.provider,
+            model: gwRouted.record.model,
+            usage: null,
+            usedIds: gwCtx.usedIds,
+            contextReceipt: gwCtx.contextReceipt,
+            skillReceipts: gwCtx.skillReceipts,
+            delivery: "buffered",
+            requestId: request.headers.get("x-mind-turn-id"),
+            memorySaved: gwMemorySaved,
+            savedMemoryId: gwSavedMemoryId,
+            primaryDispatched: true,
+            gatewayRoute: gwRouted.record
+          });
+        }
+      }
+    }
+  }
   const earlyLogic = resolveRequestedRoute({ logicRoute: body.logicRoute, provider: body.provider });
   if (!earlyLogic.ok) return json({ ok: false, error: earlyLogic.error }, 400);
   const controls = parseModelControls(body.modelControls);

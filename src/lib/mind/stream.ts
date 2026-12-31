@@ -1,3 +1,4 @@
+import { readGatewayRoute } from "./chat-gateway-route.ts";
 import { readRequestedReasoningEffort, type RequestedReasoningEffort } from "./model-tiers.ts";
 import { readHelperReceipts } from "./execution-evidence.ts";
 import { readFailureEnvelope, type FailureEnvelope } from "./failure-envelope.ts";
@@ -151,7 +152,7 @@ export type MindClientEvent =
   | { event: "delta"; text: string }
   | { event: "consultation"; consultation: ConsultEvidence[] }
   | { event: "executions"; executions: ConsultExecutionReceipt[] }
-  | ({ event: "done"; text: string; model: string; usage: ModelUsage | null; usedIds: string[]; requestId: string | null; modelTier?: string; requestedReasoningEffort?: RequestedReasoningEffort;
+  | ({ event: "done"; gatewayRoute?: import("./chat-gateway-route.ts").GatewayRouteView; text: string; model: string; usage: ModelUsage | null; usedIds: string[]; requestId: string | null; modelTier?: string; requestedReasoningEffort?: RequestedReasoningEffort;
   resolvedTier?: string; tierReason?: string; memorySaved?: boolean; savedMemoryId?: string | null; provider?: string; requestedModel?: string; credentialFallback?: string | null; contextReceipt?: ContextReceipt; consultation?: ConsultEvidence[]; skillReceipts?: SkillApplicationReceipt[]; delivery?: "streamed" | "buffered"; actualCostMicros?: number; currency?: "USD" } & TurnCallEvidence)
   | ({ event: "error"; error: string; code?: TurnErrorCode } & TurnCallEvidence)
   | ({ event: "canceled"; error: string; code?: TurnErrorCode } & TurnCallEvidence);
@@ -190,6 +191,7 @@ export function pullMindEvents(buffer: string): { events: MindClientEvent[]; res
       const modelRaw = typeof record.model === "string" ? record.model.trim() : "";
       events.push({
         event: "done",
+        ...(record.gatewayRoute !== undefined ? { gatewayRoute: readGatewayRoute(record.gatewayRoute) } : {}),
         contextReceipt: normalizeContextReceipt(record.contextReceipt),
         consultation: normalizeConsultation(record.consultation),
         ...normalizeTurnCallEvidence(record),
