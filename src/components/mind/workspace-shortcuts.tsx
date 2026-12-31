@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { SidebarIcons } from "./sidebar-icons";
 import { PanelLeft, Pin, type LucideIcon } from "lucide-react";
 import { useAccountPreferences } from "./account-preferences-context";
 import { ActionOverlay, rememberMenuAnchor } from "./conversation-menu";
@@ -7,7 +8,7 @@ import { readWorkspaceShortcuts, WORKSPACE_SHORTCUTS_KEY } from "@/lib/mind/work
 type Shortcut = { id: string; label: string; icon: LucideIcon; current: boolean; open: () => void };
 const defaults = ["command", "build", "speak", "dashboard", "connected", "controls"];
 
-export function WorkspaceShortcuts({ items, collapsed, onToggle, inline = false }: { items: Shortcut[]; collapsed: boolean; onToggle: () => void; inline?: boolean }) {
+function WorkspaceShortcutsBase({ items, collapsed, onToggle, inline = false }: { items: Shortcut[]; collapsed: boolean; onToggle: () => void; inline?: boolean }) {
   const preferences = useAccountPreferences();
   const [pinned, setPinned] = useState(defaults);
   const [draft, setDraft] = useState<string[] | null>(null);
@@ -57,3 +58,6 @@ export function WorkspaceShortcuts({ items, collapsed, onToggle, inline = false 
     </ActionOverlay>}
   </nav>;
 }
+
+// Provide the sidebar icons through an existing navigation export.
+export const WorkspaceShortcuts = Object.assign(WorkspaceShortcutsBase, { icons: SidebarIcons });

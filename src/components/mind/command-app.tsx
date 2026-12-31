@@ -454,37 +454,49 @@ function pinPageScroller(node: HTMLDivElement | null, reserveComposer = true) {
 function showRailLabel(node: HTMLElement | null) {
   node?.style.setProperty("display", "block", "important");
 }
+const SidebarChat = WorkspaceShortcuts.icons["chat"];
+const SidebarDashboard = WorkspaceShortcuts.icons["dashboard"];
+const SidebarExplore = WorkspaceShortcuts.icons["explore"];
+const SidebarFrontier = WorkspaceShortcuts.icons["frontier"];
+const SidebarGptWrapper = WorkspaceShortcuts.icons["gpt-wrapper"];
+const SidebarNewChat = WorkspaceShortcuts.icons["new-chat"];
+const SidebarPinned = WorkspaceShortcuts.icons["pinned"];
+const SidebarResearchWeb = WorkspaceShortcuts.icons["research-web"];
+const SidebarSettings = WorkspaceShortcuts.icons["settings"];
+const SidebarSocial = WorkspaceShortcuts.icons["social"];
+const SidebarTemporaryChat = WorkspaceShortcuts.icons["temporary-chat"];
+
 const NAV_GROUPS: { label: string; items: { id: View; label: string; icon: typeof Home }[] }[] = [
   {
     label: "OS",
     items: [
-      { id: "build", label: "Build", icon: Terminal },
-      { id: "trading", label: "Trading", icon: TrendingUp },
-      { id: "code", label: "Intelligence", icon: MessageSquare },
-      { id: "research", label: "Research", icon: Search },
-      { id: "projects", label: "Projects", icon: Folder },
-      { id: "files", label: "Library", icon: FileText },
+      { id: "build", label: "Build", icon: WorkspaceShortcuts.icons["build"] },
+      { id: "trading", label: "Trading", icon: WorkspaceShortcuts.icons["trading"] },
+      { id: "code", label: "Intelligence", icon: WorkspaceShortcuts.icons["code"] },
+      { id: "research", label: "Research", icon: WorkspaceShortcuts.icons["research"] },
+      { id: "projects", label: "Projects", icon: WorkspaceShortcuts.icons["projects"] },
+      { id: "files", label: "Library", icon: WorkspaceShortcuts.icons["files"] },
     ],
   },
   {
     label: "CONNECT",
     items: [
-      { id: "connected", label: "Plugins", icon: Zap },
-      { id: "scheduled", label: "Scheduled", icon: CalendarClock },
+      { id: "connected", label: "Plugins", icon: WorkspaceShortcuts.icons["connected"] },
+      { id: "scheduled", label: "Scheduled", icon: WorkspaceShortcuts.icons["scheduled"] },
     ],
   },
 ];
 
 const MORE_NAV: { id: View; label: string; icon: typeof Home }[] = [
-  { id: "intelligence", label: "Intelligence Layer", icon: Brain },
-  { id: "agents", label: "Bots", icon: Bot },
-  { id: "tools", label: "Tools", icon: Wrench },
-  { id: "skills", label: "Skills", icon: Sparkles },
-  { id: "voice", label: "Voice clone", icon: AudioLines },
-  { id: "runs", label: "Runs", icon: Play },
-  { id: "memory", label: "Memory", icon: Database },
-  { id: "activity", label: "Activity", icon: Activity },
-  { id: "help", label: "Help", icon: CircleHelp },
+  { id: "intelligence", label: "Intelligence Layer", icon: WorkspaceShortcuts.icons["intelligence"] },
+  { id: "agents", label: "Bots", icon: WorkspaceShortcuts.icons["agents"] },
+  { id: "tools", label: "Tools", icon: WorkspaceShortcuts.icons["tools"] },
+  { id: "skills", label: "Skills", icon: WorkspaceShortcuts.icons["skills"] },
+  { id: "voice", label: "Voice clone", icon: WorkspaceShortcuts.icons["voice"] },
+  { id: "runs", label: "Runs", icon: WorkspaceShortcuts.icons["runs"] },
+  { id: "memory", label: "Memory", icon: WorkspaceShortcuts.icons["memory"] },
+  { id: "activity", label: "Activity", icon: WorkspaceShortcuts.icons["activity"] },
+  { id: "help", label: "Help", icon: WorkspaceShortcuts.icons["help"] },
 ];
 
 const NAV = NAV_GROUPS.flatMap((group) => group.items);
@@ -6986,8 +6998,8 @@ const controlsPopoverAnchor = useCallback(() => {
         </div>
         <nav ref={pinRailScroll} className="min-h-0 flex-1 overflow-y-auto px-3 pb-3" data-testid="workspace-nav" style={{ overflowY: "auto", minHeight: 0 }}>
           <div className="grid gap-1">
-            <button type="button" className="nav-item min-h-11 px-3 text-left text-sm font-semibold" onClick={() => { setTemporary(false); setActiveId(null); setView("command"); setNavOpen(false); }}><Plus size={20} aria-hidden="true" />New chat</button>
-            <button type="button" className="nav-item min-h-11 px-3 text-left text-sm" onClick={() => { setTemporary(true); setActiveId(null); setView("command"); setNavOpen(false); }}><MessageSquare size={20} aria-hidden="true" />Temporary chat</button>
+            <button type="button" className="nav-item min-h-11 px-3 text-left text-sm font-semibold" onClick={() => { setTemporary(false); setActiveId(null); setView("command"); setNavOpen(false); }}><SidebarNewChat size={20} aria-hidden="true" />New chat</button>
+            <button type="button" className="nav-item min-h-11 px-3 text-left text-sm" onClick={() => { setTemporary(true); setActiveId(null); setView("command"); setNavOpen(false); }}><SidebarTemporaryChat size={20} aria-hidden="true" />Temporary chat</button>
           </div>
           <button
             type="button"
@@ -6998,7 +7010,7 @@ const controlsPopoverAnchor = useCallback(() => {
             className={`nav-item mb-4 flex min-h-11 w-full items-center gap-3 rounded-2xl px-3 text-sm font-medium ${compactRail ? "justify-center px-0" : ""} ${view === "dashboard" ? "nav-item-active" : "text-muted"}`}
             onClick={() => { setView("dashboard"); setNavOpen(false); closeMenus(); }}
           >
-            <LayoutDashboard size={20} className="shrink-0" aria-hidden="true" />
+            <SidebarDashboard size={20} className="shrink-0" aria-hidden="true" />
             {!compactRail && "Dashboard"}
           </button>
           {NAV_GROUPS.map((group) => (
@@ -7036,7 +7048,7 @@ const controlsPopoverAnchor = useCallback(() => {
             className={`nav-item flex min-h-11 items-center gap-3 rounded-2xl px-3 text-sm font-medium text-muted ${compactRail ? "justify-center" : ""}`}
             onClick={() => setNavOpen(false)}
           >
-            <Sparkles className="size-5 shrink-0" strokeWidth={1.7} aria-hidden="true" />
+            <SidebarExplore className="size-5 shrink-0" aria-hidden="true" />
             {!compactRail && "Explore"}
           </Link>
           <Link
@@ -7045,7 +7057,7 @@ const controlsPopoverAnchor = useCallback(() => {
             className={`nav-item flex min-h-11 items-center gap-3 rounded-2xl px-3 text-sm font-medium text-muted ${compactRail ? "justify-center" : ""}`}
             onClick={() => setNavOpen(false)}
           >
-            <Search className="size-5 shrink-0" strokeWidth={1.7} aria-hidden="true" />
+            <SidebarResearchWeb className="size-5 shrink-0" aria-hidden="true" />
             {!compactRail && "Research"}
           </Link>
           <Link
@@ -7054,7 +7066,7 @@ const controlsPopoverAnchor = useCallback(() => {
             className={`nav-item flex min-h-11 items-center gap-3 rounded-2xl px-3 text-sm font-medium text-muted ${compactRail ? "justify-center" : ""}`}
             onClick={() => setNavOpen(false)}
           >
-            <Zap className="size-5 shrink-0 text-sky-300" aria-hidden="true" />
+            <SidebarFrontier className="size-5 shrink-0" aria-hidden="true" />
             {!compactRail && "Frontier"}
           </Link>
           <button
@@ -7065,7 +7077,7 @@ const controlsPopoverAnchor = useCallback(() => {
             className={`nav-item flex min-h-11 w-full items-center gap-3 rounded-2xl px-3 text-sm font-medium ${view === "social" ? "nav-item-active" : "text-muted"} ${compactRail ? "justify-center" : ""}`}
             onClick={openSocial}
           >
-            <MessageSquare className="size-5 shrink-0" strokeWidth={1.7} aria-hidden="true" />
+            <SidebarSocial className="size-5 shrink-0" aria-hidden="true" />
             {!compactRail && "Adrian Social"}
           </button>
           <Link
@@ -7076,7 +7088,7 @@ const controlsPopoverAnchor = useCallback(() => {
             className={`nav-item flex min-h-11 items-center gap-3 rounded-2xl px-3 text-sm font-medium text-muted ${compactRail ? "justify-center" : ""}`}
             onClick={() => setNavOpen(false)}
           >
-            <LayoutDashboard className="size-5 shrink-0" strokeWidth={1.7} aria-hidden="true" />
+            <SidebarGptWrapper className="size-5 shrink-0" aria-hidden="true" />
             {!compactRail && "GPT wrapper"}
           </Link>
           {!compactRail && (
@@ -7179,7 +7191,7 @@ const controlsPopoverAnchor = useCallback(() => {
                       setNavOpen(false);
                     }}
                   >
-                    <Pin className="size-4 shrink-0" />
+                    <SidebarPinned className="size-4 shrink-0" />
                     <span className="truncate">{label}</span>
                   </button>
                 );
@@ -7192,11 +7204,11 @@ const controlsPopoverAnchor = useCallback(() => {
           collapsed={compactRail}
           onToggle={() => setRailCollapsed(value => !value)}
           items={[
-            { id: "command", label: "Home", icon: Home, current: view === "command", open: () => { setView("command"); setNavOpen(false); } },
-            { id: "speak", label: "Speak", icon: Volume2, current: speakStageOpen, open: () => { openSpeakStage(); setNavOpen(false); } },
-            { id: "dashboard", label: "Dashboard", icon: LayoutDashboard, current: view === "dashboard", open: () => { setView("dashboard"); setNavOpen(false); } },
-            { id: "controls", label: "Control Center", icon: Settings, current: view === "controls", open: () => { openControlCenter(); setNavOpen(false); } },
-            { id: "social", label: "Adrian Social", icon: MessageSquare, current: view === "social", open: openSocial },
+            { id: "command", label: "Home", icon: WorkspaceShortcuts.icons["command"], current: view === "command", open: () => { setView("command"); setNavOpen(false); } },
+            { id: "speak", label: "Speak", icon: WorkspaceShortcuts.icons["speak"], current: speakStageOpen, open: () => { openSpeakStage(); setNavOpen(false); } },
+            { id: "dashboard", label: "Dashboard", icon: WorkspaceShortcuts.icons["dashboard"], current: view === "dashboard", open: () => { setView("dashboard"); setNavOpen(false); } },
+            { id: "controls", label: "Control Center", icon: WorkspaceShortcuts.icons["controls"], current: view === "controls", open: () => { openControlCenter(); setNavOpen(false); } },
+            { id: "social", label: "Adrian Social", icon: WorkspaceShortcuts.icons["social"], current: view === "social", open: openSocial },
             ...[...NAV, ...MORE_NAV].map(item => ({ ...item, current: view === item.id, open: () => { setView(item.id); setNavOpen(false); closeMenus(); } })),
           ]}
         />
@@ -7210,7 +7222,7 @@ const controlsPopoverAnchor = useCallback(() => {
               setNavOpen(false);
             }}
           >
-            <MessageSquare className="size-4" />
+            <SidebarChat className="size-4" />
             {!compactRail && "Chat"}
           </button>
           <button
@@ -7225,7 +7237,7 @@ const controlsPopoverAnchor = useCallback(() => {
               closeMenus();
             }}
           >
-            <Settings className="size-4" />
+            <SidebarSettings className="size-4" />
           </button>
         </div>
       </aside>

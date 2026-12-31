@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<defs><linearGradient id="sidebar-intelligence" gradientUnits="userSpaceOnUse" x1="2" y1="2" x2="22" y2="22"><stop offset="0%" stop-color="#a78bfa"/><stop offset="100%" stop-color="#22d3ee"/></linearGradient></defs>
+<path d="M5 14l7 3 7-3"/><path d="M5 10l7 3 7-3"/><path d="M12 3l7 3-7 3-7-3 7-3z" stroke="url(#sidebar-intelligence)"/>
+</svg>
