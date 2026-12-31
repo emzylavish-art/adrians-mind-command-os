@@ -238,3 +238,10 @@ html[data-adrian-motion="reduce"] .overlay-panel.composer-queue-dialog .queue-sh
   animation: none !important;
   transition: none !important;
 }
+
+/* The production minifier removes the initial translate: none value above. */
+@media (max-width: 767px) {
+  .overlay-panel.composer-queue-dialog {
+    translate: var(--queue-dialog-translate, 0 0) !important;
+  }
+}
