@@ -2,6 +2,8 @@ import { useAccountPreferences } from "./account-preferences-context";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { loadVoiceSettings, saveVoiceSettings } from "@/lib/mind/voice/settings";
 import { SpeakFloat } from "./speak-float";
+import { attachSpeakOrbAnalyser } from "./speak-orb-analyser";
+import "./speak-studio.css";
 import { SpeakTranscript } from "./speak-transcript";
 import { TaskCaptureNotice } from "./task-capture-notice";
 export { TaskCaptureNotice };
@@ -167,6 +169,7 @@ export function SpeakStage(props: {
 }) {
   const preferenceStorage = useAccountPreferences();
   const dialogRef = useRef<HTMLDivElement>(null);
+  const orbRef = useRef<HTMLDivElement>(null);
   const settingsButton = useRef<HTMLButtonElement>(null);
   const closeSettingsButton = useRef<HTMLButtonElement>(null);
   const callGeneration = useRef(0);
@@ -323,6 +326,14 @@ export function SpeakStage(props: {
       sharedAudioOutput.setPcmRate(1);
     };
   }, [props.open]);
+
+  useEffect(() => {
+    if (!props.open || props.minimized || !orbRef.current) return;
+    return attachSpeakOrbAnalyser(orbRef.current, {
+      getAnalyser: () => sharedAudioOutput.getAnalyser(),
+      active: Boolean(props.live || props.selectedBusy),
+    });
+  }, [props.open, props.minimized, props.live, props.selectedBusy]);
 
   useEffect(() => {
     if (props.minimized || !videoRef.current || !streamRef.current) return;
@@ -685,7 +696,7 @@ export function SpeakStage(props: {
         </div>
       </div>
       <section className="speak-system" data-testid="speak-system">
-        <div className="speak-call__symbol" aria-hidden="true"><AudioLines /></div>
+        <div ref={orbRef} className="speak-call__symbol" data-audio-active="false" aria-hidden="true"><div className="speak-orb-bars"><span /><span /><span /><span /><span /></div></div>
         <h2>Speak with Adrian</h2>
         <p role="status" data-testid="speak-status">{status}</p>
         {(props.modelChoices?.length || props.selectedInputProvider || props.selectedOutputProvider) ? (

@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "objective": "Fix bottom dock clipping/overlap, style Speak status bar, presets, chips, toggles, and sliders in the violet/cyan design system, add idle sound bar animations, add 390x844 and 320x640 mobile layouts, and drive the Speak orb via CSS variables from Web Audio AnalyserNode without per-frame React re-renders.",
+  "constraints": "Do not modify src/lib/mind/workspace.ts or .github/workflows; no new imports/deps in command-app.tsx; never weaken tests; respect prefers-reduced-motion; push only to preview/speak-studio-r1 after fetching origin/main.",
+  "sourceOfTruth": "src/components/mind/speak-stage.tsx, src/components/mind/gpt-shell.css, src/lib/mind/voice/audio-output.ts",
+  "scope": "Speak full-screen stage UI styling, mobile responsive layout (390x844, 320x640), and CSS-variable audio-analyser orb driver.",
+  "acceptanceCriteria": [
+    "Bottom dock is never clipped and never overlaps speak-system at 1440x900, 390x844, and 320x640",
+    "Zero horizontal overflow at 1440x900, 390x844, and 320x640",
+    "Status bar, presets, chips, toggles, and volume slider styled in violet/cyan glass theme",
+    "Idle orb sound bars animate subtly and switch to AnalyserNode CSS variables during audio without React re-renders",
+    "prefers-reduced-motion disables animations and rAF loop",
+    "Typecheck, build, and test suite pass"
+  ],
+  "implementation": {
+    "summary": "Added speak-orb-analyser.ts to drive --orb-level/--orb-scale/--orb-glow/--bar-1..5 CSS variables from SharedAudioOutput.getAnalyser() via rAF with zero React re-renders and reduced-motion support; added speak-studio.css implementing a 100dvh 3-row grid, violet/cyan glass controls, custom range slider, staggered idle bar animations, and 390x844/320x640 mobile layouts; wired both into speak-stage.tsx and exposed a lazy AnalyserNode tap in audio-output.ts.",
+    "files": [
+      "src/components/mind/speak-orb-analyser.ts",
+      "src/components/mind/speak-studio.css",
+      "src/components/mind/speak-stage.tsx",
+      "src/lib/mind/voice/audio-output.ts"
+    ]
+  },
+  "verification": [
+    "npm run typecheck: passed (0 errors)",
+    "npm run build: passed",
+    "npm test: 5162 passed, 0 failed, 6 skipped",
+    "Headless Playwright renders at 1440x900, 390x844, and 320x640 verified overflowX=false and dockClippedBottom=false"
+  ],
+  "risks": "HTMLAudioElement recorded playback does not route through Web Audio AnalyserNode; PCM/live audio drives the analyser while idle animation covers silent/HTML audio states."
+}

@@ -18,6 +18,7 @@ export class SharedAudioOutput {
   private pcmFinishes = new Map<AudioBufferSourceNode, () => void>();
   private stopped = false;
   private outputGain: GainNode | null = null;
+  private analyser: AnalyserNode | null = null;
   private outputVolume = 1;
   private pcmRate = 1;
   private readAloudRate: number | null = null;
@@ -46,6 +47,10 @@ export class SharedAudioOutput {
   private emitClock() {
     const clock = this.clock();
     for (const listener of this.clockListeners) listener(clock);
+  }
+
+  getAnalyser(): AnalyserNode | null {
+    return this.ctx && this.ctx.state !== "closed" ? this.analyser : null;
   }
 
   get isPlaying() {
@@ -109,7 +114,16 @@ export class SharedAudioOutput {
     this.ctx = new Ctx({ sampleRate });
     this.outputGain = this.ctx.createGain();
     this.outputGain.gain.value = this.outputVolume;
-    this.outputGain.connect(this.ctx.destination);
+    if (typeof this.ctx.createAnalyser === "function") {
+      this.analyser = this.ctx.createAnalyser();
+      this.analyser.fftSize = 128;
+      this.analyser.smoothingTimeConstant = 0.8;
+      this.outputGain.connect(this.analyser);
+      this.analyser.connect(this.ctx.destination);
+    } else {
+      this.analyser = null;
+      this.outputGain.connect(this.ctx.destination);
+    }
     return this.ctx;
   }
 
