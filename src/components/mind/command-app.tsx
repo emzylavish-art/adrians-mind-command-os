@@ -3729,6 +3729,7 @@ const controlsPopoverAnchor = useCallback(() => {
         signal,
         headers: {
           "x-mind-turn-id": request.id,
+          "x-mind-chat-gateway": "1",
           "content-type": "application/json",
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },

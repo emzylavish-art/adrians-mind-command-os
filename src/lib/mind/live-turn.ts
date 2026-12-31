@@ -9,6 +9,7 @@ import { normalizeTurnCallEvidence, pullMindEvents, type ModelUsage, type TurnCa
 import { outcomeFromDoneEvent, rememberTierOutcome } from "./model-tier-memory.ts";
 import { CHAT_DISCONNECT_REPLY, CHAT_TIMEOUT_REPLY, isTimeoutAbort } from "./turn-timeouts.ts";
 import { turnErrorCode, type TurnErrorCode } from "./turn-error.ts";
+import { routeChatTurnViaGateway } from "./chat-gateway-route.ts";
 
 export const STOPPED_REPLY = "Stopped listening for this reply. Any received partial text is kept as incomplete; provider cancellation is unconfirmed.";
 const MAX_TURN_PREPARE_RESPONSE_BYTES = 16_000;
@@ -96,6 +97,19 @@ export async function consumeMindTurn(input: {
   fetchImpl?: typeof fetch;
   onDelta: (text: string) => void;
 }): Promise<LiveTurnResult> {
+  try {
+    const gatewayResult = await routeChatTurnViaGateway({
+      url: input.url,
+      body: input.body,
+      headers: input.headers,
+      signal: input.signal,
+      fetchImpl: input.fetchImpl ?? fetch,
+      onDelta: input.onDelta,
+    });
+    if (gatewayResult !== null) return gatewayResult;
+  } catch {
+    // The gateway is optional; the existing turn path answers instead.
+  }
   const fetchImpl = input.fetchImpl ?? fetch;
   let response: Response;
   try {
