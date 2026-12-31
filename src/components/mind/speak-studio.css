@@ -476,3 +476,99 @@
     font-size: 0.68rem;
   }
 }
+
+/* Advisor refinements: layered orb, organic idle bars, grouped dock controls. */
+/* 1. Idle bars */
+.speak-stage.speak-call .speak-call__symbol:not([data-audio-active="true"]) .speak-orb-bars span {
+  animation: speak-idle-bar 2.3s ease-in-out infinite;
+  transform-origin: center;
+  opacity: 0.55;
+}
+.speak-stage.speak-call .speak-call__symbol:not([data-audio-active="true"]) .speak-orb-bars span:nth-child(2) { animation-duration: 2.6s; animation-delay: -0.4s; opacity: 0.65; }
+.speak-stage.speak-call .speak-call__symbol:not([data-audio-active="true"]) .speak-orb-bars span:nth-child(3) { animation-duration: 2.9s; animation-delay: -0.8s; opacity: 0.75; }
+.speak-stage.speak-call .speak-call__symbol:not([data-audio-active="true"]) .speak-orb-bars span:nth-child(4) { animation-duration: 3.2s; animation-delay: -1.1s; opacity: 0.85; }
+.speak-stage.speak-call .speak-call__symbol:not([data-audio-active="true"]) .speak-orb-bars span:nth-child(5) { animation-duration: 3.4s; animation-delay: -1.5s; opacity: 0.95; }
+@keyframes speak-idle-bar { 0%,100% { transform: scaleY(0.25); } 50% { transform: scaleY(0.85); } }
+
+/* 2. Orb layers */
+.speak-stage.speak-call .speak-call__symbol { position: relative; isolation: isolate; }
+.speak-stage.speak-call .speak-call__symbol::before,
+.speak-stage.speak-call .speak-call__symbol::after {
+  content: ""; position: absolute; inset: -4px; border-radius: 50%; pointer-events: none; z-index: -1;
+}
+.speak-stage.speak-call .speak-call__symbol::before {
+  background: radial-gradient(circle at center, #8b5cf6 0%, transparent 70%);
+  opacity: calc(var(--orb-glow, 0) * 0.35);
+  filter: blur(12px);
+  transform: scale(var(--orb-scale, 1));
+}
+.speak-stage.speak-call .speak-call__symbol::after {
+  border: 1.5px solid #22d3ee;
+  opacity: calc(0.3 + var(--orb-level, 0) * 0.6);
+  transform: scale(calc(var(--orb-scale, 1) * 1.08));
+}
+
+/* 3. Slider hit area & thumb */
+.speak-stage.speak-call .speak-sheet__volume input[type="range"] {
+  height: 32px; background: transparent; padding: 0 4px;
+}
+.speak-stage.speak-call .speak-sheet__volume input[type="range"]::-webkit-slider-thumb {
+  box-sizing: border-box; width: 20px; height: 20px; background: #fff; border: 3px solid #8b5cf6; border-radius: 50%; box-shadow: 0 2px 6px rgba(0,0,0,0.2);
+}
+.speak-stage.speak-call .speak-sheet__volume input[type="range"]::-moz-range-thumb {
+  box-sizing: border-box; width: 20px; height: 20px; background: #fff; border: 3px solid #8b5cf6; border-radius: 50%;
+}
+
+/* 4. Dock pills glass container */
+.speak-stage.speak-call .speak-call__pills {
+  display: flex; width: fit-content; max-width: 100%; justify-self: center; box-sizing: border-box; padding: 6px 10px;
+  background: rgba(15, 15, 20, 0.72); backdrop-filter: blur(12px);
+  border: 1px solid rgba(139, 92, 246, 0.4); border-radius: 999px;
+}
+
+/* 5. Sheet above dock, scrollable children */
+.speak-stage.speak-call .speak-sheet { z-index: 30; }
+.speak-stage.speak-call .speak-sheet > * { flex: 0 0 auto; }
+
+/* 6. Emergency stop crimson */
+.speak-stage.speak-call .speak-call__safety button[data-testid="speak-emergency-stop"],
+.speak-stage.speak-call .speak-call__safety [data-testid="speak-emergency-stop"] {
+  background: #dc2626 !important; border-color: #dc2626 !important; color: #fff !important;
+}
+.speak-stage.speak-call .speak-call__safety button[data-testid="speak-emergency-stop"]:hover,
+.speak-stage.speak-call .speak-call__safety [data-testid="speak-emergency-stop"]:hover {
+  background: #b91c1c !important; border-color: #b91c1c !important;
+}
+
+/* 7. Voice preset violet glass */
+.speak-stage.speak-call .speak-sheet button.speak-sheet__voice {
+  background: rgba(139, 92, 246, 0.18) !important; border: 1px solid rgba(139, 92, 246, 0.5) !important;
+  color: #e0d6ff !important; backdrop-filter: blur(8px);
+}
+.speak-stage.speak-call .speak-sheet button.speak-sheet__voice:hover {
+  background: rgba(139, 92, 246, 0.3) !important; border-color: #8b5cf6 !important;
+}
+
+/* 8. Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .speak-stage.speak-call .speak-call__symbol,
+  .speak-stage.speak-call .speak-call__symbol::before,
+  .speak-stage.speak-call .speak-call__symbol::after,
+  .speak-stage.speak-call .speak-orb-bars span,
+  .speak-stage.speak-call [data-testid="speak-status"]::before,
+  .speak-stage.speak-call .speak-call__pills button,
+  .speak-stage.speak-call .speak-sheet button,
+  .speak-stage.speak-call .speak-sheet input[type="range"]::-webkit-slider-thumb,
+  .speak-stage.speak-call .speak-sheet input[type="range"]::-moz-range-thumb {
+    animation: none !important; transition: none !important;
+  }
+  .speak-stage.speak-call .speak-call__symbol,
+  .speak-stage.speak-call .speak-call__symbol::before,
+  .speak-stage.speak-call .speak-call__symbol::after {
+    transform: none !important;
+  }
+}
+
+@media (max-width: 360px) {
+  .speak-stage.speak-call .speak-call__pills { padding: 4px 2px; }
+}

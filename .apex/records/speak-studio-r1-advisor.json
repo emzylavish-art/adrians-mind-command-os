@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Refine Speak CSS with advisor suggestions for the orb, idle sound bars, dock controls, settings and reduced motion.",
+  "constraints": "Do not modify src/lib/mind/workspace.ts or .github/workflows; no new imports/deps in command-app.tsx; never weaken tests; respect prefers-reduced-motion; push only to preview/speak-studio-r1 after fetching origin/main.",
+  "sourceOfTruth": "src/components/mind/speak-stage.tsx, src/components/mind/gpt-shell.css, src/lib/mind/voice/audio-output.ts",
+  "scope": "Speak stage CSS only.",
+  "acceptanceCriteria": [
+    "Dock remains visible without horizontal overflow at 1440x900, 390x844 and 320x640",
+    "Orb halo responds to audio CSS variables",
+    "Reduced motion disables Speak animations"
+  ],
+  "implementation": {
+    "summary": "Added CSS-only layered orb, organic idle bar animation, grouped dock controls, improved settings and slider styles, and corrected reduced-motion selectors.",
+    "files": [
+      "src/components/mind/speak-studio.css"
+    ]
+  },
+  "verification": [
+    "npm run typecheck: passed",
+    "npm run build: passed",
+    "Targeted Speak tests: 16 passed, 0 failed",
+    "Fresh renders at 1440x900, 390x844 and 320x640: no horizontal overflow or clipped dock"
+  ],
+  "risks": "HTMLAudioElement recorded playback does not route through Web Audio AnalyserNode; PCM/live audio drives the analyser while idle animation covers silent/HTML audio states."
+}
