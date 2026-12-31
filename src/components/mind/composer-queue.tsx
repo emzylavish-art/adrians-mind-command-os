@@ -50,10 +50,10 @@ export function ComposerQueue({ title, scopeToken, items, description, canQueue,
     {onQueue && <button type="button" className="queue-add" aria-label="Queue" disabled={!canQueue || items.length >= CUE_LIMIT} onClick={onQueue}>
       <ListEnd size={18} aria-hidden="true" /> Queue
     </button>}
-    <button type="button" className="queue-view" aria-haspopup="dialog"
+    <button type="button" className={items.length > 0 ? "queue-view queue-view--populated" : "queue-view"} aria-haspopup="dialog"
       aria-label={`Open ${title.toLowerCase()}, ${label}`} onClick={() => setOpen(true)}>
       <ListOrdered size={17} aria-hidden="true" />
-      <span className="queue-count" aria-hidden="true">{items.length}</span>
+      <span className="queue-count" aria-hidden="true">{items.length > 0 ? <>{items.length}<span className="queue-count-suffix"> queued</span></> : items.length}</span>
     </button>
     <span className="sr-only" role="status">{items.length ? `${label} in ${title.toLowerCase()}` : ""}</span>
     {open && <ModalOverlay labelledBy={titleId} onDismiss={close} panelClassName="composer-queue-dialog">

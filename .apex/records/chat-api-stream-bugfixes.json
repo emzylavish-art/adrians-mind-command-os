@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "objective": "Combined Pass 1 + Pass 2 audit and minimal bugfix patch on Chat (/) SSE/streaming, provider call, relay, turn recovery, draft/workspace storage, share client, and interface-preferences helpers in emzylavish-art/adrians-mind-command-os (main @ a2e7d286b3c3) with zero overlap against the active UI worker.",
+  "constraints": "Strict zero-overlap scope: do not touch command-app.tsx, chat-controls.tsx, chat-empty-hero.tsx, visual-system.css, gpt-shell.css, composer-queue.css, workspace-navigation.css, src/styles.css, chat-home-mount-and-polish.json, src/lib/mind/workspace.ts, Speak, Dashboard, Build, Research, or Login. No secrets, no GitHub sign-in, only real verified bugs.",
+  "sourceOfTruth": "Cloned repository emzylavish-art/adrians-mind-command-os at main HEAD a2e7d286b3c38cee31959a6edbe13da0f9133e91.",
+  "scope": "Fix verified runtime bugs across 11 Chat backend/runtime helper files: ai-provider-stream.ts, chat-share-client.ts, interface-preferences.ts, live-turn.ts, provider-call.ts, provider-response.ts, relay.ts, stream.ts, turn-recovery.ts, use-composer-draft.ts, and use-mind-workspace.ts.",
+  "acceptanceCriteria": [
+    "ai-provider-stream.ts cancels reader on AbortSignal abort, rejects null/non-object SSE JSON frames cleanly, normalizes CRLF on EOF flush, and drains multiple trailing EOF frames.",
+    "provider-call.ts detects text/event-stream content-type case-insensitively, reads Ollama error and non-streaming responses via readBoundedProviderText, and preserves httpStatus on Ollama non-OK results.",
+    "provider-response.ts, relay.ts, and turn-recovery.ts guard stream enqueue/close/error against concurrent client disconnect throws so pingTimer and abort listeners always clean up.",
+    "interface-preferences.ts falls back to defaultPrefs.bindings[id] when stored binding strings are invalid or conflicting (preserving explicit empty-string unbinds) and canonicalizes named-key casing in chord().",
+    "stream.ts filters empty delta events in pullMindEvents.",
+    "chat-share-client.ts and live-turn.ts guard JSON parsing and null/non-object payloads cleanly without raw SyntaxError/TypeError crashes.",
+    "use-composer-draft.ts and use-mind-workspace.ts catch storage access errors so clearAccountDrafts always clears in-memory drafts and cross-tab storage listeners never throw uncaught.",
+    "relay.ts separates JSON.stringify/encoding from controller.enqueue() try/catch so only disconnect/ERR_INVALID_STATE errors are swallowed while serialization throws propagate cleanly."
+  ],
+  "implementation": {
+    "summary": "Pass 1 + Pass 2 combined: hardened SSE/streaming cancellation, EOF multi-frame flush, null/primitive JSON frame handling, bounded Ollama body reads, Ollama httpStatus preservation, disconnect-safe stream enqueue/close/error, invalid stored shortcut recovery, named-key chord canonicalization, empty-delta filtering, safe share-client/live-turn JSON guards, and resilient sessionStorage/localStorage error handling across 11 Chat runtime helper files.",
+    "files": [
+      "src/lib/mind/ai-provider-stream.ts",
+      "src/lib/mind/chat-share-client.ts",
+      "src/lib/mind/interface-preferences.ts",
+      "src/lib/mind/live-turn.ts",
+      "src/lib/mind/provider-call.ts",
+      "src/lib/mind/provider-response.ts",
+      "src/lib/mind/relay.ts",
+      "src/lib/mind/stream.ts",
+      "src/lib/mind/turn-recovery.ts",
+      "src/lib/mind/use-composer-draft.ts",
+      "src/lib/mind/use-mind-workspace.ts"
+    ]
+  },
+  "verification": [
+    "node --test scripts/apex-guard.test.mjs (15/15 passed)",
+    "node --test scripts/mind-endpoints.test.mjs (1/1 passed)",
+    "node scripts/apex-guard.mjs --staged (passed covering all 11 changed files)",
+    "git apply --check and git apply --reverse --check verified cleanly against main @ a2e7d286b3c3"
+  ],
+  "risks": "TypeScript unit tests (*.test.ts and typescript-dependent scripts/*.test.mjs) could not run in this sandbox because node_modules is not installed and runtime is Node v18.20.4 (no --experimental-strip-types). Full TypeScript test suite and tsc --noEmit should be run in CI or a Node 20+/installed environment after applying the patch."
+}

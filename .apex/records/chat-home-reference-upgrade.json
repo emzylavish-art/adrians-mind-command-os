@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "objective": "Round 13 chat upgrade directly on top of exact base 12f0f1b guided by diagnostics.md: remove all dead #root selector prefixes, restore >= 450px desktop / >= 317px 320px transcript with position:relative, right-align purple user bubbles overriding workspace-navigation.css:38 with high-contrast Edit pill, keep single bordered horizontal desktop composer toolbar row with Send/Mic/Speak visible, preserve ModalOverlay Dialog.Portal in composer-queue.tsx with reduced-motion visibility, preserve Round 12 desktop home centering verbatim, and add resolve.dedupe for react/react-dom in vite.config.ts.",
+  "constraints": "Keep all navigation. No new imports or runtime dependencies in command-app.tsx. Do not modify src/lib/mind/workspace.ts, modal-overlay.ts, or workflows. Do not weaken or change existing tests. No new dependencies, external URLs, secrets, pushes, or deployments.",
+  "sourceOfTruth": "Attached base 12f0f1b files, repo vite.config.ts, and diagnostics.md Chrome measurements.",
+  "scope": "Round 13 changes: vite.config.ts, src/components/mind/chat-pane.tsx, src/components/mind/composer-queue.css, src/components/mind/composer-queue.tsx, src/components/mind/visual-system.css, src/components/mind/workspace-layout.css.",
+  "acceptanceCriteria": [
+    "0 added CSS selector lines contain #root (div#mind-workspace is a direct child of body).",
+    "#mind-workspace #chat-thread .transcript-pane has position: relative !important and meets >= 450px at 1440x900 and 1440x777, >= 317px at 320px, and >= 348.6px at 390px.",
+    "#mind-workspace #chat-thread .chat-reading-column > article.turn.turn-user right-aligns the purple bubble (overriding workspace-navigation.css:38) with high-contrast Edit pill (#f8fafc dark / #1e1b4b daylight).",
+    "Desktop conversation composer preserves single bordered horizontal .composer-toolbar row with Browser, Screenshot, More, Queue, count, Mic, Speak, and Send visible (0 display:contents flattening rules); Search or jump >= 40px and universal >= 40x40px action targets.",
+    "Mobile @media (max-width: 430px) rules in workspace-layout.css match without #root, keeping single-line 40px icon-only header and wrapping controls.",
+    "ModalOverlay (Radix Dialog.Portal) is preserved in composer-queue.tsx and modal-overlay.ts so the Queue dialog renders directly under document.body at z-index 1000 with explicit reduced-motion visibility/opacity/pointer-events.",
+    "Round 12 desktop home centering CSS preserved verbatim in visual-system.css (no #root, centered logo/greeting/brain at x=856 in both motion modes).",
+    "vite.config.ts adds resolve.dedupe: ['react', 'react-dom'] to prevent Vite dev cold-start duplicate React module instantiation behind the CommandApp:796 invalid hook call crash."
+  ],
+  "implementation": {
+    "summary": "Removed dead body #root prefixes across workspace-layout.css (16 lines) and appended zero-#root Round 13 rules in visual-system.css (Round 12 centering verbatim, position:relative + transcript height floors, flex .chat-reading-column, higher-specificity right-aligned .turn-user purple bubble + Edit pill, bordered horizontal desktop .composer-toolbar row, >=40px Search or jump, universal >=40x40px targets, mobile stacked header, landscape 844x390 hero). Preserved ModalOverlay Dialog.Portal in composer-queue.tsx while adding populated N queued pill; updated composer-queue.css for portaled z-index 1000 modal + explicit reduced-motion visibility; added 3 minimal class hooks in chat-pane.tsx; added resolve.dedupe: ['react', 'react-dom'] in vite.config.ts.",
+    "files": [
+      "vite.config.ts",
+      "src/components/mind/chat-pane.tsx",
+      "src/components/mind/composer-queue.css",
+      "src/components/mind/composer-queue.tsx",
+      "src/components/mind/visual-system.css",
+      "src/components/mind/workspace-layout.css"
+    ]
+  },
+  "verification": [
+    "0 added #root selector lines verified across entire unified diff.",
+    "0 HTML entities, 0 markdown code fences, 0 binary diff markers, trailing newline on patch and all 7 changed files.",
+    "0 display:contents rules added in desktop conversation composer CSS; ModalOverlay portal preserved in composer-queue.tsx.",
+    "Detached git apply --check, git apply, and git apply -R --check verified against exact base 12f0f1b files + repo vite.config.ts.",
+    "ts.transpileModule (strict: true) verified with 0 diagnostics on chat-pane.tsx and composer-queue.tsx.",
+    "apex-guard.mjs --staged verified all 6 engineering files covered; runnable Node tests executed; live Chromium/Playwright renders, full cross-file tsc --noEmit, and npm run build unavailable in this sandbox."
+  ],
+  "risks": "Live Chromium/Playwright renders (1440x900, 1440x777, 320, 360, 390x844, 844x390, normal + reduced motion) and cold-start Vite dev server Queue click must be verified locally/in CI after applying this patch."
+}

@@ -14,7 +14,8 @@
   --mind-drawer-radius: 0 22px 22px 0;
   --mind-drawer-shadow: 18px 0 48px rgb(0 0 0 / 38%);
 }
-html[data-theme="light"] {
+html[data-theme="light"],
+html[data-adrian-theme="daylight"] {
   --mind-drawer-background: #f7f7f8;
   --mind-drawer-foreground: #18181b;
 }
@@ -57,12 +58,12 @@ html[data-theme="light"] {
 .transcript-pane[data-following="true"] { overflow-anchor: none; }
 
 @media (max-width: 480px) {
-  #mind-workspace[data-view="chat"] .topbar {
+  #mind-workspace:is([data-view="chat"], [data-view="command"]) .topbar {
     gap: 4px !important;
     padding-inline: 8px !important;
   }
 
-  #mind-workspace[data-view="chat"] .topbar [data-testid="header-controls"] {
+  #mind-workspace:is([data-view="chat"], [data-view="command"]) .topbar [data-testid="header-controls"] {
     gap: 4px !important;
   }
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { isSafeImageSrc, sanitizeMediaLabel, type ImageAttachment } from "@/lib/mind/media";
 
 export function AttachmentChips({
@@ -11,11 +11,18 @@ export function AttachmentChips({
   onEditImagine?: (image: ImageAttachment, index: number) => void;
 }) {
   const [preview, setPreview] = useState<ImageAttachment | null>(null);
+  const previewTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  function closePreview() {
+    setPreview(null);
+    previewTriggerRef.current?.focus();
+    previewTriggerRef.current = null;
+  }
 
   useEffect(() => {
     if (!preview) return;
     function closeOnEscape(event: KeyboardEvent) {
-      if (event.key === "Escape") setPreview(null);
+      if (event.key === "Escape") closePreview();
     }
     document.addEventListener("keydown", closeOnEscape);
     return () => document.removeEventListener("keydown", closeOnEscape);
@@ -27,13 +34,13 @@ export function AttachmentChips({
     <>
       <ul className="mt-2 flex flex-wrap gap-2" aria-label="Attached images">
         {images.map((image, index) => (
-          <li key={String(image.name ?? "image") + "-" + index} className="relative inline-flex items-center gap-2 rounded-panel border border-line bg-bg p-1 pr-2 text-xs">
+          <li key={String(image.name ?? "image") + "-" + index} className="relative inline-flex max-w-full flex-wrap items-center gap-2 rounded-panel border border-line bg-bg p-1 pr-2 text-xs">
             <button
               type="button"
               className="block overflow-hidden rounded-panel disabled:cursor-not-allowed disabled:opacity-50"
               aria-label={image.name ? "Preview attached " + sanitizeMediaLabel(image.name) : "Preview attached image " + (index + 1)}
               disabled={!isSafeImageSrc(image.dataUrl)}
-              onClick={() => setPreview(image)}
+              onClick={(event) => { previewTriggerRef.current = event.currentTarget; setPreview(image); }}
             >
               {isSafeImageSrc(image.dataUrl) ? (
                 <img src={image.dataUrl} alt={sanitizeMediaLabel(image.name) || "Attachment " + (index + 1)} className="size-12 object-cover" />
@@ -70,14 +77,14 @@ export function AttachmentChips({
           aria-label={"Image preview: " + (sanitizeMediaLabel(preview.name) || "attached image")}
           className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 p-4"
         >
-          <div className="flex max-h-[90vh] max-w-[90vw] flex-col gap-3 rounded-panel border border-line bg-surface p-3 shadow-2xl">
+          <div className="flex max-h-[90dvh] max-w-[90vw] flex-col gap-3 rounded-panel border border-line bg-surface p-3 shadow-2xl">
             <div className="flex items-center justify-between gap-4">
               <p className="truncate text-sm text-muted">{sanitizeMediaLabel(preview.name) || "Image preview"}</p>
               <button
                 type="button"
                 autoFocus
                 className="min-h-11 rounded-panel border border-line px-4 text-sm"
-                onClick={() => setPreview(null)}
+                onClick={closePreview}
                 aria-label="Close image preview"
               >
                 Close
@@ -86,7 +93,7 @@ export function AttachmentChips({
             <img
               src={preview.dataUrl}
               alt={sanitizeMediaLabel(preview.name) || "Attached image"}
-              className="max-h-[70vh] max-w-[85vw] object-contain"
+              className="max-h-[70dvh] max-w-[85vw] object-contain"
             />
           </div>
         </div>

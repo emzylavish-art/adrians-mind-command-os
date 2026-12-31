@@ -5,10 +5,12 @@ function ownerPrefix(owner: string) { return "amcos.draft.v1.[" + JSON.stringify
 
 export function clearAccountDrafts(owner: string) {
   const prefix = ownerPrefix(owner);
-  for (let index = sessionStorage.length - 1; index >= 0; index--) {
-    const key = sessionStorage.key(index);
-    if (key?.startsWith(prefix)) sessionStorage.removeItem(key);
-  }
+  try {
+    for (let index = sessionStorage.length - 1; index >= 0; index--) {
+      const key = sessionStorage.key(index);
+      if (key?.startsWith(prefix)) sessionStorage.removeItem(key);
+    }
+  } catch { /* A disabled storage area still clears in-memory drafts. */ }
   window.dispatchEvent(new CustomEvent(clearEvent, { detail: prefix }));
 }
 

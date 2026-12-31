@@ -47,7 +47,7 @@ export function VoiceModeButton(props: { onClick: () => void; pressed?: boolean;
       type="button"
       className={
         props.compact
-          ? `focus-ring grid size-9 place-items-center rounded-full ${props.pressed ? "bg-accent text-accent-ink" : "text-muted"}`
+          ? `focus-ring grid size-11 place-items-center rounded-full ${props.pressed ? "bg-accent text-accent-ink" : "text-muted"}`
           : `inline-flex min-h-11 items-center gap-2 rounded-panel border border-line px-3 text-sm ${props.pressed ? "bg-accent text-accent-ink" : "text-muted"}`
       }
       onClick={props.onClick}
@@ -56,7 +56,7 @@ export function VoiceModeButton(props: { onClick: () => void; pressed?: boolean;
       data-testid="open-voice-mode"
       title="Realtime voice session. Not browser dictation."
     >
-      <Mic className="size-4" />
+      <Mic className="size-4" aria-hidden="true" />
       {props.compact ? <span className="sr-only">Voice mode</span> : "Voice mode"}
     </button>
   );

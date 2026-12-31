@@ -727,7 +727,7 @@ html[data-theme="light"] .provider-identity {
   --home-width: min(100%, 52rem);
   gap: clamp(12px, 2vw, 22px) !important;
   padding-block-start: clamp(20px, 5vh, 52px) !important;
-  background: radial-gradient(ellipse at 52% 0%, color-mix(in srgb, var(--mind-accent) 14%, transparent), transparent 65%), var(--mind-canvas) !important;
+  background: transparent !important;
 }
 
 #command-home .masthead,
@@ -763,7 +763,7 @@ html[data-theme="light"] #mind-workspace #command-home .masthead {
 
 #command-home .home-greeting p { margin-block-start: 6px; }
 
-#mind-workspace #command-home > .composer-dock {
+#mind-workspace #command-home:has(.chat-locked-hero) > .composer-dock {
   order: 1 !important;
   width: var(--home-width) !important;
   margin-inline: auto !important;
@@ -774,7 +774,7 @@ html[data-theme="light"] #mind-workspace #command-home .masthead {
   box-shadow: var(--mind-shadow) !important;
 }
 
-#mind-workspace #command-home .composer-dock form {
+#mind-workspace #command-home:has(.chat-locked-hero) .composer-dock form {
   width: 100% !important;
   margin: 0 !important;
   border: 0 !important;
@@ -782,7 +782,7 @@ html[data-theme="light"] #mind-workspace #command-home .masthead {
   box-shadow: none !important;
 }
 
-#mind-workspace #command-home .composer-dock textarea {
+#mind-workspace #command-home:has(.chat-locked-hero) .composer-dock textarea {
   border: 0 !important;
   padding: 8px 9px !important;
   border-radius: 9px !important;
@@ -790,11 +790,11 @@ html[data-theme="light"] #mind-workspace #command-home .masthead {
   box-shadow: none !important;
 }
 
-#mind-workspace #command-home .composer-modes:has([data-testid="mode-chip"]) {
+#mind-workspace #command-home:has(.chat-locked-hero) .composer-modes:has([data-testid="mode-chip"]) {
   display: flex !important;
 }
 
-#mind-workspace #command-home .composer-modes > :not([data-testid="mode-chip"]) {
+#mind-workspace #command-home:has(.chat-locked-hero) .composer-modes > :not([data-testid="mode-chip"]) {
   display: none !important;
 }
 
@@ -844,7 +844,7 @@ html[data-theme="light"] #mind-workspace #command-home .masthead {
   }
 }
 
-#mind-workspace #command-home > .home-guide {
+#mind-workspace #command-home:has(.chat-locked-hero) > .home-guide {
   order: 3;
   width: var(--home-width);
   margin: 0 auto;
@@ -856,24 +856,29 @@ html[data-theme="light"] #mind-workspace #command-home .masthead {
 }
 
 @media (max-width: 430px) {
-  #mind-workspace #command-home > .home-guide .flex.flex-wrap.gap-2 {
+  #mind-workspace #command-home:has(.chat-locked-hero) > .home-guide .flex.flex-wrap.gap-2 {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.5rem;
   }
-  #mind-workspace #command-home > .home-guide .flex.flex-wrap.gap-2 > [data-testid="first-steps-open"] {
+  #mind-workspace #command-home:has(.chat-locked-hero) > .home-guide .flex.flex-wrap.gap-2 > [data-testid="first-steps-open"] {
     grid-column: 1 / -1;
     width: 100%;
   }
 }
 
-#mind-workspace #command-home > .home-guide h2 {
-  font-size: 1.1rem;
+#mind-workspace #command-home:has(.chat-locked-hero) > .home-guide h2,
+#mind-workspace #command-home:has(.chat-locked-hero) > .home-guide .home-guide__title {
+  font-size: 0.875rem !important;
+  line-height: 1.25 !important;
+  letter-spacing: 0 !important;
+  font-weight: 600 !important;
 }
 
-#mind-workspace #command-home > .home-guide [data-testid="first-steps-body"] {
+#mind-workspace #command-home:has(.chat-locked-hero) > .home-guide [data-testid="first-steps-body"] {
   color: var(--mind-muted);
-  font-size: 0.875rem;
+  font-size: 0.8125rem !important;
+  line-height: 1.35 !important;
 }
 
 #mind-workspace #chat-thread form.thread-composer {
@@ -1124,7 +1129,7 @@ html[data-theme="light"] #mind-workspace #command-home .masthead {
 }
 
 #command-home .gpt-starters button { height: auto !important; }
-#mind-workspace #command-home > .home-guide {
+#mind-workspace #command-home:has(.chat-locked-hero) > .home-guide {
   display: block !important;
   flex: none !important;
 }
@@ -1362,13 +1367,16 @@ html[data-theme="light"] .shell .main-stage #new-project-button {
   color: var(--mind-muted) !important;
 }
 html[data-theme="light"] #mind-workspace .main-stage button.bg-accent,
-html[data-theme="light"] #mind-workspace .main-stage a.bg-accent {
+html[data-adrian-theme="daylight"] #mind-workspace .main-stage button.bg-accent,
+html[data-theme="light"] #mind-workspace .main-stage a.bg-accent,
+html[data-adrian-theme="daylight"] #mind-workspace .main-stage a.bg-accent {
   background-color: var(--mind-accent) !important;
   border-color: var(--mind-accent) !important;
   color: #ffffff !important;
   -webkit-text-fill-color: #ffffff !important;
 }
-html[data-theme="light"] #mind-workspace .main-stage button:disabled {
+html[data-theme="light"] #mind-workspace .main-stage button:disabled,
+html[data-adrian-theme="daylight"] #mind-workspace .main-stage button:disabled {
   background-color: var(--mind-raised) !important;
   border-color: var(--mind-border) !important;
   color: var(--mind-muted) !important;
@@ -1406,11 +1414,11 @@ html[data-theme="light"] #mind-workspace .main-stage button:disabled {
   100% { opacity: 1; transform: scaleX(1); }
 }
 
-#mind-workspace[data-view="chat"] .gpt-rail {
+#mind-workspace:is([data-view="chat"], [data-view="command"]) .gpt-rail {
   animation: chat-enter-up 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.18s both;
 }
 
-#mind-workspace[data-view="chat"] .topbar {
+#mind-workspace:is([data-view="chat"], [data-view="command"]) .topbar {
   animation: chat-enter-up 0.34s cubic-bezier(0.22, 1, 0.36, 1) 0.22s both;
 }
 
@@ -1430,57 +1438,57 @@ html[data-theme="light"] #mind-workspace .main-stage button:disabled {
 }
 
 .chat-locked-hero__actions .chat-locked-hero__card:nth-child(1),
-#mind-workspace[data-view="chat"] .gpt-starters > button:nth-child(1) {
+#mind-workspace:is([data-view="chat"], [data-view="command"]) .gpt-starters > button:nth-child(1) {
   animation: chat-enter-up 0.38s cubic-bezier(0.22, 1, 0.36, 1) 520ms both;
 }
 
 .chat-locked-hero__actions .chat-locked-hero__card:nth-child(2),
-#mind-workspace[data-view="chat"] .gpt-starters > button:nth-child(2) {
+#mind-workspace:is([data-view="chat"], [data-view="command"]) .gpt-starters > button:nth-child(2) {
   animation: chat-enter-up 0.38s cubic-bezier(0.22, 1, 0.36, 1) 585ms both;
 }
 
 .chat-locked-hero__actions .chat-locked-hero__card:nth-child(3),
-#mind-workspace[data-view="chat"] .gpt-starters > button:nth-child(3) {
+#mind-workspace:is([data-view="chat"], [data-view="command"]) .gpt-starters > button:nth-child(3) {
   animation: chat-enter-up 0.38s cubic-bezier(0.22, 1, 0.36, 1) 650ms both;
 }
 
 .chat-locked-hero__actions .chat-locked-hero__card:nth-child(4),
-#mind-workspace[data-view="chat"] .gpt-starters > button:nth-child(4) {
+#mind-workspace:is([data-view="chat"], [data-view="command"]) .gpt-starters > button:nth-child(4) {
   animation: chat-enter-up 0.38s cubic-bezier(0.22, 1, 0.36, 1) 715ms both;
 }
 
-#mind-workspace #command-home > .home-guide [data-testid="first-steps-open"] {
+#mind-workspace #command-home:has(.chat-locked-hero) > .home-guide [data-testid="first-steps-open"] {
   transform-origin: left center;
   animation: chat-step-fill 0.42s cubic-bezier(0.22, 1, 0.36, 1) 760ms both;
 }
 
-html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace[data-view="chat"] .main-stage {
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:is([data-view="chat"], [data-view="command"]) .main-stage {
   min-inline-size: 0;
   background:
     radial-gradient(circle 165% at 50% 34%, rgba(34, 211, 238, 0.08), rgba(139, 92, 246, 0.09) 34%, transparent 68%),
     linear-gradient(180deg, #05060a 0%, #070a15 58%, #0b1022 100%);
 }
 
-#mind-workspace[data-view="chat"] .topbar {
+#mind-workspace:is([data-view="chat"], [data-view="command"]) .topbar {
   min-height: 56px;
   padding-top: env(safe-area-inset-top, 0px);
 }
 
 @media (min-width: 431px) {
-  #mind-workspace[data-view="chat"] .topbar {
+  #mind-workspace:is([data-view="chat"], [data-view="command"]) .topbar {
     column-gap: 1rem;
   }
-  #mind-workspace[data-view="chat"] .topbar .surface-breadcrumb {
+  #mind-workspace:is([data-view="chat"], [data-view="command"]) .topbar .surface-breadcrumb {
     margin-inline-end: 0.5rem;
   }
-  #mind-workspace[data-view="chat"] .topbar [data-testid="header-controls"] {
+  #mind-workspace:is([data-view="chat"], [data-view="command"]) .topbar [data-testid="header-controls"] {
     gap: 0.5rem;
     margin-inline-start: auto;
   }
 }
 
-html[data-theme="light"] #mind-workspace[data-view="chat"] .main-stage,
-html[data-adrian-theme="daylight"] #mind-workspace[data-view="chat"] .main-stage {
+html[data-theme="light"] #mind-workspace:is([data-view="chat"], [data-view="command"]) .main-stage,
+html[data-adrian-theme="daylight"] #mind-workspace:is([data-view="chat"], [data-view="command"]) .main-stage {
   min-inline-size: 0;
   background: #f8fafc;
 }
@@ -1544,7 +1552,7 @@ html[data-adrian-theme="daylight"] .chat-locked-hero__brain {
   top: 50%;
   left: 50%;
   z-index: 0;
-  width: min(76vw, 440px);
+  width: min(82vw, 540px);
   aspect-ratio: 1;
   transform: translate(-50%, -56%);
   pointer-events: none;
@@ -1587,17 +1595,40 @@ html[data-adrian-theme="daylight"] .chat-locked-hero__brain {
   isolation: isolate;
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.25rem 0.75rem;
+  gap: 0.25rem;
+  padding: 0.2rem;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(5, 6, 10, 0.54);
+  background: rgba(5, 6, 10, 0.62);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
   color: rgba(244, 246, 255, 0.88);
   font-size: 0.75rem;
   font-weight: 600;
   letter-spacing: 0.02em;
+}
+
+.chat-locked-hero__mode-pill > span {
+  padding: 0.2rem 0.7rem;
+  border-radius: 999px;
+}
+
+.chat-locked-hero__mode-pill-active {
+  background: linear-gradient(135deg, #7c3aed 0%, #6366f1 100%);
+  color: #ffffff;
+  box-shadow: 0 0 16px rgba(124, 58, 237, 0.55);
+}
+
+.chat-locked-hero__subtitle {
+  margin: -0.65rem 0 0;
+  font-size: 0.82rem;
+  color: rgba(203, 213, 225, 0.74);
+  letter-spacing: 0.01em;
+}
+
+html[data-theme="light"] .chat-locked-hero__subtitle,
+html[data-adrian-theme="daylight"] .chat-locked-hero__subtitle {
+  color: rgba(51, 65, 85, 0.78);
 }
 
 html[data-theme="light"] .chat-locked-hero__mode-pill,
@@ -1663,6 +1694,21 @@ html[data-adrian-theme="daylight"] .chat-locked-hero__mode-pill {
   border-radius: 999px;
   background: radial-gradient(circle, #e0f2fe 0%, #22d3ee 45%, transparent 72%);
   box-shadow: 0 0 14px rgba(34, 211, 238, 0.9);
+}
+
+.chat-locked-hero .os-chat-hero-title {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  line-height: 1.2;
+  color: rgba(226, 232, 240, 0.72);
+}
+
+html[data-theme="light"] .chat-locked-hero .os-chat-hero-title,
+html[data-adrian-theme="daylight"] .chat-locked-hero .os-chat-hero-title {
+  color: rgba(15, 23, 42, 0.68);
 }
 
 .chat-locked-hero__greeting {
@@ -1773,8 +1819,22 @@ html[data-adrian-theme="daylight"] .chat-locked-hero__sparkle > img {
   display: none;
 }
 
+html[data-theme="light"] .chat-locked-hero__sparkle::after,
+html[data-adrian-theme="daylight"] .chat-locked-hero__sparkle::after {
+  content: "";
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: radial-gradient(circle, #6366f1 0%, #22d3ee 62%, transparent 100%);
+  box-shadow: 0 0 8px rgba(79, 70, 229, 0.45);
+}
+
 /* Cyan #22D3EE -> Violet #8B5CF6 1px hairline composer & synchronized 6s breathing violet Send halo */
-html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace[data-view="chat"] .composer-dock,
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:is([data-view="chat"], [data-view="command"]) .composer-dock,
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace #command-home:has(.chat-locked-hero) > .composer-dock,
 html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace #chat-thread form.thread-composer {
   border: 1px solid transparent !important;
   background:
@@ -1782,15 +1842,17 @@ html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspa
     linear-gradient(90deg, #22d3ee, #8b5cf6) border-box !important;
 }
 
-html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace[data-view="chat"] .composer-send:not(:disabled),
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:is([data-view="chat"], [data-view="command"]) .composer-send:not(:disabled),
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace #command-home .composer-toolbar .composer-send:not(:disabled),
 html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace #chat-thread .composer-send:not(:disabled) {
   position: relative;
   isolation: isolate;
+  border-color: transparent !important;
   background: #7c3aed !important;
   color: #ffffff !important;
 }
 
-html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace[data-view="chat"] .composer-send:not(:disabled)::after,
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace:is([data-view="chat"], [data-view="command"]) .composer-send:not(:disabled)::after,
 html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace #chat-thread .composer-send:not(:disabled)::after {
   content: "";
   position: absolute;
@@ -1802,34 +1864,56 @@ html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspa
   animation: chat-send-halo-breathe 6s ease-in-out infinite;
 }
 
-#mind-workspace[data-view="chat"] .composer-send:active:not(:disabled) {
+#mind-workspace:is([data-view="chat"], [data-view="command"]) .composer-send:active:not(:disabled) {
   transform: scale(0.97);
 }
 
+@media (max-height: 760px) {
+  .chat-locked-hero {
+    padding-block: 0.85rem 0.7rem;
+    gap: 0.7rem;
+  }
+  .chat-locked-hero__tile {
+    width: 60px;
+    height: 60px;
+    border-radius: 18px;
+  }
+}
+
 @media (max-width: 430px) {
-  #mind-workspace[data-view="chat"] .composer-dock {
+  #mind-workspace:is([data-view="chat"], [data-view="command"]) .composer-dock {
     padding-bottom: max(0.75rem, env(safe-area-inset-bottom, 0px)) !important;
+  }
+  .chat-locked-hero {
+    padding: 0.85rem 0.65rem 0.75rem;
+    gap: 0.65rem;
+  }
+  .chat-locked-hero__tile {
+    width: 58px;
+    height: 58px;
+    border-radius: 17px;
   }
   .chat-locked-hero__actions {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.45rem;
   }
   .chat-locked-hero__card {
     font-size: 0.8rem;
-    padding: 0.55rem 0.5rem;
+    padding: 0.5rem 0.45rem;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #mind-workspace[data-view="chat"] .gpt-rail,
-  #mind-workspace[data-view="chat"] .topbar,
-  #mind-workspace[data-view="chat"] .gpt-starters > button,
-  #mind-workspace #command-home > .home-guide [data-testid="first-steps-open"],
+  #mind-workspace:is([data-view="chat"], [data-view="command"]) .gpt-rail,
+  #mind-workspace:is([data-view="chat"], [data-view="command"]) .topbar,
+  #mind-workspace:is([data-view="chat"], [data-view="command"]) .gpt-starters > button,
+  #mind-workspace #command-home:has(.chat-locked-hero) > .home-guide [data-testid="first-steps-open"],
   .chat-locked-hero__brain,
   .chat-locked-hero__brain-img,
   .chat-locked-hero__tile,
   .chat-locked-hero__tile::after,
   .chat-locked-hero__card,
-  #mind-workspace[data-view="chat"] .composer-send::after,
+  #mind-workspace:is([data-view="chat"], [data-view="command"]) .composer-send::after,
   #mind-workspace #chat-thread .composer-send::after {
     animation: none !important;
     transition: none !important;
@@ -1837,16 +1921,2184 @@ html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspa
   .chat-locked-hero__brain {
     transform: translate(-50%, -56%) !important;
   }
-  #mind-workspace[data-view="chat"] .gpt-rail,
-  #mind-workspace[data-view="chat"] .topbar,
-  #mind-workspace[data-view="chat"] .gpt-starters > button,
-  #mind-workspace #command-home > .home-guide [data-testid="first-steps-open"],
+  #mind-workspace:is([data-view="chat"], [data-view="command"]) .gpt-rail,
+  #mind-workspace:is([data-view="chat"], [data-view="command"]) .topbar,
+  #mind-workspace:is([data-view="chat"], [data-view="command"]) .gpt-starters > button,
+  #mind-workspace #command-home:has(.chat-locked-hero) > .home-guide [data-testid="first-steps-open"],
   .chat-locked-hero__tile,
   .chat-locked-hero__tile::after,
-  .chat-locked-hero__card,
-  #mind-workspace[data-view="chat"] .composer-send::after,
-  #mind-workspace #chat-thread .composer-send::after {
+  .chat-locked-hero__card {
     transform: none !important;
     opacity: 1 !important;
+  }
+  #mind-workspace:is([data-view="chat"], [data-view="command"]) .composer-send::after,
+  #mind-workspace #chat-thread .composer-send::after {
+    transform: none !important;
+    opacity: 0.42 !important;
+  }
+}
+
+/* Header Contexts dropdown & Spaces toggle (frame.jpg parity) */
+.os-contexts-menu {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.os-contexts-trigger {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 2rem;
+  padding: 0 0.65rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(15, 23, 42, 0.56);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  color: rgba(244, 246, 255, 0.9);
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.os-contexts-trigger::-webkit-details-marker {
+  display: none;
+}
+
+.os-contexts-popover {
+  position: absolute;
+  top: calc(100% + 0.4rem);
+  left: 0;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 14rem;
+  max-width: calc(100vw - 2rem);
+  padding: 0.35rem;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(9, 11, 20, 0.92);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.48);
+}
+
+.os-contexts-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: 2.5rem;
+  padding: 0.4rem 0.65rem;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #f4f6ff;
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.os-contexts-item:hover,
+.os-contexts-item:focus-visible {
+  border-color: rgba(139, 92, 246, 0.42);
+  background: rgba(124, 58, 237, 0.16);
+}
+
+.os-contexts-meta {
+  font-size: 0.72rem;
+  color: rgba(148, 163, 184, 0.9);
+  max-width: 7.5rem;
+}
+
+.os-spaces-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.25rem;
+  padding: 0 0.75rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(15, 23, 42, 0.54);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  color: rgba(244, 246, 255, 0.88);
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.os-spaces-toggle[aria-pressed="true"] {
+  border-color: rgba(167, 139, 250, 0.65);
+  background: linear-gradient(135deg, rgba(124, 58, 237, 0.85), rgba(99, 102, 241, 0.78));
+  color: #ffffff;
+  box-shadow: 0 0 18px rgba(124, 58, 237, 0.35);
+}
+
+@media (max-width: 767px) {
+  .os-contexts-trigger,
+  .os-spaces-toggle,
+  .os-contexts-item {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 430px) {
+  .os-spaces-toggle {
+    padding: 0 0.55rem;
+    font-size: 0.72rem;
+  }
+}
+
+html[data-theme="light"] .os-contexts-trigger,
+html[data-adrian-theme="daylight"] .os-contexts-trigger,
+html[data-theme="light"] .os-spaces-toggle,
+html[data-adrian-theme="daylight"] .os-spaces-toggle {
+  border-color: rgba(15, 23, 42, 0.14);
+  background: rgba(255, 255, 255, 0.86);
+  color: #18181b;
+}
+
+html[data-theme="light"] .os-contexts-popover,
+html[data-adrian-theme="daylight"] .os-contexts-popover {
+  border-color: rgba(15, 23, 42, 0.14);
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.14);
+}
+
+html[data-theme="light"] .os-contexts-item,
+html[data-adrian-theme="daylight"] .os-contexts-item {
+  color: #18181b;
+}
+
+html[data-theme="light"] .os-contexts-meta,
+html[data-adrian-theme="daylight"] .os-contexts-meta {
+  color: #475569;
+}
+
+/* Compact "Step X of 4" glass onboarding strip (frame.jpg parity) */
+.home-guide.home-guide--strip {
+  width: 100%;
+  max-width: 760px;
+  margin: 0.5rem auto 0;
+  padding: 0.7rem 0.9rem;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(9, 11, 20, 0.68);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+
+.home-guide__inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  min-width: 0;
+}
+
+.home-guide__progress-block {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 1rem;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.home-guide__meter {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 5.5rem;
+}
+
+.home-guide__step-label {
+  margin: 0;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: rgba(244, 246, 255, 0.9);
+  white-space: nowrap;
+}
+
+.home-guide__bars {
+  display: flex;
+  gap: 0.25rem;
+  width: 5.5rem;
+}
+
+.home-guide__bar {
+  height: 3px;
+  flex: 1;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.28);
+}
+
+.home-guide__bar--active {
+  background: linear-gradient(90deg, #22d3ee 0%, #8b5cf6 100%);
+}
+
+.home-guide__copy {
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.home-guide__title {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #f8fafc;
+}
+
+.home-guide__body {
+  margin: 0.1rem 0 0;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  color: rgba(203, 213, 225, 0.78);
+}
+
+.home-guide__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.home-guide__action-primary {
+  min-height: 2.25rem;
+  padding: 0 0.75rem;
+  border-radius: 999px;
+  border: 1px solid rgba(167, 139, 250, 0.5);
+  background: linear-gradient(135deg, #7c3aed 0%, #6366f1 100%);
+  color: #ffffff;
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.home-guide__action-ghost {
+  min-height: 2.25rem;
+  padding: 0 0.6rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(226, 232, 240, 0.86);
+  font-size: 0.74rem;
+  cursor: pointer;
+}
+
+.home-guide__action-ghost:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (max-width: 767px) {
+  .home-guide__action-primary,
+  .home-guide__action-ghost {
+    min-height: 44px;
+  }
+}
+
+html[data-theme="light"] .home-guide.home-guide--strip,
+html[data-adrian-theme="daylight"] .home-guide.home-guide--strip {
+  border-color: rgba(15, 23, 42, 0.12);
+  background: rgba(255, 255, 255, 0.88);
+}
+
+html[data-theme="light"] .home-guide__step-label,
+html[data-adrian-theme="daylight"] .home-guide__step-label,
+html[data-theme="light"] .home-guide__title,
+html[data-adrian-theme="daylight"] .home-guide__title {
+  color: #0f172a;
+}
+
+html[data-theme="light"] .home-guide__body,
+html[data-adrian-theme="daylight"] .home-guide__body {
+  color: #475569;
+}
+
+html[data-theme="light"] .home-guide__action-ghost,
+html[data-adrian-theme="daylight"] .home-guide__action-ghost {
+  border-color: rgba(15, 23, 42, 0.14);
+  background: rgba(15, 23, 42, 0.04);
+  color: #1e293b;
+}
+
+.home-guide.home-guide--strip .home-guide__inner > div[aria-live="polite"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 1rem;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.home-guide.home-guide--strip .home-guide__inner > div.mt-3 {
+  margin-top: 0;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+/* ==========================================================================
+   Chat home reference upgrade (frame.png / brief.md / plan.md)
+   Scoped to the locked Chat (/) home. Entrance order: sidebar and brain first,
+   then header, toggle, logo, greeting, subtitle, composer, progress strip.
+   All entrances use cubic-bezier(0.22, 1, 0.36, 1). Ambient loops use
+   cubic-bezier(0.45, 0, 0.55, 1). Entrances play on mount only.
+   ========================================================================== */
+
+@keyframes chat-hero-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes chat-hero-rise {
+  from { opacity: 0; transform: translateY(var(--from-y, 10px)); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes chat-hero-scale-in {
+  from { opacity: 0; transform: scale(var(--from-scale, 0.96)); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes chat-hero-slide-in {
+  from { opacity: 0; transform: translateX(-12px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes chat-hero-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+
+@keyframes chat-hero-halo {
+  0%, 100% { opacity: 0.7; }
+  50% { opacity: 1; }
+}
+
+@keyframes chat-hero-twinkle {
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 0.9; }
+}
+
+@keyframes chat-hero-logo-breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.025); }
+}
+
+/* Sidebar leads (desktop rail only; the mobile drawer keeps its own behavior) */
+@media (min-width: 768px) {
+  #mind-workspace:is([data-view="chat"], [data-view="command"]) .gpt-rail {
+    animation: chat-hero-slide-in 420ms cubic-bezier(0.22, 1, 0.36, 1) 0ms backwards;
+  }
+}
+
+/* Header fades only, no transform */
+#mind-workspace:is([data-view="chat"], [data-view="command"]) .topbar {
+  animation: chat-hero-fade 360ms cubic-bezier(0.22, 1, 0.36, 1) 80ms backwards;
+}
+
+/* Glows (z 0) */
+.chat-hero-glow {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 38% 36% at 50% 46%, rgba(59, 130, 246, 0.28), transparent 70%),
+    radial-gradient(ellipse 28% 28% at 66% 32%, rgba(109, 74, 255, 0.16), transparent 70%),
+    radial-gradient(ellipse 26% 26% at 32% 68%, rgba(45, 212, 191, 0.08), transparent 70%);
+  -webkit-mask-image: radial-gradient(ellipse 46% 44% at 50% 50%, #000 35%, transparent 100%);
+  mask-image: radial-gradient(ellipse 46% 44% at 50% 50%, #000 35%, transparent 100%);
+  animation: chat-hero-fade 1200ms cubic-bezier(0.22, 1, 0.36, 1) 0ms backwards;
+}
+
+/* Brain entrance wrapper and ambient float wrapper (separate elements) */
+.chat-hero-brain__enter {
+  width: 100%;
+  height: 100%;
+  animation: chat-hero-scale-in 900ms cubic-bezier(0.22, 1, 0.36, 1) 0ms backwards;
+  --from-scale: 0.96;
+}
+
+.chat-hero-brain__float {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  animation: chat-hero-float 9s cubic-bezier(0.45, 0, 0.55, 1) 0.9s infinite;
+}
+
+/* Halo (z 1) sits behind the artwork */
+.chat-hero-halo {
+  position: absolute;
+  inset: -12%;
+  z-index: 1;
+  border-radius: 999px;
+  pointer-events: none;
+  background: radial-gradient(circle, rgba(59, 130, 246, 0.28), transparent 70%);
+  animation: chat-hero-halo 7s cubic-bezier(0.45, 0, 0.55, 1) 0.9s infinite;
+}
+
+/* Brain artwork (z 2) gets the blue drop-shadow from plan.md */
+.chat-locked-hero__brain-img,
+.chat-locked-hero__brain-fallback {
+  position: relative;
+  z-index: 2;
+}
+
+.chat-locked-hero__brain-img {
+  filter: drop-shadow(0 0 24px rgba(59, 130, 246, 0.45));
+}
+
+/* Particles (z 3): fixed positions, 16 twinkle, mobile shows 28 */
+.chat-hero-particles {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  animation: chat-hero-fade 800ms cubic-bezier(0.22, 1, 0.36, 1) 300ms backwards;
+}
+
+.chat-hero-particle {
+  fill: rgba(147, 197, 253, 0.85);
+  opacity: 0.5;
+}
+
+.chat-hero-particle:nth-child(3n) {
+  fill: rgba(196, 181, 253, 0.85);
+}
+
+.chat-hero-particle--twinkle {
+  animation-name: chat-hero-twinkle;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+}
+
+/* Header, toggle, logo (z 4) */
+.chat-hero-fade-header {
+  animation: chat-hero-fade 360ms cubic-bezier(0.22, 1, 0.36, 1) 80ms backwards;
+}
+
+.chat-hero-toggle,
+#mind-workspace:has(#command-home .chat-locked-hero) nav.workspace-mode-strip > div {
+  animation: chat-hero-rise 500ms cubic-bezier(0.22, 1, 0.36, 1) 500ms backwards;
+  --from-y: 8px;
+}
+
+.chat-hero-logo {
+  animation: chat-hero-scale-in 420ms cubic-bezier(0.22, 1, 0.36, 1) 620ms backwards;
+  --from-scale: 0.9;
+}
+
+.chat-locked-hero__tile {
+  animation: chat-hero-logo-breathe 6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.chat-hero-greeting .chat-locked-hero__greeting {
+  animation: chat-hero-rise 420ms cubic-bezier(0.22, 1, 0.36, 1) 700ms backwards;
+  --from-y: 10px;
+}
+
+.chat-hero-greeting .chat-locked-hero__subtitle {
+  animation: chat-hero-rise 420ms cubic-bezier(0.22, 1, 0.36, 1) 780ms backwards;
+  --from-y: 8px;
+}
+
+/* Composer (z 5) and progress strip: entrance on mount only */
+#mind-workspace #command-home:has(.chat-locked-hero) > .composer-dock {
+  animation: chat-hero-rise 460ms cubic-bezier(0.22, 1, 0.36, 1) 880ms backwards;
+  --from-y: 14px;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) > .composer-dock:focus-within {
+  animation: none;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) > .home-guide {
+  animation: chat-hero-rise 420ms cubic-bezier(0.22, 1, 0.36, 1) 1000ms backwards;
+  --from-y: 10px;
+}
+
+/* Daylight: dim the decorative glows and particles */
+html[data-theme="light"] .chat-hero-glow,
+html[data-adrian-theme="daylight"] .chat-hero-glow {
+  opacity: 0.35;
+}
+
+html[data-theme="light"] .chat-hero-particle,
+html[data-adrian-theme="daylight"] .chat-hero-particle {
+  fill: rgba(79, 70, 229, 0.5);
+}
+
+/* Small screens: 18 particles, not 28 */
+@media (max-width: 430px) {
+  .chat-hero-particle:nth-child(n + 19) {
+    display: none;
+  }
+}
+
+/* Reduced motion: everything visible immediately, no looping hero motion */
+@media (prefers-reduced-motion: reduce) {
+  .chat-hero-glow,
+  .chat-hero-brain__enter,
+  .chat-hero-brain__float,
+  .chat-hero-halo,
+  .chat-hero-particles,
+  .chat-hero-particle--twinkle,
+  .chat-hero-fade-header,
+  .chat-hero-toggle,
+  #mind-workspace:has(#command-home .chat-locked-hero) nav.workspace-mode-strip > div,
+  .chat-hero-logo,
+  .chat-locked-hero__tile,
+  .chat-hero-greeting .chat-locked-hero__greeting,
+  .chat-hero-greeting .chat-locked-hero__subtitle,
+  #mind-workspace #command-home:has(.chat-locked-hero) > .composer-dock,
+  #mind-workspace #command-home:has(.chat-locked-hero) > .home-guide,
+  #mind-workspace:is([data-view="chat"], [data-view="command"]) .gpt-rail,
+  #mind-workspace:is([data-view="chat"], [data-view="command"]) .topbar {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+  .chat-hero-particle--twinkle {
+    opacity: 0.6;
+  }
+}
+
+
+/* ==========================================================================
+   Round 2 + 3: first viewport at 1440x777 (toggle, hero, composer, strip).
+   Every home-only rule is scoped to the empty Chat (/) home.
+   ========================================================================== */
+
+/* Use the parent's remaining flex space rather than assuming a 56px header. */
+#mind-workspace:is([data-view="chat"], [data-view="command"]) .main-stage:has(#command-home .chat-locked-hero) {
+  display: flex !important;
+  flex-direction: column !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+}
+#mind-workspace .main-stage > .min-h-0.flex-1:has(#command-home .chat-locked-hero) {
+  display: flex !important;
+  flex-direction: column !important;
+  height: 100% !important;
+  min-height: 0 !important;
+}
+#mind-workspace #command-home:has(.chat-locked-hero) {
+  box-sizing: border-box !important;
+  align-items: center;
+  flex: 1 1 auto !important;
+  height: auto !important;
+  min-height: 0 !important;
+  gap: 0 !important;
+  padding: 8px 16px 12px !important;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+#command-home:has(.chat-locked-hero) > .masthead {
+  flex: 1 1 auto !important;
+  align-items: stretch !important;
+  min-height: 0;
+  width: 100%;
+}
+
+#command-home:has(.chat-locked-hero) > .masthead > div,
+#command-home:has(.chat-locked-hero) > .masthead > div > div {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+}
+
+/* Open hero: wider than 680px, unclipped so glows and brain fade out softly */
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero {
+  --brain-size: min(88vw, 620px, calc(62vh + 40px));
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 300px;
+  width: min(100%, 960px);
+  max-width: none !important;
+  justify-content: flex-end;
+  gap: 14px;
+  padding: 8px 12px;
+  border: 0 !important;
+  border-radius: 0 !important;
+  overflow: visible !important;
+  background: radial-gradient(ellipse 46% 42% at 50% 50%, rgb(59 91 255 / 0.14), transparent 72%) !important;
+  box-shadow: none !important;
+}
+
+#command-home:has(.chat-locked-hero) .chat-locked-hero > .relative {
+  gap: 6px;
+  margin-top: 0 !important;
+  padding-bottom: 4px;
+}
+
+/* Quick OS links stay keyboard- and screen-reader-reachable without covering the brain */
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__actions {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  clip-path: inset(50%) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__actions:focus-within {
+  position: relative !important;
+  width: min(100%, 46rem) !important;
+  height: auto !important;
+  margin: 0 !important;
+  overflow: visible !important;
+  clip-path: none !important;
+  white-space: normal !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero::before,
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero::after,
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__backdrop,
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__backdrop-fallback {
+  content: none !important;
+  display: none !important;
+}
+
+html[data-theme="light"] #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero,
+html[data-adrian-theme="daylight"] #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero {
+  background: none !important;
+}
+
+@media (max-height: 700px) {
+  #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero {
+    min-height: 240px;
+  }
+}
+
+@media (max-width: 430px) {
+  #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero {
+    min-height: 280px;
+  }
+}
+
+/* Brain: up to 620px on desktop, top anchored inside the hero with a soft elliptical fade */
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__brain {
+  width: var(--brain-size);
+  height: auto;
+  aspect-ratio: 1;
+  top: 0;
+  transform: translate(-50%, 0);
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__brain-art {
+  filter: grayscale(1) sepia(1) hue-rotate(180deg) saturate(3) brightness(0.8) drop-shadow(0 0 30px rgba(59, 130, 246, 0.45));
+  mix-blend-mode: screen;
+  -webkit-mask-image: radial-gradient(ellipse 50% 40% at 50% 50%, #000 58%, transparent 100%);
+  mask-image: radial-gradient(ellipse 50% 40% at 50% 50%, #000 58%, transparent 100%);
+}
+
+html[data-theme="light"] #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__brain-art,
+html[data-adrian-theme="daylight"] #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__brain-art {
+  filter: saturate(0.7) brightness(1.05) drop-shadow(0 0 16px rgba(59, 130, 246, 0.25));
+  mix-blend-mode: normal;
+}
+
+html[data-theme="light"] #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__brain,
+html[data-adrian-theme="daylight"] #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__brain {
+  opacity: 0.35 !important;
+}
+
+/* Logo: 96px tile centered over the brain, greeting 36px/700 on desktop */
+@media (min-width: 431px) {
+  #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__tile {
+    width: 96px !important;
+    height: 96px !important;
+  }
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__header {
+  position: relative !important;
+  top: auto !important;
+  left: auto !important;
+  transform: none !important;
+  z-index: 4;
+  flex: 0 0 auto;
+  width: auto;
+  margin: 0;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero > .relative {
+  position: relative;
+  z-index: 3;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .masthead .chat-locked-hero__greeting {
+  font-size: 36px !important;
+  font-weight: 700 !important;
+  line-height: 1.2;
+  text-shadow: 0 2px 12px #050714;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__subtitle {
+  font-size: 15px;
+  text-shadow: 0 2px 12px #050714;
+}
+
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__subtitle {
+  color: rgb(226 232 255 / 0.9);
+}
+
+/* Single dark glass composer panel: no cyan/purple fill and no nested border */
+#mind-workspace #command-home:has(.chat-locked-hero) > .composer-dock,
+html:not([data-theme="light"]):not([data-adrian-theme="daylight"]) #mind-workspace #command-home:has(.chat-locked-hero) > .composer-dock {
+  order: 2 !important;
+  flex: 0 0 auto !important;
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 6px 8px !important;
+  width: min(780px, 100%) !important;
+  max-width: min(780px, 100%) !important;
+  padding: 8px 10px !important;
+  margin: 0 auto !important;
+  border: 1px solid var(--workspace-line) !important;
+  border-radius: 16px !important;
+  background: var(--mind-elevated) !important;
+  background-image: none !important;
+  background-blend-mode: normal !important;
+  box-shadow: var(--mind-shadow) !important;
+  z-index: 2;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) > .composer-dock::after {
+  content: none;
+  display: none !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) > .composer-dock form[data-mind-chat-composer] {
+  display: contents !important;
+  width: 100% !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: none !important;
+  box-shadow: none !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .composer-dock [data-testid="browser-activity"] {
+  order: 1;
+  display: flex !important;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 0;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: none !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .composer-dock [data-testid="browser-activity"] > div {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  justify-content: flex-start !important;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none !important;
+  background-image: none !important;
+  box-shadow: none;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .composer-dock [data-testid="browser-activity"] button {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  width: auto !important;
+  min-height: 40px !important;
+  height: 40px !important;
+  padding: 0 12px !important;
+  border: 1px solid var(--workspace-line) !important;
+  border-radius: 999px !important;
+  background: var(--workspace-row) !important;
+  background-image: none !important;
+  color: var(--mind-copy) !important;
+  font-size: 0.8125rem !important;
+  line-height: 1.2 !important;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: visible !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .composer-dock .composer-modes {
+  order: 2;
+  display: flex !important;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .composer-dock .composer-modes > :not([data-testid="mode-chip"]) {
+  display: inline-flex !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .composer-dock .composer-modes button {
+  min-width: 0;
+  width: auto !important;
+  min-height: 40px !important;
+  height: 40px !important;
+  padding: 0 12px !important;
+  border-radius: 999px !important;
+  border: 1px solid var(--workspace-line) !important;
+  background: var(--workspace-row) !important;
+  color: var(--mind-copy) !important;
+  font-size: 0.8125rem !important;
+  line-height: 1.2 !important;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: visible !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .composer-dock .composer-modes :is(button.bg-accent, button.tile-active, button[aria-pressed="true"], [data-testid="mode-chip"]) {
+  border-color: var(--workspace-primary) !important;
+  background: var(--workspace-primary) !important;
+  color: var(--workspace-primary-ink) !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .composer-dock :is(.composer-send, .composer-pause, [data-testid="composer-pause"]) {
+  order: 3 !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 44px !important;
+  min-width: 44px !important;
+  height: 44px !important;
+  min-height: 44px !important;
+  margin: 0 0 0 auto !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 999px !important;
+  background: #7c3aed !important;
+  color: #ffffff !important;
+  opacity: 1 !important;
+  box-shadow: 0 0 18px rgb(124 58 237 / 0.45) !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .composer-dock :is(.composer-send, .composer-pause, [data-testid="composer-pause"]):disabled {
+  background: #7c3aed !important;
+  color: #ffffff !important;
+  opacity: 0.88 !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .composer-dock textarea {
+  order: 4;
+  flex: 1 1 180px !important;
+  width: auto !important;
+  min-width: 120px !important;
+  min-height: 44px !important;
+  height: 44px !important;
+  margin: 0 !important;
+  padding: 8px 10px !important;
+  border: 0 !important;
+  border-radius: 10px !important;
+  background: var(--workspace-row) !important;
+  box-shadow: none !important;
+  color: var(--mind-copy) !important;
+  resize: none;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .composer-dock .composer-toolbar {
+  display: contents !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .composer-dock .composer-toolbar > :not(.composer-send):not(.composer-pause):not([data-testid="composer-pause"]) {
+  order: 5;
+  flex: 0 0 auto;
+  margin: 0 !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .composer-dock .composer-toolbar > button:not(.composer-send):not(.composer-pause):not([data-testid="composer-pause"]):not([aria-label="Open desktop dictation companion"]) {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px !important;
+  min-height: 40px !important;
+  padding: 0 8px !important;
+  border-radius: 999px !important;
+  border: 1px solid var(--workspace-line) !important;
+  background: var(--workspace-row) !important;
+  color: var(--mind-copy) !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .composer-dock .composer-toolbar > .gpt-voice[aria-pressed="true"] {
+  border-color: var(--workspace-primary) !important;
+  background: var(--workspace-primary) !important;
+  color: var(--workspace-primary-ink) !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .composer-dock .composer-more > summary {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px !important;
+  padding: 0 10px !important;
+  border-radius: 999px !important;
+  border: 1px solid var(--workspace-line) !important;
+  background: var(--workspace-row) !important;
+  color: var(--mind-copy) !important;
+  font-size: 0.8rem !important;
+}
+
+/* Compact single-row progress strip following the real two-child markup */
+#mind-workspace #command-home:has(.chat-locked-hero) > .home-guide,
+#mind-workspace #command-home:has(.chat-locked-hero) > .home-guide.home-guide--strip {
+  order: 3 !important;
+  flex: 0 0 auto !important;
+  display: block !important;
+  box-sizing: border-box !important;
+  width: min(780px, 100%) !important;
+  max-width: min(780px, 100%) !important;
+  height: 68px !important;
+  padding: 8px 12px !important;
+  margin: 8px auto 0 !important;
+  overflow: hidden;
+  border: 1px solid var(--workspace-line) !important;
+  border-radius: 14px !important;
+  background: var(--workspace-row) !important;
+  box-shadow: none !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) > .home-guide .home-guide__inner {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  gap: 10px !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) > .home-guide .home-guide__inner > .home-guide__progress-block,
+#mind-workspace #command-home:has(.chat-locked-hero) > .home-guide .home-guide__inner > div[aria-live="polite"] {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  gap: 10px !important;
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) > .home-guide .home-guide__meter {
+  flex: 0 0 auto;
+  gap: 4px;
+  min-width: 5.5rem;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) > .home-guide .home-guide__copy {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) > .home-guide .home-guide__title,
+#mind-workspace #command-home:has(.chat-locked-hero) > .home-guide .home-guide__body {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) > .home-guide .home-guide__inner > div.mt-3 {
+  display: flex !important;
+  flex: 0 0 auto !important;
+  flex-wrap: nowrap !important;
+  margin-top: 0 !important;
+  align-items: center !important;
+  gap: 6px !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) > .home-guide .home-guide__inner > div.mt-3 button {
+  min-height: 40px !important;
+  white-space: nowrap;
+}
+
+/* Starter cards stay reachable after the strip / below the first fold */
+#mind-workspace #command-home:has(.chat-locked-hero) > .gpt-starters {
+  order: 4 !important;
+  flex: 0 0 auto;
+  margin: 8px auto 0 !important;
+}
+
+@media (max-width: 430px) {
+  #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero {
+    --brain-size: min(92vw, 420px);
+  }
+}
+
+@media (max-width: 640px) {
+  #mind-workspace #command-home:has(.chat-locked-hero) > .home-guide {
+    height: auto !important;
+  }
+  #mind-workspace #command-home:has(.chat-locked-hero) > .home-guide .home-guide__inner,
+  #mind-workspace #command-home:has(.chat-locked-hero) > .home-guide .home-guide__inner > .home-guide__progress-block,
+  #mind-workspace #command-home:has(.chat-locked-hero) > .home-guide .home-guide__inner > div[aria-live="polite"],
+  #mind-workspace #command-home:has(.chat-locked-hero) > .home-guide .home-guide__inner > div.mt-3 {
+    flex-wrap: wrap !important;
+  }
+  #mind-workspace #command-home:has(.chat-locked-hero) > .home-guide .home-guide__title,
+  #mind-workspace #command-home:has(.chat-locked-hero) > .home-guide .home-guide__body {
+    white-space: normal;
+  }
+  #mind-workspace #command-home:has(.chat-locked-hero) .composer-dock .composer-modes {
+    flex-wrap: wrap !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #mind-workspace #command-home:has(.chat-locked-hero) > .composer-dock,
+  #mind-workspace #command-home:has(.chat-locked-hero) > .home-guide,
+  #mind-workspace:has(#command-home .chat-locked-hero) nav.workspace-mode-strip > div {
+    animation: none !important;
+  }
+  #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__brain {
+    transform: translate(-50%, 0) !important;
+  }
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-hero-greeting .chat-locked-hero__subtitle {
+  color: #f1f5ff !important;
+  text-shadow: 0 1px 3px #050714, 0 2px 14px #050714, 0 0 24px #050714;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-hero-greeting > p.text-muted {
+  color: #e2e8f0 !important;
+  opacity: 1 !important;
+  text-shadow: 0 1px 3px #050714, 0 2px 12px #050714;
+}
+
+html[data-theme="light"] #mind-workspace #command-home:has(.chat-locked-hero) .chat-hero-greeting .chat-locked-hero__subtitle,
+html[data-adrian-theme="daylight"] #mind-workspace #command-home:has(.chat-locked-hero) .chat-hero-greeting .chat-locked-hero__subtitle,
+html[data-theme="light"] #mind-workspace #command-home:has(.chat-locked-hero) .chat-hero-greeting > p.text-muted,
+html[data-adrian-theme="daylight"] #mind-workspace #command-home:has(.chat-locked-hero) .chat-hero-greeting > p.text-muted {
+  color: #1e293b !important;
+  text-shadow: 0 1px 8px rgb(248 250 252 / 0.95), 0 0 4px rgb(248 250 252 / 0.9);
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__sparkle {
+  background: none !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__sparkle > img,
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__sparkle-fallback {
+  display: none !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__sparkle::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: radial-gradient(circle, #f0f9ff 0%, #a5f3fc 28%, rgb(34 211 238 / 0.62) 48%, transparent 74%);
+  box-shadow: 0 0 10px rgb(34 211 238 / 0.7);
+}
+
+html[data-theme="light"] #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__sparkle::after,
+html[data-adrian-theme="daylight"] #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__sparkle::after {
+  background: radial-gradient(circle, #eef2ff 0%, #818cf8 30%, rgb(99 102 241 / 0.5) 55%, transparent 80%);
+  box-shadow: 0 0 8px rgb(79 70 229 / 0.45);
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .composer-dock .composer-toolbar > button:not(.composer-send):not(.composer-pause):not([data-testid="composer-pause"])[aria-label="Open desktop dictation companion"] {
+  display: none !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) > .home-guide,
+#mind-workspace #command-home:has(.chat-locked-hero) > .home-guide.home-guide--strip {
+  height: auto !important;
+  min-height: 68px;
+  overflow: visible;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) > .home-guide .home-guide__title {
+  font-size: 0.875rem !important;
+  line-height: 1.25 !important;
+  font-weight: 600 !important;
+  letter-spacing: 0 !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) > .home-guide .home-guide__body {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+}
+
+/* ==========================================================================
+   Round 5: inset panel, navy grid, side-view SVG brain, open triangle mark,
+   compact top bar and uncluttered first viewport.
+   Every rule is scoped to the empty Chat (/) home.
+   ========================================================================== */
+
+html:has(#mind-workspace #command-home .chat-locked-hero),
+html:has(#mind-workspace #command-home .chat-locked-hero) body {
+  background: #03050b !important;
+}
+
+@media (min-width: 768px) {
+  #mind-workspace:has(#command-home .chat-locked-hero) {
+    margin: 12px !important;
+    height: calc(100dvh - 24px) !important;
+    max-height: calc(100dvh - 24px) !important;
+    min-height: 0 !important;
+    border: 1px solid rgb(125 174 255 / 0.14) !important;
+    border-radius: 16px !important;
+    overflow: hidden !important;
+    box-shadow: 0 24px 70px rgb(0 0 0 / 0.55) !important;
+  }
+}
+
+#mind-workspace .main-stage:has(#command-home .chat-locked-hero) {
+  position: relative !important;
+  background: linear-gradient(180deg, #050810 0%, #070c18 58%, #050812 100%) !important;
+}
+
+#mind-workspace .main-stage:has(#command-home .chat-locked-hero)::before,
+#mind-workspace .main-stage:has(#command-home .chat-locked-hero)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+#mind-workspace .main-stage:has(#command-home .chat-locked-hero)::before {
+  background-image:
+    linear-gradient(rgb(125 175 255 / 0.042) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(125 175 255 / 0.042) 1px, transparent 1px);
+  background-size: 36px 36px;
+  -webkit-mask-image: radial-gradient(ellipse 86% 84% at 50% 46%, #000 40%, transparent 100%);
+  mask-image: radial-gradient(ellipse 86% 84% at 50% 46%, #000 40%, transparent 100%);
+}
+
+#mind-workspace .main-stage:has(#command-home .chat-locked-hero)::after {
+  background-image:
+    radial-gradient(1.4px 1.4px at 12% 14%, rgb(196 232 255 / 0.5), transparent 70%),
+    radial-gradient(1.2px 1.2px at 27% 28%, rgb(186 230 253 / 0.4), transparent 70%),
+    radial-gradient(1.6px 1.6px at 41% 12%, rgb(224 242 254 / 0.45), transparent 70%),
+    radial-gradient(1.2px 1.2px at 63% 19%, rgb(196 232 255 / 0.38), transparent 70%),
+    radial-gradient(1.5px 1.5px at 78% 11%, rgb(186 230 253 / 0.46), transparent 70%),
+    radial-gradient(1.2px 1.2px at 89% 31%, rgb(224 242 254 / 0.36), transparent 70%),
+    radial-gradient(1.3px 1.3px at 18% 62%, rgb(196 232 255 / 0.34), transparent 70%),
+    radial-gradient(1.5px 1.5px at 86% 69%, rgb(186 230 253 / 0.4), transparent 70%),
+    radial-gradient(1.2px 1.2px at 35% 84%, rgb(224 242 254 / 0.34), transparent 70%),
+    radial-gradient(1.3px 1.3px at 72% 87%, rgb(196 232 255 / 0.32), transparent 70%),
+    radial-gradient(ellipse 52% 46% at 50% 46%, rgb(28 100 190 / 0.1), transparent 72%);
+}
+
+html[data-theme="light"] #mind-workspace .main-stage:has(#command-home .chat-locked-hero),
+html[data-adrian-theme="daylight"] #mind-workspace .main-stage:has(#command-home .chat-locked-hero) {
+  background: #f8fafc !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home {
+  position: relative;
+  z-index: 1;
+  padding: 8px 16px 0 !important;
+  overflow: hidden !important;
+  gap: 0 !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-glow {
+  background:
+    radial-gradient(ellipse 46% 38% at 50% 48%, rgb(45 145 240 / 0.16), transparent 72%),
+    radial-gradient(ellipse 32% 26% at 32% 38%, rgb(34 211 238 / 0.06), transparent 72%) !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-halo {
+  inset: -8% !important;
+  border-radius: 50% !important;
+  background: radial-gradient(ellipse at center, rgb(56 189 248 / 0.2), transparent 70%) !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero {
+  --brain-size: min(94%, 660px);
+  isolation: auto !important;
+  padding: 8px 12px 64px !important;
+  gap: 12px !important;
+  justify-content: flex-end !important;
+  background: radial-gradient(ellipse 52% 44% at 50% 50%, rgb(37 99 235 / 0.1), transparent 72%) !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__brain {
+  width: var(--brain-size) !important;
+  height: auto !important;
+  aspect-ratio: 6 / 5 !important;
+  top: 50% !important;
+  left: 47% !important;
+  transform: translate(-50%, -50%) !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__brain-img {
+  position: relative;
+  z-index: 2;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  mix-blend-mode: screen;
+  filter: brightness(0.95) contrast(1.55) saturate(1.08) drop-shadow(0 0 26px rgb(56 189 248 / 0.26));
+  -webkit-mask-image: radial-gradient(ellipse 72% 72% at 50% 48%, #000 60%, transparent 100%);
+  mask-image: radial-gradient(ellipse 72% 72% at 50% 48%, #000 60%, transparent 100%);
+}
+
+html[data-theme="light"] #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__brain,
+html[data-adrian-theme="daylight"] #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__brain {
+  opacity: 0.38 !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__tile {
+  width: 72px !important;
+  height: 72px !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: none !important;
+  box-shadow: none !important;
+  overflow: visible !important;
+  animation: none !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__tile::before,
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__tile::after {
+  content: none !important;
+  display: none !important;
+}
+
+.chat-locked-hero__mark {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__sparkle {
+  display: none !important;
+}
+
+@media (min-width: 768px) {
+  #mind-workspace:has(#command-home .chat-locked-hero) aside.gpt-rail:not([data-collapsed="true"]) {
+    width: 240px !important;
+    background: rgb(7 11 22 / 0.9) !important;
+    border-right: 1px solid rgb(125 174 255 / 0.1) !important;
+  }
+
+  #mind-workspace:has(#command-home .chat-locked-hero) .gpt-rail .gpt-rail-head {
+    min-height: 48px !important;
+    padding: 6px 12px !important;
+  }
+
+  #mind-workspace:has(#command-home .chat-locked-hero) .gpt-rail nav {
+    padding: 0 10px 6px !important;
+    gap: 0 !important;
+  }
+
+  #mind-workspace:has(#command-home .chat-locked-hero) .gpt-rail .meta-label {
+    margin: 6px 0 2px !important;
+    font-size: 10px !important;
+    color: #7f8ca8 !important;
+    letter-spacing: 0.12em !important;
+  }
+
+  #mind-workspace:has(#command-home .chat-locked-hero) .gpt-rail nav button,
+  #mind-workspace:has(#command-home .chat-locked-hero) .gpt-rail nav a.nav-item {
+    min-height: 32px !important;
+    padding: 0 10px !important;
+    font-size: 13px !important;
+    color: #9aa7c2 !important;
+  }
+
+  #mind-workspace:has(#command-home .chat-locked-hero) .gpt-rail-foot {
+    min-height: 56px !important;
+    padding: 6px 12px !important;
+  }
+
+  #mind-workspace:has(#command-home .chat-locked-hero) .gpt-rail-foot .gpt-chat-pill {
+    min-height: 36px !important;
+    background: #6d4df0 !important;
+  }
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) aside.gpt-rail [data-testid="sidebar-recent"],
+#mind-workspace:has(#command-home .chat-locked-hero) aside.gpt-rail nav > button[aria-haspopup="menu"] {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  clip-path: inset(50%) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) aside.gpt-rail [data-testid="sidebar-recent"]:focus-within,
+#mind-workspace:has(#command-home .chat-locked-hero) aside.gpt-rail nav > button[aria-haspopup="menu"]:focus-visible {
+  position: fixed !important;
+  top: 80px !important;
+  left: 24px !important;
+  z-index: 220 !important;
+  width: 220px !important;
+  height: auto !important;
+  margin: 0 !important;
+  padding: 8px !important;
+  overflow: visible !important;
+  clip-path: none !important;
+  white-space: normal !important;
+  background: #0c1222 !important;
+  border: 1px solid rgb(125 174 255 / 0.28) !important;
+  border-radius: 12px !important;
+  box-shadow: 0 18px 40px rgb(0 0 0 / 0.48) !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .topbar {
+  min-height: 48px !important;
+  height: 48px !important;
+  padding: 0 14px !important;
+  gap: 10px !important;
+  background: rgb(7 11 22 / 0.86) !important;
+  border-bottom: 1px solid rgb(125 174 255 / 0.1) !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .topbar .surface-breadcrumb {
+  font-size: 13px !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .topbar .os-contexts-trigger {
+  min-height: 34px !important;
+  font-size: 12px !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .topbar [data-testid="header-controls"] {
+  margin-inline-start: 0 !important;
+  gap: 0 !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .topbar > button[aria-label="Speak"] {
+  margin-inline-start: auto !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .topbar .command-search {
+  order: 10 !important;
+  flex: 0 1 240px !important;
+  min-width: 180px !important;
+  max-width: 260px !important;
+  margin-inline-start: 0 !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .topbar .command-search input {
+  height: 34px !important;
+  font-size: 12px !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .topbar > button[aria-label="Speak"],
+#mind-workspace:has(#command-home .chat-locked-hero) .topbar > button[data-testid="alerts-toggle"],
+#mind-workspace:has(#command-home .chat-locked-hero) .topbar > button[aria-label^="Account menu"] {
+  min-height: 40px !important;
+  height: 40px !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .topbar > button[aria-label^="Account menu"] span {
+  display: none !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .topbar [data-testid="header-spaces"],
+#mind-workspace:has(#command-home .chat-locked-hero) .topbar .surface-switch > .surface-switch__button {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  clip-path: inset(50%) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .topbar [data-testid="header-spaces"]:focus-visible,
+#mind-workspace:has(#command-home .chat-locked-hero) .topbar .surface-switch > .surface-switch__button:focus-visible {
+  position: fixed !important;
+  top: 58px !important;
+  right: 24px !important;
+  z-index: 220 !important;
+  width: auto !important;
+  height: 40px !important;
+  margin: 0 !important;
+  padding: 0 12px !important;
+  overflow: visible !important;
+  clip-path: none !important;
+  background: #10182b !important;
+  border: 1px solid rgb(125 174 255 / 0.3) !important;
+  color: #f4f7ff !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > :not(.masthead):not(.composer-dock):not(.home-guide),
+#mind-workspace:has(#command-home .chat-locked-hero) [data-testid="failure-banner"] {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  clip-path: inset(50%) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+  flex: none !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > :not(.masthead):not(.composer-dock):not(.home-guide):focus-within,
+#mind-workspace:has(#command-home .chat-locked-hero) [data-testid="failure-banner"]:focus-within {
+  position: fixed !important;
+  top: 80px !important;
+  left: 50% !important;
+  z-index: 220 !important;
+  width: min(780px, calc(100vw - 32px)) !important;
+  height: auto !important;
+  margin: 0 !important;
+  padding: 10px 12px !important;
+  overflow: visible !important;
+  clip-path: none !important;
+  white-space: normal !important;
+  transform: translateX(-50%) !important;
+  background: var(--mind-elevated) !important;
+  border: 1px solid var(--workspace-line) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--mind-shadow) !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters:focus-within {
+  display: grid !important;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  gap: 8px !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) > .composer-dock {
+  margin-top: 0 !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) > .home-guide,
+#mind-workspace #command-home:has(.chat-locked-hero) > .home-guide.home-guide--strip {
+  height: 100px !important;
+  min-height: 100px !important;
+  margin: 8px auto -15px !important;
+  padding: 12px 14px 28px !important;
+  overflow: hidden !important;
+}
+
+#mind-workspace #command-home:has(.chat-locked-hero) > .home-guide .home-guide__inner {
+  align-items: flex-start !important;
+}
+
+@media (max-width: 430px) {
+  #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero {
+    padding-bottom: 40px !important;
+  }
+  #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__brain {
+    --brain-size: min(94%, 420px);
+  }
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home {
+  z-index: auto !important;
+}
+
+html[data-theme="light"] #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__brain-img,
+html[data-adrian-theme="daylight"] #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__brain-img {
+  mix-blend-mode: normal;
+  filter: saturate(0.7) brightness(1.08) contrast(0.95);
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__sparkle {
+  display: none !important;
+}
+
+@media (min-width: 768px) {
+  #mind-workspace:has(#command-home .chat-locked-hero) aside.gpt-rail:not([data-collapsed="true"]) {
+    width: 260px !important;
+    height: 100% !important;
+    max-height: 100% !important;
+  }
+
+  #mind-workspace:has(#command-home .chat-locked-hero) aside.gpt-rail .gpt-rail-foot {
+    flex: 0 0 auto !important;
+    height: 56px !important;
+    min-height: 56px !important;
+    max-height: 56px !important;
+    padding: 6px 12px !important;
+    overflow: visible !important;
+  }
+
+  #mind-workspace:has(#command-home .chat-locked-hero) .gpt-rail-foot .gpt-chat-pill {
+    height: 38px !important;
+    min-height: 38px !important;
+    padding-inline: 14px !important;
+  }
+
+  #mind-workspace:has(#command-home .chat-locked-hero) .gpt-rail-foot > button[aria-label="Open Settings"] {
+    width: 44px !important;
+    height: 44px !important;
+    min-height: 44px !important;
+  }
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) [data-testid="failure-banner"] {
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: 1px !important;
+  height: 1px !important;
+  min-height: 0 !important;
+  max-height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  overflow: hidden !important;
+  clip-path: inset(50%) !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  flex: none !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) [data-testid="failure-banner"]:focus-within {
+  position: fixed !important;
+  top: 80px !important;
+  left: 50% !important;
+  z-index: 220 !important;
+  width: min(780px, calc(100vw - 32px)) !important;
+  height: auto !important;
+  max-height: none !important;
+  margin: 0 !important;
+  padding: 10px 12px !important;
+  overflow: visible !important;
+  clip-path: none !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  transform: translateX(-50%) !important;
+  background: var(--mind-elevated) !important;
+  border: 1px solid var(--workspace-line) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--mind-shadow) !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock {
+  width: min(720px, 100%) !important;
+  max-width: min(720px, 100%) !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .home-guide,
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .home-guide.home-guide--strip {
+  width: min(720px, 100%) !important;
+  max-width: min(720px, 100%) !important;
+  height: 100px !important;
+  min-height: 100px !important;
+  margin: 8px auto -22px !important;
+  padding: 12px 14px 28px !important;
+  overflow: hidden !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-glow,
+#mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-fade-header {
+  animation: none !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-brain__enter {
+  animation: chat-hero-scale-in 650ms cubic-bezier(0.22, 1, 0.36, 1) 100ms backwards !important;
+  --from-scale: 0.9;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__brain-img {
+  animation: none !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-particles {
+  animation: chat-hero-fade 600ms cubic-bezier(0.22, 1, 0.36, 1) 140ms backwards !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-brain__float {
+  animation: chat-hero-float 10s cubic-bezier(0.45, 0, 0.55, 1) 0.8s infinite !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-halo {
+  animation: chat-hero-halo 8s cubic-bezier(0.45, 0, 0.55, 1) 0.8s infinite !important;
+}
+
+@media (min-width: 768px) {
+  #mind-workspace:has(#command-home .chat-locked-hero) .gpt-rail {
+    animation: chat-hero-fade 350ms cubic-bezier(0.22, 1, 0.36, 1) 400ms backwards !important;
+  }
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .topbar {
+  animation: chat-hero-fade 350ms cubic-bezier(0.22, 1, 0.36, 1) 400ms backwards !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) nav.workspace-mode-strip > div {
+  animation: chat-hero-rise 340ms cubic-bezier(0.22, 1, 0.36, 1) 520ms backwards !important;
+  --from-y: 8px;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-logo {
+  animation: chat-hero-rise 460ms cubic-bezier(0.22, 1, 0.36, 1) 770ms backwards !important;
+  --from-y: 28px;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-greeting .chat-locked-hero__greeting {
+  animation: chat-hero-rise 400ms cubic-bezier(0.22, 1, 0.36, 1) 670ms backwards !important;
+  --from-y: 10px;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-greeting .chat-locked-hero__subtitle {
+  animation: chat-hero-rise 400ms cubic-bezier(0.22, 1, 0.36, 1) 710ms backwards !important;
+  --from-y: 8px;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-greeting > p.text-muted {
+  animation: chat-hero-fade 400ms cubic-bezier(0.22, 1, 0.36, 1) 740ms backwards !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock {
+  animation: chat-hero-rise 420ms cubic-bezier(0.22, 1, 0.36, 1) 900ms backwards !important;
+  --from-y: 12px;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock:focus-within {
+  animation: none !important;
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .home-guide {
+  animation: chat-hero-rise 400ms cubic-bezier(0.22, 1, 0.36, 1) 1000ms backwards !important;
+  --from-y: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #mind-workspace:has(#command-home .chat-locked-hero) :is(
+    .gpt-rail,
+    .topbar,
+    nav.workspace-mode-strip > div,
+    .chat-hero-glow,
+    .chat-hero-brain__enter,
+    .chat-hero-brain__float,
+    .chat-hero-halo,
+    .chat-hero-particles,
+    .chat-hero-particle--twinkle,
+    .chat-hero-fade-header,
+    .chat-hero-logo,
+    .chat-locked-hero__greeting,
+    .chat-locked-hero__subtitle,
+    .chat-hero-greeting > p.text-muted,
+    .chat-locked-hero__brain-img,
+    .chat-locked-hero__tile,
+    .chat-locked-hero__tile::after,
+    .chat-locked-hero__card,
+    #command-home > .composer-dock,
+    #command-home > .home-guide,
+    #command-home > .home-guide [data-testid="first-steps-open"]
+  ) {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+
+  #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__brain {
+    animation: none !important;
+    transform: translate(-50%, -50%) !important;
+  }
+
+  #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock .composer-send::after {
+    animation: none !important;
+    opacity: 0.42 !important;
+    transform: none !important;
+  }
+}
+
+/* Transparent side-view brain: no baked-in background or rectangular crop. */
+@media (min-width: 1024px) {
+  #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__brain-img {
+    mask-image: none !important;
+    -webkit-mask-image: none !important;
+    mix-blend-mode: screen;
+    filter: brightness(1.05) contrast(1.08) saturate(1.08) drop-shadow(0 0 18px rgba(56, 189, 248, 0.22)) !important;
+  }
+
+  #mind-workspace:has(#command-home .chat-locked-hero) .gpt-rail .meta-label {
+    margin-bottom: 0;
+  }
+}
+
+/* Reuse the compact, readable step strip retained by the Gemini candidate. */
+@media (min-width: 1024px) {
+  html #mind-workspace:has(#command-home .chat-locked-hero) #command-home:has(.chat-locked-hero) > .home-guide.home-guide--strip {
+    box-sizing: border-box !important;
+    height: 68px !important;
+    min-height: 68px !important;
+    padding: 8px 12px !important;
+    overflow: visible !important;
+  }
+  html #mind-workspace:has(#command-home .chat-locked-hero) #command-home:has(.chat-locked-hero) > .home-guide.home-guide--strip .home-guide__inner {
+    gap: 8px !important;
+  }
+  html #mind-workspace:has(#command-home .chat-locked-hero) #command-home:has(.chat-locked-hero) > .home-guide.home-guide--strip .home-guide__action-ghost {
+    padding-inline: 8px !important;
+  }
+}
+
+/* Keep the compact strip from letting the flexible hero push the composer down. */
+@media (min-width: 1024px) and (max-height: 900px) {
+  html #mind-workspace:has(#command-home .chat-locked-hero) #command-home:has(.chat-locked-hero) > .home-guide.home-guide--strip {
+    margin-bottom: 32px !important;
+  }
+}
+
+/* ==========================================================================
+   Round 13 (directly on top of base 12f0f1b — ZERO #root selectors):
+   div#mind-workspace is a direct child of body (no #root ancestor).
+   1. Exact Round 12 desktop home hero centering (both motion modes).
+   2. Transcript position: relative + >= 450px desktop (1440x900 & 1440x777)
+      + >= 317px at 320px / >= 348.6px at 390px.
+   3. Reading column flex column + right-aligned purple user bubble overriding
+      workspace-navigation.css:38 + high-contrast Edit pill.
+   4. Single bordered horizontal desktop .composer-toolbar row (no
+      display-contents flattening) keeping Browser, Screenshot, More, Queue,
+      count, Mic, Speak, and Send fully visible; >= 40px Search or jump and
+      universal >= 40x40px targets.
+   5. Mobile stacked header + landscape 844x390 hero visibility.
+   ========================================================================== */
+
+/* --- 0. Strict desktop home hero centering (Round 12 verbatim from diagnostics.md) --- */
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  width: 100% !important;
+  max-width: 960px !important;
+  margin-inline: auto !important;
+  text-align: center !important;
+}
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__brain {
+  left: 50% !important;
+  transform: translate(-50%, -50%) !important;
+}
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__brain-img {
+  filter: brightness(1.18) contrast(1.1) saturate(1.1) drop-shadow(0 0 22px rgba(56, 189, 248, 0.28)) !important;
+}
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__header,
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-hero-logo,
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-hero-greeting,
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero > .relative {
+  position: relative !important;
+  inset: auto !important;
+  left: auto !important;
+  right: auto !important;
+  transform: none !important;
+  translate: none !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  margin-inline: auto !important;
+  text-align: center !important;
+}
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-hero-greeting .chat-locked-hero__greeting,
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-hero-greeting .chat-locked-hero__subtitle,
+#mind-workspace #command-home:has(.chat-locked-hero) .chat-hero-greeting > p.text-muted {
+  text-align: center !important;
+  margin-inline: auto !important;
+  left: auto !important;
+  right: auto !important;
+}
+@keyframes chat-hero-logo-rise-scale {
+  from { opacity: 0; translate: 0 10px; scale: 0.92; }
+  to { opacity: 1; translate: 0 0; scale: 1; }
+}
+#mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-logo {
+  animation: chat-hero-logo-rise-scale 180ms cubic-bezier(0.22, 1, 0.36, 1) 770ms backwards !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  #mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-logo {
+    animation: none !important;
+    translate: none !important;
+    scale: 1 !important;
+    opacity: 1 !important;
+  }
+}
+
+/* --- 1. Transcript scroll region + reading column + right-aligned purple user bubbles --- */
+#mind-workspace #chat-thread .transcript-pane {
+  position: relative !important;
+}
+#mind-workspace #chat-thread .chat-reading-column {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 22px;
+  padding-bottom: 18px;
+  width: 100% !important;
+  max-width: 800px !important;
+  margin-inline: auto !important;
+  box-sizing: border-box !important;
+}
+#mind-workspace #chat-thread .turn {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+#mind-workspace #chat-thread .chat-reading-column > article.turn.turn-user {
+  align-self: flex-end !important;
+  margin-inline-start: auto !important;
+  margin-inline-end: 0 !important;
+  width: fit-content !important;
+  max-width: 80% !important;
+  padding: 10px 14px !important;
+  border-radius: 18px 18px 6px 18px !important;
+  border: 1px solid rgb(139 92 246 / 0.34) !important;
+  background: linear-gradient(135deg, rgb(79 70 229 / 0.28), rgb(124 58 237 / 0.22)) !important;
+  color: #f4f7ff !important;
+}
+html[data-theme="light"] #mind-workspace #chat-thread .chat-reading-column > article.turn.turn-user,
+html[data-adrian-theme="daylight"] #mind-workspace #chat-thread .chat-reading-column > article.turn.turn-user {
+  background: #eef2ff !important;
+  border-color: rgba(79, 70, 229, 0.24) !important;
+  color: #0f172a !important;
+}
+@media (max-width: 767px) {
+  #mind-workspace #chat-thread .chat-reading-column > article.turn.turn-user {
+    max-width: 88% !important;
+  }
+}
+#mind-workspace #chat-thread .turn-assistant {
+  align-self: flex-start;
+  width: 100%;
+  font-size: 16px !important;
+  line-height: 26px !important;
+}
+@media (max-width: 767px) {
+  #mind-workspace #chat-thread .turn-assistant {
+    font-size: 15px !important;
+    line-height: 24px !important;
+  }
+}
+#mind-workspace #chat-thread .turn-assistant .md-h2 {
+  font-size: 20px !important;
+  line-height: 28px !important;
+  margin-block: 14px 6px;
+}
+#mind-workspace #chat-thread .turn-assistant .md-p {
+  margin-block: 0 10px;
+}
+#mind-workspace #chat-thread .chat-reading-column > article.turn.turn-user :is(button, .turn-action, .turn-action--user-edit) {
+  color: #f8fafc !important;
+  -webkit-text-fill-color: #f8fafc !important;
+  opacity: 1 !important;
+  background: rgba(255, 255, 255, 0.14) !important;
+  border: 1px solid rgba(255, 255, 255, 0.28) !important;
+  border-radius: 999px !important;
+  min-width: 40px !important;
+  min-height: 40px !important;
+  height: 40px !important;
+  padding-inline: 12px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  font-weight: 500 !important;
+  white-space: nowrap !important;
+}
+#mind-workspace #chat-thread .chat-reading-column > article.turn.turn-user :is(button, .turn-action, .turn-action--user-edit):hover,
+#mind-workspace #chat-thread .chat-reading-column > article.turn.turn-user :is(button, .turn-action, .turn-action--user-edit):focus-visible {
+  background: rgba(255, 255, 255, 0.24) !important;
+  border-color: rgba(255, 255, 255, 0.45) !important;
+}
+html[data-theme="light"] #mind-workspace #chat-thread .chat-reading-column > article.turn.turn-user :is(button, .turn-action, .turn-action--user-edit),
+html[data-adrian-theme="daylight"] #mind-workspace #chat-thread .chat-reading-column > article.turn.turn-user :is(button, .turn-action, .turn-action--user-edit) {
+  color: #1e1b4b !important;
+  -webkit-text-fill-color: #1e1b4b !important;
+  background: rgba(79, 70, 229, 0.12) !important;
+  border-color: rgba(79, 70, 229, 0.34) !important;
+}
+
+/* --- 2. Universal >= 40x40px interactive target floor (desktop + mobile) --- */
+#mind-workspace #chat-thread .turn-actions :is(button, .turn-action, > details > summary) {
+  min-width: 40px !important;
+  min-height: 40px !important;
+  height: 40px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding-inline: 10px !important;
+  white-space: nowrap !important;
+}
+#mind-workspace #chat-thread .next-guesses > .suggestion-chip {
+  min-width: 40px !important;
+  min-height: 40px !important;
+  padding-inline: 12px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+#mind-workspace #chat-thread [data-testid="browser-activity"] button {
+  min-width: 40px !important;
+  min-height: 40px !important;
+  height: 40px !important;
+  padding-inline: 12px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  white-space: nowrap !important;
+}
+#mind-workspace:has(#chat-thread) nav.workspace-mode-strip button {
+  min-width: 40px !important;
+  min-height: 40px !important;
+  height: 40px !important;
+}
+#mind-workspace #chat-thread details > summary:has([class*="search"]),
+#mind-workspace #chat-thread summary[aria-label*="Find" i] {
+  min-width: 40px !important;
+  min-height: 40px !important;
+}
+#mind-workspace #chat-thread form.thread-composer .composer-expand-toggle {
+  min-width: 40px !important;
+  min-height: 40px !important;
+  height: 40px !important;
+  padding-inline: 10px !important;
+}
+#mind-workspace :is(#command-home:has(.chat-locked-hero) .composer-dock, #chat-thread form.thread-composer) .composer-toolbar :is(button, summary) {
+  min-width: 40px !important;
+  min-height: 40px !important;
+  height: 40px !important;
+}
+
+/* --- 3. Desktop (>= 768px): >= 40px Search or jump + >= 450px transcript + single bordered composer toolbar --- */
+@media (min-width: 768px) {
+  #mind-workspace:has(#chat-thread) .topbar {
+    height: auto !important;
+    min-height: 52px !important;
+    max-height: 120px !important;
+    padding-block: 4px !important;
+    row-gap: 4px !important;
+    overflow: visible !important;
+  }
+  #mind-workspace:has(#chat-thread) .topbar .command-search,
+  #mind-workspace:has(#chat-thread) .topbar .command-search input {
+    display: flex !important;
+    min-height: 40px !important;
+    height: 40px !important;
+  }
+  #mind-workspace:has(#chat-thread) nav.workspace-mode-strip {
+    padding-block: 2px !important;
+    margin-block: 0 !important;
+  }
+  #mind-workspace #chat-thread .chat-route-indicator {
+    margin-top: 2px !important;
+    padding-block: 3px !important;
+    min-height: 30px !important;
+  }
+  #mind-workspace #chat-thread .transcript-pane {
+    flex: 1 1 0 !important;
+    min-height: 450px !important;
+    padding-block: 8px !important;
+  }
+  #mind-workspace #chat-thread form.thread-composer {
+    display: flex !important;
+    flex-direction: column !important;
+    flex-wrap: nowrap !important;
+    align-items: stretch !important;
+    flex: 0 0 auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    gap: 6px !important;
+    padding: 8px 12px !important;
+    margin-inline: auto !important;
+    margin-block: 0 6px !important;
+    width: min(calc(100% - 20px), 56rem) !important;
+    max-width: min(calc(100% - 20px), 56rem) !important;
+  }
+  #mind-workspace #chat-thread form.thread-composer > .thread-draft {
+    flex: 0 0 auto !important;
+    width: 100% !important;
+    min-height: 44px !important;
+    margin: 0 !important;
+    overflow-y: auto !important;
+  }
+  #mind-workspace #chat-thread form.thread-composer textarea {
+    min-height: 44px !important;
+    height: 44px !important;
+    max-height: 112px !important;
+    padding: 8px 6px !important;
+    resize: none !important;
+  }
+  #mind-workspace #chat-thread form.thread-composer > .composer-toolbar {
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    position: static !important;
+    flex: 0 0 auto !important;
+    width: 100% !important;
+    min-height: 44px !important;
+    height: auto !important;
+    max-height: none !important;
+    gap: 6px !important;
+    padding-top: 6px !important;
+    border-top: 1px solid rgba(148, 163, 184, 0.16) !important;
+    overflow: visible !important;
+  }
+  html[data-theme="light"] #mind-workspace #chat-thread form.thread-composer > .composer-toolbar,
+  html[data-adrian-theme="daylight"] #mind-workspace #chat-thread form.thread-composer > .composer-toolbar {
+    border-top-color: rgba(15, 23, 42, 0.1) !important;
+  }
+  #mind-workspace #chat-thread form.thread-composer > .composer-toolbar > .composer-send {
+    margin-inline-start: auto !important;
+    flex: 0 0 auto !important;
+    min-width: 68px !important;
+    min-height: 40px !important;
+    height: 40px !important;
+    padding-inline: 16px !important;
+  }
+  #mind-workspace #chat-thread form.thread-composer > .composer-toolbar > :is(.composer-more, .composer-queue, .composer-mic-dictate, .gpt-voice) {
+    flex: 0 0 auto !important;
+    min-height: 40px !important;
+    height: 40px !important;
+  }
+  #mind-workspace #chat-thread .next-guesses {
+    padding-block: 2px !important;
+    margin-block: 0 2px !important;
+    gap: 6px !important;
+  }
+  #mind-workspace #command-home:has(.chat-locked-hero) > .composer-dock form > textarea {
+    font-size: 14px !important;
+    line-height: 1.4 !important;
+    min-height: 40px !important;
+    height: 40px !important;
+    white-space: nowrap !important;
+    overflow-x: auto !important;
+  }
+}
+
+/* --- 4. Mobile (< 768px): stacked header + transcript floors --- */
+@media (max-width: 767px) {
+  #mind-workspace #chat-thread .chat-route-indicator {
+    width: calc(100% - 16px) !important;
+    margin: 4px 8px 2px !important;
+    padding: 4px 10px !important;
+    flex-wrap: nowrap !important;
+    overflow: hidden !important;
+    white-space: nowrap !important;
+  }
+  #mind-workspace #chat-thread .transcript-pane {
+    flex: 1 1 0 !important;
+    min-height: 317px !important;
+    padding: 8px 10px !important;
+  }
+  @media (min-width: 390px) {
+    #mind-workspace #chat-thread .transcript-pane {
+      min-height: 348.6px !important;
+    }
+  }
+  #mind-workspace #chat-thread form.thread-composer > .composer-toolbar {
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    gap: 4px !important;
+    overflow: visible !important;
+  }
+  #mind-workspace #chat-thread form.thread-composer > .composer-toolbar > .composer-send {
+    margin-inline-start: auto !important;
+    flex: 0 0 auto !important;
+    min-width: 44px !important;
+    min-height: 40px !important;
+    height: 40px !important;
+  }
+  #mind-workspace #chat-thread .next-guesses > .suggestion-chip {
+    height: auto !important;
+    min-height: 40px !important;
+    padding: 4px 6px !important;
+    font-size: 11.5px !important;
+    line-height: 1.15 !important;
+    white-space: normal !important;
+  }
+}
+
+/* --- 5. Landscape 844x390 home: keep brain, logo, and greeting visible above composer --- */
+@media (max-height: 460px) and (orientation: landscape) {
+  #mind-workspace:has(#command-home .chat-locked-hero) .topbar {
+    min-height: 40px !important;
+    height: 40px !important;
+    padding-block: 0 !important;
+  }
+  #mind-workspace:has(#command-home .chat-locked-hero) #command-home {
+    overflow-y: auto !important;
+    justify-content: flex-start !important;
+    padding: 4px 12px 12px !important;
+  }
+  #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero {
+    --brain-size: min(44vw, 230px) !important;
+    flex: 0 0 auto !important;
+    min-height: 175px !important;
+    padding: 4px 8px 8px !important;
+    gap: 4px !important;
+    justify-content: center !important;
+  }
+  #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__tile {
+    width: 48px !important;
+    height: 48px !important;
+  }
+  #mind-workspace #command-home:has(.chat-locked-hero) .masthead .chat-locked-hero__greeting {
+    font-size: 22px !important;
+    line-height: 26px !important;
+  }
+  #mind-workspace #command-home:has(.chat-locked-hero) .chat-locked-hero__subtitle {
+    font-size: 13px !important;
+  }
+  #mind-workspace #command-home:has(.chat-locked-hero) > .composer-dock {
+    margin-top: 4px !important;
+    padding: 6px 8px !important;
+  }
+  #mind-workspace #command-home:has(.chat-locked-hero) > .home-guide,
+  #mind-workspace #command-home:has(.chat-locked-hero) > .home-guide.home-guide--strip {
+    margin-top: 6px !important;
+    margin-bottom: 8px !important;
   }
 }

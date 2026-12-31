@@ -245,13 +245,13 @@ export function ConversationStylePicker({
         <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/55 p-3 sm:p-6" role="presentation"
           onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
           <section role="dialog" aria-modal="true" aria-labelledby={titleId}
-            className="flex max-h-[min(86vh,48rem)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-line bg-surface text-fg shadow-2xl">
+            className="flex max-h-[min(86dvh,48rem)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-line bg-surface text-fg shadow-2xl">
             <header className="flex items-start justify-between gap-3 border-b border-line p-4">
               <div className="min-w-0">
                 <h2 id={titleId} className="text-lg font-semibold">Style Library</h2>
                 <p className="mt-1 text-sm text-muted">Choose or build a conversation profile. Styles affect presentation, not permissions.</p>
               </div>
-              <button type="button" onClick={close} className="min-h-10 rounded-panel border border-line px-3 text-sm">Close</button>
+              <button type="button" onClick={close} className="min-h-11 rounded-panel border border-line px-3 text-sm">Close</button>
             </header>
             <div className="space-y-3 border-b border-line p-4">
               <div className="flex flex-wrap gap-2" role="group" aria-label="Style library views">
@@ -281,7 +281,7 @@ export function ConversationStylePicker({
               {saveError && <p role="alert" className="text-xs text-danger">{saveError}</p>}
             </div>
             {formOpen && (
-              <form className="grid max-h-[42vh] shrink-0 gap-3 overflow-y-auto border-b border-line p-4 sm:grid-cols-2"
+              <form className="grid max-h-[42dvh] shrink-0 gap-3 overflow-y-auto border-b border-line p-4 sm:grid-cols-2"
                 onSubmit={(event) => { event.preventDefault(); saveDraft(); }}>
                 <label className="block text-xs font-medium">Style name
                   <input required maxLength={80} value={draft.name} onChange={(event) => setDraft((value) => ({ ...value, name: event.target.value }))}
@@ -332,7 +332,7 @@ export function ConversationStylePicker({
                 <div className="flex flex-wrap justify-end gap-2 sm:col-span-2">
                   <button type="button" onClick={() => { setFormOpen(false); setEditingId(null); setDraft(emptyDraft()); }}
                     className="min-h-10 rounded-panel border border-line px-3 text-sm">Cancel</button>
-                  <button type="submit" className="min-h-10 rounded-panel bg-accent px-4 text-sm font-semibold text-white">{editingId ? "Save changes" : "Save style"}</button>
+                  <button type="submit" className="min-h-11 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink">{editingId ? "Save changes" : "Save style"}</button>
                 </div>
               </form>
             )}
@@ -358,7 +358,7 @@ export function ConversationStylePicker({
                           </button>
                           <button type="button" aria-label={library.favorites.includes(entry.id) ? `Remove ${entry.label} from favourites` : `Add ${entry.label} to favourites`}
                             aria-pressed={library.favorites.includes(entry.id)} onClick={() => toggleFavorite(entry.id)}
-                            className="min-h-9 min-w-9 rounded-full border border-line text-lg" title="Toggle favourite">
+                            className="min-h-11 min-w-11 rounded-full border border-line text-lg" title="Toggle favourite">
                             {library.favorites.includes(entry.id) ? "★" : "☆"}
                           </button>
                         </div>

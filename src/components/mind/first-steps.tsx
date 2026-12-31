@@ -38,33 +38,35 @@ export function FirstSteps({
   const step = FIRST_STEPS[state.step] ?? FIRST_STEPS[0];
   const isLast = state.step >= FIRST_STEPS.length - 1;
   return (
-    <section className="settings-card home-guide" data-testid="first-steps" aria-label="Next step">
-      <div className="min-w-0">
+    <section className="settings-card home-guide home-guide--strip" data-testid="first-steps" aria-label="Next step">
+      <div className="home-guide__inner">
         {/* Announce the position as well as the updated guidance. */}
         <div aria-live="polite" aria-atomic="true">
-          <div className="flex items-center gap-3">
-            <p className="text-xs uppercase tracking-wide text-muted">
+          <div className="home-guide__meter">
+            <p className="home-guide__step-label">
               Step {state.step + 1} of {FIRST_STEPS.length}
             </p>
             {/* Decorative progress: the step counter above already announces it. */}
-            <div className="flex flex-1 gap-1" aria-hidden="true">
+            <div className="home-guide__bars" aria-hidden="true">
               {FIRST_STEPS.map((_, index) => (
                 <span
                   key={index}
-                  className={`h-1 flex-1 rounded-full ${index <= state.step ? "bg-accent" : "bg-line"}`}
+                  className={`home-guide__bar ${index <= state.step ? "home-guide__bar--active" : ""}`}
                 />
               ))}
             </div>
           </div>
-          <h2 className="font-display text-xl font-bold" data-testid="first-steps-title">
-            {step.title}
-          </h2>
-          <p data-testid="first-steps-body">{step.body}</p>
+          <div className="home-guide__copy">
+            <h2 className="home-guide__title" data-testid="first-steps-title">
+              {step.title}
+            </h2>
+            <p className="home-guide__body" data-testid="first-steps-body">{step.body}</p>
+          </div>
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
           <button
             type="button"
-            className="min-h-11 rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink"
+            className="home-guide__action-primary"
             data-testid="first-steps-open"
             onClick={() => {
               // Persist progress before the action moves focus (plan: the
@@ -78,7 +80,7 @@ export function FirstSteps({
           </button>
           <button
             type="button"
-            className="min-h-11 rounded-panel border border-line px-3 text-sm"
+            className="home-guide__action-ghost"
             data-testid="first-steps-back"
             disabled={state.step === 0}
             onClick={() => onChange(previousFirstStep(state))}
@@ -87,7 +89,7 @@ export function FirstSteps({
           </button>
           <button
             type="button"
-            className="min-h-11 rounded-panel border border-line px-3 text-sm"
+            className="home-guide__action-ghost"
             data-testid="first-steps-next"
             onClick={() => onChange(nextFirstStep(state))}
           >
@@ -95,7 +97,7 @@ export function FirstSteps({
           </button>
           <button
             type="button"
-            className="min-h-11 rounded-panel border border-line px-3 text-sm"
+            className="home-guide__action-ghost"
             data-testid="first-steps-dismiss"
             onClick={() => onChange(dismissFirstSteps(state))}
           >
@@ -130,5 +132,82 @@ export function SignInGuide() {
         </span>
       </figcaption>
     </figure>
+  );
+}
+
+export function HeaderContextControls({
+  temporary,
+  onToggleTemporary,
+  projectCount,
+  memoryCount,
+  activeModelLabel,
+  onOpenProjects,
+  onOpenMemory,
+  onOpenControls,
+  spacesActive,
+  onToggleSpaces,
+}: {
+  temporary: boolean;
+  onToggleTemporary: () => void;
+  projectCount: number;
+  memoryCount: number;
+  activeModelLabel: string;
+  onOpenProjects: () => void;
+  onOpenMemory: () => void;
+  onOpenControls: () => void;
+  spacesActive: boolean;
+  onToggleSpaces: () => void;
+}) {
+  const close = (target: EventTarget & HTMLButtonElement) => {
+    const details = target.closest("details");
+    if (details) details.open = false;
+  };
+  return (
+    <>
+      <details
+        className="os-contexts-menu relative"
+        data-testid="header-contexts"
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.stopPropagation();
+            event.currentTarget.open = false;
+            event.currentTarget.querySelector("summary")?.focus();
+          }
+        }}
+      >
+        <summary className="os-contexts-trigger" aria-label="Switch chat context">
+          <span>Contexts</span>
+          <span aria-hidden="true" className="text-[11px] opacity-80">▾</span>
+        </summary>
+        <div className="os-contexts-popover" role="group" aria-label="Chat contexts">
+          <button type="button" className="os-contexts-item" aria-pressed={temporary} onClick={(e) => { onToggleTemporary(); close(e.currentTarget); }}>
+            <span>Temporary chat</span>
+            <span className="os-contexts-meta">{temporary ? "On" : "Off"}</span>
+          </button>
+          <button type="button" className="os-contexts-item" onClick={(e) => { onOpenProjects(); close(e.currentTarget); }}>
+            <span>Projects</span>
+            <span className="os-contexts-meta">{projectCount}</span>
+          </button>
+          <button type="button" className="os-contexts-item" onClick={(e) => { onOpenMemory(); close(e.currentTarget); }}>
+            <span>Memory</span>
+            <span className="os-contexts-meta">{memoryCount}</span>
+          </button>
+          <button type="button" className="os-contexts-item" onClick={(e) => { onOpenControls(); close(e.currentTarget); }}>
+            <span>Active model</span>
+            <span className="os-contexts-meta truncate">{activeModelLabel}</span>
+          </button>
+        </div>
+      </details>
+      <button
+        type="button"
+        className="os-spaces-toggle shrink-0 whitespace-nowrap"
+        data-testid="header-spaces"
+        aria-pressed={spacesActive}
+        aria-label={spacesActive ? "Return from Spaces to Chat" : "Open Spaces (Projects)"}
+        onClick={onToggleSpaces}
+      >
+        <span>Spaces</span>
+      </button>
+    </>
   );
 }

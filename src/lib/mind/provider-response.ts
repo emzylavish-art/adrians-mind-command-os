@@ -11,7 +11,7 @@ export function providerResponse<T extends { ok: boolean; error?: string }>(work
   const stopPing = () => { if (pingTimer !== undefined) { clearInterval(pingTimer); pingTimer = undefined; } };
   return new Response(new ReadableStream<Uint8Array>({
     async start(stream) {
-      const send = (event: string, value: unknown) => { if (!closed) stream.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(value)}\n\n`)); };
+      const send = (event: string, value: unknown) => { if (closed) return; try { stream.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(value)}\n\n`)); } catch { closed = true; stopPing(); } };
       pingTimer = setInterval(() => { if (closed) { stopPing(); return; } try { stream.enqueue(encoder.encode(": ping\n\n")); } catch { stopPing(); } }, SSE_PING_INTERVAL_MS);
       try {
         const result = await work((text) => { if (!controller.signal.aborted) send("delta", { text }); }, controller.signal);
@@ -23,7 +23,7 @@ export function providerResponse<T extends { ok: boolean; error?: string }>(work
         else send("error", { error: result.error || "The selected provider did not complete this request.", code: providerErrorCode(primary.httpStatus, primary.code), ...evidence });
       }
       catch { send("error", { error: "The selected provider connection ended before completion. No fallback or repeat request was started.", code: "unknown" }); }
-      finally { stopPing(); signal.removeEventListener("abort", stop); if (!closed) { closed = true; stream.close(); } }
+      finally { stopPing(); signal.removeEventListener("abort", stop); if (!closed) { closed = true; try { stream.close(); } catch { /* already closed */ } } }
     },
     cancel() { stopPing(); closed = true; controller.abort(); signal.removeEventListener("abort", stop); },
   }), { headers: { ...SSE_HEADERS, "x-content-type-options": "nosniff" } });
@@ -40,9 +40,9 @@ export function consultationResponse(work: () => Promise<Response>, completed: C
   const stopPing = () => { if (pingTimer !== undefined) { clearInterval(pingTimer); pingTimer = undefined; } };
   return new Response(new ReadableStream<Uint8Array>({
     async start(stream) {
-      const send = (name: string, value: unknown) => { if (!closed) stream.enqueue(encoder.encode(`event: ${name}\ndata: ${JSON.stringify(value)}\n\n`)); };
+      const send = (name: string, value: unknown) => { if (closed) return; try { stream.enqueue(encoder.encode(`event: ${name}\ndata: ${JSON.stringify(value)}\n\n`)); } catch { closed = true; stopPing(); } };
       pingTimer = setInterval(() => { if (closed) { stopPing(); return; } try { stream.enqueue(encoder.encode(": ping\n\n")); } catch { stopPing(); } }, SSE_PING_INTERVAL_MS);
-      const finish = () => { stopPing(); if (!closed) { closed = true; if (stop) signal.removeEventListener("abort", stop); stream.close(); } };
+      const finish = () => { stopPing(); if (!closed) { closed = true; if (stop) signal.removeEventListener("abort", stop); try { stream.close(); } catch { /* already closed */ } } };
       stop = () => { send("canceled", { error: "Stopped. The unfinished reply was not saved.", code: "user_stopped", consultation }); void reader?.cancel().catch(() => undefined); finish(); };
       send("consultation", { consultation });
       if (signal.aborted) { stop(); return; }

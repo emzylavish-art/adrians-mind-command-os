@@ -27,6 +27,7 @@ import { ConversationSections } from "@/components/mind/conversation-sections";
 import { MemoryChatToggle } from "@/components/mind/memory-chat-toggle";
 import { ChatMediaGallery } from "@/components/mind/media/chat-media-gallery";
 import { ChatEmptyHero } from "@/components/mind/chat-empty-hero";
+export { ChatEmptyHero };
 import { AnswerTabs, MessageBody } from "@/components/mind/message-body";
 import { ContextReceiptDetails } from "@/components/mind/context-receipt";
 import { VoiceStageReceipt } from "@/components/mind/voice-stage-receipt";
@@ -765,7 +766,7 @@ export function ChatPane({
                   </div>
                 </details>
               ) : null}
-              <div className="mt-2 flex flex-wrap items-center gap-2" role="toolbar" aria-label="Reply actions">
+              <div className="turn-actions mt-2 flex flex-wrap items-center gap-2" role="toolbar" aria-label="Reply actions">
                 {msg.kind === "error" ? (
                   <>
                     <ChatRetryReview key={`${active?.id}:${msg.id}`} chatId={active?.id ?? ""} messages={active?.messages ?? []} errorId={msg.id} busy={busy} halted={halted} onRetry={onRetry} />
@@ -794,7 +795,7 @@ export function ChatPane({
                 {msg.role === "assistant" && (
                   <details className="relative">
                     <summary className="chat-button chat-button--ghost" aria-label="More">⋯</summary>
-                    <div className="absolute bottom-12 left-0 z-20 flex min-w-44 flex-col rounded-2xl border border-line bg-bg p-1">
+                    <div className="absolute bottom-12 left-0 z-20 flex max-h-[min(60dvh,24rem)] w-56 max-w-[calc(100vw-2rem)] flex-col overflow-y-auto overscroll-contain rounded-2xl border border-line bg-bg p-1">
                       {!active?.temporary && <label className="px-3 py-2 text-xs">Rate this reply
                         <select aria-label="Rate this reply" value={ratings.find((rating) => rating.messageId === msg.id)?.score ?? ""} onChange={(event) => {
                           const score = Number(event.target.value);
@@ -817,7 +818,7 @@ export function ChatPane({
                 {msg.role === "user" && (
                   <button
                     type="button"
-                    className="min-h-11 text-xs text-accent"
+                    className="turn-action turn-action--user-edit min-h-10 min-w-10 rounded-full px-3 text-xs font-medium"
                     disabled={busy || halted}
                     onClick={() => {
                       setEditingId(msg.id);
@@ -875,10 +876,10 @@ export function ChatPane({
           onDrop={(event) => {
             event.preventDefault();
             const files = Array.from(event.dataTransfer?.files ?? []).filter((file) => (file.type || "").startsWith("image/") || /\.(png|jpe?g|gif|webp)$/i.test(file.name));
-            for (const file of files.slice(0, 4)) onAddImageFile(file);
+            for (const file of files.slice(0, 5)) onAddImageFile(file);
           }}
         >
-          <button type="button" className="composer-expand-toggle min-h-9 self-end rounded-full px-3 text-xs md:hidden" aria-expanded={composerExpanded} onClick={() => setComposerExpanded((value) => !value)}>{composerExpanded ? "Compact draft" : "Expand draft"}</button>
+          <button type="button" className="composer-expand-toggle min-h-10 min-w-10 self-end rounded-full px-3 text-xs md:hidden" aria-expanded={composerExpanded} onClick={() => setComposerExpanded((value) => !value)}>{composerExpanded ? "Compact draft" : "Expand draft"}</button>
           {canStop && (
             <div className="mb-2 flex justify-end">
               <button type="button" className="chat-pill min-h-11 border border-line px-3 text-sm" data-testid="stop-reply" onClick={onStop}>Stop this reply</button>
@@ -906,7 +907,7 @@ export function ChatPane({
               const imageItems = items.filter((item) => item.type.startsWith("image/"));
               if (imageItems.length > 0) {
                 event.preventDefault();
-                for (const item of imageItems.slice(0, 4)) {
+                for (const item of imageItems.slice(0, 5)) {
                   const file = item.getAsFile();
                   if (file) onAddImageFile(file);
                 }

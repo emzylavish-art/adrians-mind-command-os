@@ -42,6 +42,43 @@ html[data-theme="light"] .gpt-rail nav a.nav-item {
   display: none !important;
 }
 
+/* Round 2 + 3: show the OS and CONNECT section headings and compact the desktop
+   chat rail on the empty home only. Mobile drawer keeps its own rules. */
+@media (min-width: 768px) {
+  #mind-workspace:has(#command-home .chat-locked-hero):is([data-view="chat"], [data-view="command"]) aside.gpt-rail:not([data-collapsed="true"]):not(.nav-drawer-open) .meta-label {
+    display: block !important;
+    margin: 2px 0 0 !important;
+    padding-top: 1px !important;
+    padding-bottom: 1px !important;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #8d93ad;
+  }
+  #mind-workspace:has(#command-home .chat-locked-hero) aside.gpt-rail .gpt-rail-head {
+    min-height: 40px !important;
+    padding-block: 4px !important;
+  }
+  #mind-workspace:has(#command-home .chat-locked-hero) aside.gpt-rail nav {
+    gap: 0 !important;
+    padding-block: 2px !important;
+  }
+  #mind-workspace:has(#command-home .chat-locked-hero) aside.gpt-rail nav > :is(div, section, ul) {
+    margin-block: 0 !important;
+    padding-block: 0 !important;
+  }
+  #mind-workspace:has(#command-home .chat-locked-hero) aside.gpt-rail .gpt-rail-foot {
+    padding-block: 4px !important;
+  }
+  #mind-workspace:has(#command-home .chat-locked-hero) > .rail.gpt-rail nav button,
+  #mind-workspace:has(#command-home .chat-locked-hero) > .rail.gpt-rail nav a.nav-item {
+    min-height: 40px !important;
+    padding-block: 0 !important;
+  }
+}
+
 .gpt-rail nav button,
 .gpt-rail nav a.nav-item {
   min-height: 2.75rem;
@@ -1939,7 +1976,11 @@ html[data-adrian-theme="daylight"] .main-stage .gpt-home form button.composer-se
   }
 }
 
-.chat-head {
+.chat-head[hidden] {
+  display: none !important;
+}
+
+.chat-head:not([hidden]) {
   display: flex !important;
   flex-direction: column !important;
   align-items: stretch !important;
@@ -2360,9 +2401,9 @@ form.thread-composer {
 }
 
 .thread-shell .chat-head h2 {
-  white-space: normal !important;
-  overflow: visible !important;
-  text-overflow: unset !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
 }
 
   .thread-shell .composer-toolbar {
@@ -3382,7 +3423,7 @@ html:not([data-theme="light"]) .thread-chat-settings[open] {
 
 /* chat-spacing-2026: gutter and type only. No color or copy changes. */
 @media (max-width: 430px) {
-  .shell[data-view="chat"] .topbar,
+  .shell:is([data-view="chat"], [data-view="command"]) .topbar,
   .thread-shell .chat-head,
   .thread-shell section > .min-h-0.flex-1,
   .thread-shell form.thread-composer,
@@ -3410,7 +3451,7 @@ html:not([data-theme="light"]) .thread-chat-settings[open] {
     font-size: 16px;
     line-height: 1.45;
   }
-  .shell[data-view="chat"] .topbar {
+  .shell:is([data-view="chat"], [data-view="command"]) .topbar {
     height: 56px;
     min-height: 56px;
     max-height: 56px;
@@ -3485,7 +3526,7 @@ html:not([data-theme="light"]) .thread-chat-settings[open] {
     max-height: none;
   }
 }
-@media (max-width: 360px) {
+@media (max-width: 430px) {
   [data-testid="open-chat-settings"] span {
     position: absolute;
     width: 1px;
@@ -3589,7 +3630,7 @@ button[aria-pressed="true"] {
 }
 
 /* chat-hierarchy-2026 */
-.shell[data-view="chat"] .topbar .surface-switch__button,
+.shell:is([data-view="chat"], [data-view="command"]) .topbar .surface-switch__button,
 [data-testid="header-controls"] .surface-switch__button,
 [data-testid="open-chat-settings"] {
   background: transparent !important;
@@ -3675,7 +3716,7 @@ button[aria-pressed="true"] {
 .gpt-home .composer-toolbar {
   min-height: 48px;
 }
-.shell[data-view="chat"] .topbar .surface-switch__button span,
+.shell:is([data-view="chat"], [data-view="command"]) .topbar .surface-switch__button span,
 [data-testid="open-chat-settings"] span {
   white-space: nowrap;
 }
@@ -4074,4 +4115,8 @@ html #mind-workspace #chat-thread form.thread-composer {
 }
 #mind-workspace #chat-thread .thread-composer .thread-draft textarea {
   border: 1px solid var(--astra-edge, var(--color-line));
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home .composer-toolbar > button[aria-label="Open desktop dictation companion"] {
+  display: none !important;
 }

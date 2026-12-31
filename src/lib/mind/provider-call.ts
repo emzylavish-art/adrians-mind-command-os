@@ -290,7 +290,7 @@ export async function callConfiguredProvider(input: {
   }
   if (response.status === 401 || response.status === 403) return { dispatched: true, executionLocation: "hosted", ok: false, text: "", model: errorModel, ...responseReceipt, httpStatus: response.status, error: input.id + " rejected the API key or account permissions." };
   if (!response.ok) return { dispatched: true, executionLocation: "hosted", ok: false, text: "", model: errorModel, ...responseReceipt, httpStatus: response.status >= 400 && response.status <= 599 ? response.status : undefined, error: input.id + " returned HTTP " + response.status + ". Nothing was substituted." };
-  if (input.onDelta && response.body && response.headers?.get("content-type")?.includes("text/event-stream")) {
+  if (input.onDelta && response.body && response.headers?.get("content-type")?.toLowerCase().includes("text/event-stream")) {
     const kind = input.id === "anthropic" || input.id === "gemini" ? input.id : "openai";
     const parsed = await consumeProviderStream(kind, { getReader: () => response.body!.getReader() }, input.onDelta, event => {
       const payload = input.id === "anthropic" && event.type === "message_start" ? event.message : event;
@@ -423,10 +423,10 @@ export async function routeSelectedModel(input: {
     if (!response.ok) {
       let payload: Record<string, unknown> | null = null;
       try {
-        const raw = await response.text();
+        const raw = await readBoundedProviderText(response);
         if (raw.length <= 500_000) payload = JSON.parse(raw);
       } catch { /* The HTTP status remains available without a JSON receipt. */ }
-      return { ...route, dispatched: true, ok: false, text: "", ...readProviderReceipt("ollama", payload, response.headers),
+      return { ...route, dispatched: true, ok: false, text: "", httpStatus: response.status >= 400 && response.status <= 599 ? response.status : undefined, ...readProviderReceipt("ollama", payload, response.headers),
         error: "Local model runner returned HTTP " + response.status + ". Nothing was substituted.", model: reportedModel(payload?.model) };
     }
     if (nativeOllama && input.onDelta && response.body) {
@@ -440,13 +440,14 @@ export async function routeSelectedModel(input: {
     }
     let raw: string;
     try {
-      raw = await response.text();
+      raw = await readBoundedProviderText(response);
     } catch (caught) {
       if (circuits) {
         if (caught instanceof Error && caught.name === "TimeoutError") circuits.failure(circuitKey, { status: null });
         else circuits.success(circuitKey);
       }
-      return { ...route, dispatched: true, ok: false, text: "", ...responseReceipt, error: "Local model runner returned an unreadable response.", model: "model unknown" };
+      const oversized = caught instanceof Error && caught.message.includes("exceeded the supported byte limit");
+      return { ...route, dispatched: true, ok: false, text: "", ...responseReceipt, error: oversized ? "Local model runner returned a response larger than the supported limit." : "Local model runner returned an unreadable response.", model: "model unknown" };
     }
     circuits?.success(circuitKey);
     try {

@@ -181,7 +181,7 @@ export function pullMindEvents(buffer: string): { events: MindClientEvent[]; res
     }
     if (!parsed || typeof parsed !== "object") continue;
     const record = parsed as Record<string, unknown>;
-    if (name === "delta" && typeof record.text === "string") events.push({ event: "delta", text: record.text });
+    if (name === "delta" && typeof record.text === "string" && record.text.length > 0) events.push({ event: "delta", text: record.text });
     else if (name === "executions") events.push({ event: "executions", executions: readExecutionReceipts(record.executions) });
     else if (name === "consultation") events.push({ event: "consultation", consultation: normalizeConsultation(record.consultation) ?? [] });
     else if (name === "error" && typeof record.error === "string") events.push({ event: "error", error: record.error, ...(record.code !== undefined || typeof record.status === "number" ? { code: turnErrorCode(record.code, typeof record.status === "number" ? record.status : undefined) } : {}), ...normalizeTurnCallEvidence(record) });

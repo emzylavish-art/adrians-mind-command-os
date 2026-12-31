@@ -162,6 +162,7 @@ export default defineConfig(({ command, isPreview }) => ({
     strictPort: true,
   },
   resolve: {
+    dedupe: ["react", "react-dom"],
     tsconfigPaths: true,
     alias: {
       talkinghead: fileURLToPath(new URL("./vendor/talkinghead/modules/talkinghead.mjs", import.meta.url)),

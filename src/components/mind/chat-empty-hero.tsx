@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { motion, useReducedMotion, type Variants } from "motion/react";
 import { Cpu, LayoutDashboard, Search, Sparkles } from "lucide-react";
@@ -30,131 +30,105 @@ const actionItemVariants: Variants = {
   },
 };
 
-/**
- * Locked Chat (/) empty-state hero with discrete 00:01 -> 00:02 -> 00:03
- * staged entrance, staggered quick-action cards, tactile scale(0.97) press,
- * and synchronized 6s breathing loop (prefers-reduced-motion safe).
- * Every public/assets/*.webp reference falls back cleanly to pure CSS radial glow.
- */
+const BRAIN_PARTICLES = (() => {
+  let seed = 20261230;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+  const anchors = [
+    { cx: 7, cy: 11 },
+    { cx: 92, cy: 13 },
+    { cx: 4, cy: 45 },
+    { cx: 96, cy: 49 },
+    { cx: 9, cy: 86 },
+    { cx: 90, cy: 85 },
+    { cx: 24, cy: 4 },
+    { cx: 77, cy: 95 },
+  ];
+  return anchors.map((anchor, index) => ({
+    key: index,
+    cx: Number((anchor.cx + (rand() - 0.5) * 3).toFixed(2)),
+    cy: Number((anchor.cy + (rand() - 0.5) * 3).toFixed(2)),
+    r: Number((0.14 + rand() * 0.12).toFixed(2)),
+    twinkle: index < 4,
+    duration: Number((4.6 + rand() * 2.8).toFixed(2)),
+    delay: Number((-rand() * 6).toFixed(2)),
+  }));
+})();
+
 export function ChatEmptyHero(props: { title: string; subtitle?: string; children?: ReactNode }) {
   const prefersReduced = useReducedMotion();
   const reduced = Boolean(prefersReduced);
-  const [backdropFailed, setBackdropFailed] = useState(false);
-  const [brainFailed, setBrainFailed] = useState(false);
-  const [tileFailed, setTileFailed] = useState(false);
-  const [sparkleFailed, setSparkleFailed] = useState(false);
-
-  const stageDelay = (seconds: number) => (reduced ? 0 : seconds);
-  const stageDuration = (seconds: number) => (reduced ? 0 : seconds);
 
   return (
     <div className="os-chat-hero chat-locked-hero" data-testid="chat-empty">
-      {/* Backdrop layer (chat-hero-backdrop.webp -> CSS radial glow fallback) */}
-      {backdropFailed ? (
-        <div className="chat-locked-hero__backdrop-fallback" aria-hidden="true" />
-      ) : (
-        <img
-          src="/assets/chat-hero-backdrop.webp"
-          alt=""
-          className="chat-locked-hero__backdrop"
-          aria-hidden="true"
-          onError={() => setBackdropFailed(true)}
-        />
-      )}
+      <div className="chat-hero-glow" aria-hidden="true" />
 
-      {/* 00:01 Void + faint centered neural brain -> 00:02 bloom -> 6s synchronized breathe */}
-      <motion.div
-        className="chat-locked-hero__brain"
-        aria-hidden="true"
-        initial={reduced ? { opacity: 0.48, scale: 1 } : { opacity: 0.18, scale: 0.92 }}
-        animate={
-          reduced
-            ? { opacity: 0.48, scale: 1 }
-            : {
-                opacity: [0.22, 0.56, 0.44, 0.56],
-                scale: [0.94, 1.03, 0.99, 1.03],
-              }
-        }
-        transition={
-          reduced
-            ? { duration: 0 }
-            : {
-                duration: 6,
-                repeat: Infinity,
-                ease: "easeInOut",
-                times: [0, 0.34, 0.67, 1],
-              }
-        }
-      >
-        {brainFailed ? (
-          <div className="chat-locked-hero__brain-fallback" />
-        ) : (
-          <img
-            src="/assets/neural-brain.webp"
-            alt=""
-            className="chat-locked-hero__brain-img"
-            onError={() => setBrainFailed(true)}
-          />
-        )}
-      </motion.div>
-
-      {/* 00:02 Header lock + crystal A tile + unclipped sparkle accent */}
-      <motion.div
-        className="chat-locked-hero__header"
-        initial={reduced ? false : { opacity: 0, y: 12, scale: 0.96 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: stageDuration(0.72), delay: stageDelay(0.9), ease: LOCKED_EASE }}
-      >
-        <div className="chat-locked-hero__mode-pill" aria-hidden="true">
-          <span>Chat</span>
-          <span className="opacity-45">|</span>
-          <span className="opacity-65">Work</span>
-        </div>
-
-        <motion.div
-          className="chat-locked-hero__tile"
-          aria-hidden="true"
-          animate={reduced ? undefined : { scale: [1, 1.025, 1] }}
-          transition={
-            reduced
-              ? { duration: 0 }
-              : { duration: 6, repeat: Infinity, ease: "easeInOut" }
-          }
-        >
-          {tileFailed ? (
-            <span className="chat-locked-hero__tile-glyph">A</span>
-          ) : (
+      <div className="chat-locked-hero__brain" aria-hidden="true">
+        <div className="chat-hero-brain__enter">
+          <div className="chat-hero-brain__float">
+            <div className="chat-hero-halo" />
             <img
-              src="/assets/adrian-a-crystal.webp"
+              src="/assets/brain-side-view.png"
               alt=""
-              onError={() => setTileFailed(true)}
+              className="chat-locked-hero__brain-img"
+              aria-hidden="true"
             />
-          )}
-          <span className="chat-locked-hero__sparkle">
-            {sparkleFailed ? (
-              <span className="chat-locked-hero__sparkle-fallback block" />
-            ) : (
-              <img
-                src="/assets/adrian-sparkle.webp"
-                alt=""
-                onError={() => setSparkleFailed(true)}
-              />
-            )}
-          </span>
-        </motion.div>
-      </motion.div>
+            <svg
+              className="chat-hero-particles"
+              viewBox="0 0 100 100"
+              focusable="false"
+              aria-hidden="true"
+            >
+              {BRAIN_PARTICLES.map((particle) => (
+                <circle
+                  key={particle.key}
+                  cx={particle.cx}
+                  cy={particle.cy}
+                  r={particle.r}
+                  className={particle.twinkle ? "chat-hero-particle chat-hero-particle--twinkle" : "chat-hero-particle"}
+                  style={
+                    particle.twinkle
+                      ? {
+                          animationDuration: `${particle.duration}s`,
+                          animationDelay: `${particle.delay}s`,
+                        }
+                      : undefined
+                  }
+                />
+              ))}
+            </svg>
+          </div>
+        </div>
+      </div>
 
-      {/* 00:03 Greeting + staggered 4 quick-action glass cards (4-across desktop / 2x2 <=430px) */}
-      <motion.div
-        className="relative z-10 flex w-full min-w-0 flex-col items-center gap-4"
-        initial={reduced ? false : { opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: stageDuration(0.65), delay: stageDelay(1.7), ease: LOCKED_EASE }}
-      >
-        <p className={props.subtitle ? "os-chat-hero-title" : "sr-only"}>{props.title}</p>
-        <h2 className="chat-locked-hero__greeting">
+      <div className="chat-locked-hero__header chat-hero-fade-header">
+        <div className="chat-hero-logo">
+          <div className="chat-locked-hero__tile" aria-hidden="true">
+            <svg className="chat-locked-hero__mark" viewBox="0 0 80 80" focusable="false" aria-hidden="true">
+              <defs>
+                <linearGradient id="mind-mark-stroke" x1="6%" y1="8%" x2="94%" y2="90%">
+                  <stop offset="0%" stopColor="#22d3ee" />
+                  <stop offset="48%" stopColor="#60a5fa" />
+                  <stop offset="100%" stopColor="#a78bfa" />
+                </linearGradient>
+              </defs>
+              <g fill="none" stroke="url(#mind-mark-stroke)" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M 40 9 L 69 64 L 11 64 Z" strokeWidth="6.5" />
+                <path d="M 24 49 L 56 49" strokeWidth="5.5" />
+              </g>
+            </svg>
+          </div>
+        </div>
+      </div>
+
+      <div className="relative z-10 flex w-full min-w-0 flex-col items-center gap-4 chat-hero-greeting">
+        <p className="sr-only">{props.title}</p>
+        <h2 className="chat-locked-hero__greeting chat-hero-rise">
           {props.subtitle ?? "Good night, Adrian"}
         </h2>
+        <p className="chat-locked-hero__subtitle chat-hero-rise chat-hero-rise--sub">Your mind, ready when you are.</p>
 
         <motion.div
           className="os-hero-links chat-locked-hero__actions"
@@ -212,7 +186,7 @@ export function ChatEmptyHero(props: { title: string; subtitle?: string; childre
 
         <p className="text-[11px] text-muted opacity-80">Nothing is sent until you press Send.</p>
         {props.children}
-      </motion.div>
+      </div>
     </div>
   );
 }

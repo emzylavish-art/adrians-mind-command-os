@@ -100,9 +100,14 @@ export function readInterface(storage: Pick<PreferenceStorage, "getItem">): Inte
     if (fonts.includes(value.appearance?.font)) appearance.font = value.appearance.font;
     const prefs: InterfacePrefs = { appearance, bindings: {}, sendKey: value.sendKey === "modified" ? "modified" : "enter", defaultLandingPage: DEFAULT_LANDING_PAGES.some(page => page.value === value.defaultLandingPage) ? value.defaultLandingPage : "command" };
     for (const [id] of KEY_ACTIONS) {
-      const binding = typeof value.bindings?.[id] === "string" ? value.bindings[id] : defaultPrefs.bindings[id];
-      if (binding === "") prefs.bindings[id] = "";
-      else if (binding && isValidShortcutBinding(binding) && !bindingConflict(id, binding, prefs)) prefs.bindings[id] = binding;
+      const stored = value.bindings?.[id];
+      if (stored === "") { prefs.bindings[id] = ""; continue; }
+      if (typeof stored === "string" && stored && isValidShortcutBinding(stored) && !bindingConflict(id, stored, prefs)) {
+        prefs.bindings[id] = stored;
+        continue;
+      }
+      const fallback = defaultPrefs.bindings[id];
+      if (fallback && isValidShortcutBinding(fallback) && !bindingConflict(id, fallback, prefs)) prefs.bindings[id] = fallback;
     }
     return prefs;
   } catch { return defaultPrefs; }
@@ -115,7 +120,13 @@ export function chord(event: Key) {
     : event.key;
   if (!/^(?:[a-z0-9]|Enter|F(?:[1-9]|1[0-2])|Arrow(?:Up|Down|Left|Right)|Home|End|Plus|Minus)$/i.test(key)) return "";
   if (!event.ctrlKey && !event.metaKey && !event.altKey) return "";
-  return [event.ctrlKey || event.metaKey ? "Mod" : "", event.altKey ? "Alt" : "", event.shiftKey ? "Shift" : "", key.length === 1 ? key.toUpperCase() : key].filter(Boolean).join("+");
+  const canonicalKeys: Record<string, string> = {
+    enter: "Enter", plus: "Plus", minus: "Minus", home: "Home", end: "End",
+    arrowup: "ArrowUp", arrowdown: "ArrowDown", arrowleft: "ArrowLeft", arrowright: "ArrowRight",
+  };
+  const lower = key.toLowerCase();
+  const normalized = key.length === 1 ? key.toUpperCase() : canonicalKeys[lower] ?? (/^f(?:[1-9]|1[0-2])$/.test(lower) ? lower.toUpperCase() : key);
+  return [event.ctrlKey || event.metaKey ? "Mod" : "", event.altKey ? "Alt" : "", event.shiftKey ? "Shift" : "", normalized].filter(Boolean).join("+");
 }
 export function submitOnKey(event: Key, pref: InterfacePrefs["sendKey"]) {
   return event.key === "Enter" && !event.isComposing && event.keyCode !== 229 && !event.shiftKey && !event.altKey &&

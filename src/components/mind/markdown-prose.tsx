@@ -105,7 +105,7 @@ function renderBlocks(blocks: BlockNode[], keyPrefix = "b"): ReactNode[] {
         return <hr key={key} className="md-hr" />;
       case "code":
         return (
-          <pre key={key} className="md-code-block">
+          <pre key={key} className="md-code-block" tabIndex={0} aria-label={block.lang ? `${block.lang} code snippet` : "Code snippet"}>
             <code>{block.code}</code>
           </pre>
         );
