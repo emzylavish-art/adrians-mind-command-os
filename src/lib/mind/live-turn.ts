@@ -97,7 +97,8 @@ export async function consumeMindTurn(input: {
   fetchImpl?: typeof fetch;
   onDelta: (text: string) => void;
 }): Promise<LiveTurnResult> {
-  try {
+  // Injected transports (tests, harnesses) keep the existing path untouched.
+  if (!input.fetchImpl) try {
     const gatewayResult = await routeChatTurnViaGateway({
       url: input.url,
       body: input.body,
