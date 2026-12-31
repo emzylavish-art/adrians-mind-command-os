@@ -851,7 +851,7 @@ html[data-theme="light"] .gpt-rail nav a.nav-item {
   .speak-system h2 { font-size: 1.6rem; }
 }
 
-html.eve-call-open body > *:not([data-testid="speak-stage"]) {
+html.eve-call-open:not(:has(.speak-stage--in-shell)) body > *:not([data-testid="speak-stage"]) {
   visibility: hidden !important;
 }
 

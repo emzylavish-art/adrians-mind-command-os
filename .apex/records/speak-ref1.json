@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "task": "speak-ref1",
+  "branch": "preview/speak-ref1",
+  "objective": "Match Speak Studio visually and structurally to Mike's ref-b.mp4 reference video inside the normal app shell while preserving all existing Speak functionality, controls, analyser-driven orb CSS variables, and tests.",
+  "constraints": "Do not modify src/lib/mind/workspace.ts or .github/workflows; no new imports or dependencies in command-app.tsx; never weaken or delete tests; keep AnalyserNode CSS-var orb driver with zero React re-renders.",
+  "sourceOfTruth": "/workspace/reference/mike/ref-b.mp4, /workspace/reference/speak/GAPS.md, /workspace/reference/speak/frames/frame_14_3.000s.png",
+  "scope": "src/components/mind/speak-stage.tsx, src/components/mind/speak-studio-panels.tsx, src/components/mind/speak-studio.css, src/components/mind/gpt-shell.css, src/components/mind/command-app.tsx",
+  "risks": "Legacy full-screen .speak-stage.speak-call CSS rules in gpt-shell.css overriding in-shell layout; AST-based tests inspecting speak-stage.tsx helper functions and button labels; narrow desktop 864x720 and mobile 390x844 layout fit.",
+  "acceptanceCriteria": [
+    "Speak renders inside the normal app shell with sidebar, header breadcrumb 'Adrian's Mind OS / Speak / Controls', and active purple Speak header button.",
+    "Three-column layout: left Voice Session panel, center 3D orb with glowing orbiting rings + Listening ready 00:00 + Browser activity and screenshots (3 thumbnails + Add), right VOICE & AUDIO panel with mini live spectrum, thin-track purple-fill sliders, dropdowns, and toggles.",
+    "Full-width waveform bar and labeled bottom dock (Mute, Share, Draft, Hold to talk, End, Upload, More) with sensible mobile stacking at 390x844.",
+    "Typecheck, production build, targeted Speak tests, and full test suite pass."
+  ],
+  "verification": [
+    "Playwright renders at 864x720 (t=0.5s, 1s, 2s, 4s), 1440x900, and 390x844 with side-by-side PNGs in /workspace/renders/speak-ref1/side-by-side-*.png",
+    "tsc --noEmit exits 0",
+    "npm run build succeeds",
+    "87/87 targeted Speak tests pass",
+    "Full test suite run"
+  ],
+  "implementation": {
+    "summary": "Rebuilt Speak Studio inside the normal app shell (portaling into main.main-stage below the topbar, updating the breadcrumb to 'Adrian's Mind OS / Speak / Controls' and header Speak button active purple state) with a 3-column glassmorphic layout: left Voice Session panel, center glossy 3D orb with glowing orbiting rings driven by the existing AnalyserNode CSS-var driver + Listening ready 00:00 status + expanded Browser activity card (3 thumbnails + Add), right VOICE & AUDIO panel with mini live spectrum, thin-track purple-fill sliders, dropdowns, and toggles, plus a full-width waveform bar, 7-control labeled bottom dock, ~1s staggered fade-in/orb scale-up entrance, and 390x844 mobile stacking.",
+    "files": [
+      "src/components/mind/command-app.tsx",
+      "src/components/mind/gpt-shell.css",
+      "src/components/mind/speak-stage.tsx",
+      "src/components/mind/speak-studio-panels.tsx",
+      "src/components/mind/speak-studio.css"
+    ]
+  }
+}
