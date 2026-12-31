@@ -99,7 +99,7 @@ export function ChatTranscriptReview({ chat }: { chat: Pick<Chat, "id" | "title"
   }
 
   return <details className="rail-pack text-sm">
-    <summary>Review text transcript</summary>
+    <summary className="flex min-h-11 cursor-pointer items-center">Review text transcript</summary>
     <section aria-label="Text transcript review" className="glass-panel space-y-2 rounded-panel p-3">
       <p className="text-xs text-muted">Review a local snapshot before download. It may contain private conversation text; it is not a complete execution log or workspace archive.</p>
       <label htmlFor={speakerId} className="block text-xs text-muted">Messages to include

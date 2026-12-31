@@ -208,7 +208,7 @@ export function WhisperFlowBar(props: WhisperFlowBarProps) {
           if (phase === "idle" || phase === "error") void sessionRef.current?.start();
         }}
       >
-        <Mic className="size-4" />
+        <Mic className="size-4" aria-hidden="true" />
       </button>
 
       {phase !== "idle" ? (
@@ -229,48 +229,48 @@ export function WhisperFlowBar(props: WhisperFlowBarProps) {
           {listening ? (
             <button
               type="button"
-              className="inline-flex min-h-9 items-center gap-1 rounded-panel border border-line px-2 text-xs"
+              className="inline-flex min-h-11 items-center gap-1 rounded-panel border border-line px-2 text-xs"
               data-testid="whisper-flow-pause"
               aria-label="Pause dictation"
               onClick={() => sessionRef.current?.pause()}
             >
-              <Pause className="size-3" />
+              <Pause className="size-3" aria-hidden="true" />
               Pause
             </button>
           ) : null}
           {paused ? (
             <button
               type="button"
-              className="inline-flex min-h-9 items-center gap-1 rounded-panel border border-line px-2 text-xs"
+              className="inline-flex min-h-11 items-center gap-1 rounded-panel border border-line px-2 text-xs"
               data-testid="whisper-flow-resume"
               aria-label="Resume dictation"
               onClick={() => sessionRef.current?.resume()}
             >
-              <Play className="size-3" />
+              <Play className="size-3" aria-hidden="true" />
               Resume
             </button>
           ) : null}
           {phase !== "error" ? (
             <button
               type="button"
-              className="inline-flex min-h-9 items-center gap-1 rounded-panel border border-line px-2 text-xs"
+              className="inline-flex min-h-11 items-center gap-1 rounded-panel border border-line px-2 text-xs"
               data-testid="whisper-flow-stop"
               aria-label="Stop dictation"
               onClick={() => void sessionRef.current?.stop()}
             >
-              <Square className="size-3" />
+              <Square className="size-3" aria-hidden="true" />
               Stop
             </button>
           ) : null}
           {errored && state.retryable ? (
             <button
               type="button"
-              className="inline-flex min-h-9 items-center gap-1 rounded-panel border border-line px-2 text-xs"
+              className="inline-flex min-h-11 items-center gap-1 rounded-panel border border-line px-2 text-xs"
               data-testid="whisper-flow-retry"
               aria-label="Retry Whisper Flow"
               onClick={() => void sessionRef.current?.start()}
             >
-              <RotateCcw className="size-3" />
+              <RotateCcw className="size-3" aria-hidden="true" />
               Retry
             </button>
           ) : null}
@@ -278,7 +278,7 @@ export function WhisperFlowBar(props: WhisperFlowBarProps) {
       ) : props.compact ? null : (
         <span className="text-[10px] font-semibold uppercase tracking-wide text-muted">Whisper Flow</span>
       )}
-      <label className="inline-flex min-h-9 items-center gap-1 text-[10px] uppercase tracking-wide text-muted">
+      <label className="inline-flex min-h-11 items-center gap-1 text-[10px] uppercase tracking-wide text-muted">
         <input
           type="checkbox"
           className="size-3"
@@ -302,7 +302,7 @@ export function WhisperFlowBar(props: WhisperFlowBarProps) {
         </span>
       ) : null}
       {llmStatus ? (
-        <span className="max-w-[12rem] truncate text-[10px] text-muted" data-testid="whisper-flow-llm-status">
+        <span className="max-w-[12rem] truncate text-[10px] text-muted" data-testid="whisper-flow-llm-status" role="status" aria-live="polite">
           {llmStatus}
         </span>
       ) : null}

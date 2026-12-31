@@ -124,7 +124,17 @@ export function relayModelStream(input: {
           operationId: typeof input.meta?.resourceOperationId === "string" ? input.meta.resourceOperationId : null,
           provider: typeof input.meta?.provider === "string" ? input.meta.provider : "xai",
         }) : data;
-        controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`));
+        const encoded = encoder.encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+        try {
+          controller.enqueue(encoded);
+        } catch (error) {
+          if (error instanceof TypeError && ((error as { code?: unknown }).code === "ERR_INVALID_STATE" || /closed|state|enqueue/i.test(error.message))) {
+            closed = true;
+            stopPing();
+            return;
+          }
+          throw error;
+        }
       };
       const finish = async (ok = false) => {
         stopPing();

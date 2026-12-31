@@ -38,7 +38,7 @@ export function DictationPill(props: {
         onClick={props.onMicClick}
         disabled={props.disabled || transcribing}
       >
-        {recording || transcribing ? <Square className="size-4" /> : <Mic className="size-4" />}
+        {recording || transcribing ? <Square className="size-4" aria-hidden="true" /> : <Mic className="size-4" aria-hidden="true" />}
       </button>
 
       {props.state !== "idle" ? (
@@ -60,24 +60,24 @@ export function DictationPill(props: {
           {transcribing ? null : (
             <button
               type="button"
-              className="inline-flex min-h-9 items-center gap-1 rounded-panel border border-line px-2 text-xs"
+              className="inline-flex min-h-11 items-center gap-1 rounded-panel border border-line px-3 text-xs"
               onClick={props.onStop}
               aria-label="Stop dictation"
               data-testid="dictation-stop"
             >
-              <Square className="size-3" />
+              <Square className="size-3" aria-hidden="true" />
               Stop
             </button>
           )}
           <button
             type="button"
-            className="grid size-9 place-items-center rounded-panel border border-line text-muted"
+            className="grid size-11 place-items-center rounded-panel border border-line text-muted"
             onClick={props.onCancel}
             aria-label="Cancel dictation"
             data-testid="dictation-cancel"
             disabled={transcribing}
           >
-            <X className="size-3" />
+            <X className="size-3" aria-hidden="true" />
           </button>
         </div>
       ) : null}

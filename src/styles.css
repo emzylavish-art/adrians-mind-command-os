@@ -4966,8 +4966,7 @@ button:not(:disabled):active,
 .overlay-panel,
 .floating-menu,
 [role="dialog"],
-[data-testid="alerts-panel"],
-.composer-dock:focus-within {
+[data-testid="alerts-panel"] {
   animation: sheet-rise var(--dur-slow) var(--ease-sheet) both;
 }
 @keyframes sheet-rise {
@@ -6400,7 +6399,8 @@ div.fixed.inset-0.z-50.grid.place-items-center {
   bottom: calc(100% + 0.55rem) !important;
   top: auto !important;
   transform-origin: bottom left !important;
-  min-width: 16.5rem !important;
+  min-width: min(16.5rem, calc(100vw - 1.5rem)) !important;
+  max-width: calc(100vw - 1.5rem) !important;
   padding: 0.4rem !important;
   z-index: 60 !important;
 }
@@ -8245,7 +8245,8 @@ html[data-theme="light"] .dash3d-chart-card svg line {
     min-width: 0 !important;
     max-width: 100% !important;
   }
-  #mind-workspace #chat-thread .composer-toolbar > .composer-queue {
+  #mind-workspace #chat-thread .composer-toolbar > .composer-queue,
+  #mind-workspace #command-home .composer-toolbar > .composer-queue {
     flex: 0 1 auto !important;
     width: auto !important;
   }
@@ -8255,7 +8256,8 @@ html[data-theme="light"] .dash3d-chart-card svg line {
   #mind-workspace #command-home .composer-toolbar > .composer-send {
     flex: 0 0 auto !important;
   }
-  #mind-workspace #chat-thread .composer-toolbar .composer-queue :is(.queue-add, .queue-view) {
+  #mind-workspace #chat-thread .composer-toolbar .composer-queue :is(.queue-add, .queue-view),
+  #mind-workspace #command-home .composer-toolbar .composer-queue :is(.queue-add, .queue-view) {
     flex: 0 0 auto !important;
     min-width: 44px !important;
   }

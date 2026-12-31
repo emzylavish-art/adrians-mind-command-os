@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Compass, Cpu, Keyboard, LayoutDashboard, MessageSquare, Palette, Search, Users, X, Zap } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { applyOsTheme, openOsCommandPalette, OS_THEME_EVENT, OS_THEME_KEY, readOsTheme, type OsThemeMode } from "./os-shell-events";
 import "./os-shell-rail.css";
 
@@ -69,6 +69,19 @@ export function OsShellRail({ active }: { active: OsRouteKey }) {
   const [clock, setClock] = useState("");
   const [theme, setTheme] = useState<OsThemeMode>("obsidian");
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const closeShortcutsRef = useRef<HTMLButtonElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!showShortcuts) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeShortcutsRef.current?.focus();
+    return () => {
+      const prev = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (prev && prev.isConnected) prev.focus();
+    };
+  }, [showShortcuts]);
 
   useEffect(() => {
     const saved = readOsTheme();
@@ -189,15 +202,16 @@ export function OsShellRail({ active }: { active: OsRouteKey }) {
             aria-modal="true"
             aria-label="Keyboard shortcuts"
             data-testid="os-shortcuts-modal"
-            className="w-full max-w-lg rounded-2xl border border-white/15 bg-slate-950/95 p-5 text-xs text-slate-100 shadow-2xl"
+            className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-white/15 bg-slate-950/95 p-5 text-xs text-slate-100 shadow-2xl"
           >
             <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-3">
               <h2 className="text-sm font-semibold tracking-tight">Adrian&apos;s Mind OS · Keyboard Shortcuts</h2>
               <button
+                ref={closeShortcutsRef}
                 type="button"
                 onClick={() => setShowShortcuts(false)}
                 aria-label="Close keyboard shortcuts"
-                className="inline-flex size-8 items-center justify-center rounded-lg border border-white/15 text-slate-300 hover:bg-white/10"
+                className="inline-flex size-11 items-center justify-center rounded-lg border border-white/15 text-slate-300 hover:bg-white/10"
               >
                 <X size={14} aria-hidden="true" />
               </button>

@@ -455,6 +455,25 @@
       ]
     },
     {
+      "file": "src/routes/api/mind/gateway-router.ts",
+      "path": "/api/mind/gateway-router",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "policy": "owner_origin",
+      "notes": "Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Free-model auto-router; responses carry route records with provider/model names only, never keys.",
+      "evidence": [
+        {
+          "file": "src/routes/api/mind/gateway-router.ts",
+          "requires": [
+            "requireUserId",
+            "assertSameOrigin"
+          ]
+        }
+      ]
+    },
+    {
       "file": "src/routes/api/mind/health.ts",
       "path": "/api/mind/health",
       "methods": [

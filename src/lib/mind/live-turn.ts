@@ -9,6 +9,7 @@ import { normalizeTurnCallEvidence, pullMindEvents, type ModelUsage, type TurnCa
 import { outcomeFromDoneEvent, rememberTierOutcome } from "./model-tier-memory.ts";
 import { CHAT_DISCONNECT_REPLY, CHAT_TIMEOUT_REPLY, isTimeoutAbort } from "./turn-timeouts.ts";
 import { turnErrorCode, type TurnErrorCode } from "./turn-error.ts";
+import { routeChatTurnViaGateway } from "./chat-gateway-route.ts";
 
 export const STOPPED_REPLY = "Stopped listening for this reply. Any received partial text is kept as incomplete; provider cancellation is unconfirmed.";
 const MAX_TURN_PREPARE_RESPONSE_BYTES = 16_000;
@@ -62,8 +63,9 @@ export async function prepareTurn(url: string, headers: HeadersInit, signal: Abo
   if (!response.ok) throw new Error("Could not prepare this send. No model was called.");
   const capped = await readCappedBody(response, MAX_TURN_PREPARE_RESPONSE_BYTES, { signal });
   if (!capped.ok) throw new Error("The send preparation response was too large. No model was called.");
-  const value = JSON.parse(capped.text) as { operationId?: unknown; timeoutMs?: unknown };
-  if (typeof value.operationId !== "string" || !/^\d{13}-[a-f0-9-]{36}$/i.test(value.operationId)) {
+  const parsed = JSON.parse(capped.text) as unknown;
+  const value = parsed && typeof parsed === "object" ? parsed as { operationId?: unknown; timeoutMs?: unknown } : null;
+  if (!value || typeof value.operationId !== "string" || !/^\d{13}-[a-f0-9-]{36}$/i.test(value.operationId)) {
     throw new Error("The server did not supply a send ID. No model was called.");
   }
   const timeoutMs = typeof value.timeoutMs === "number" && Number.isFinite(value.timeoutMs) ? Math.min(120_000, Math.max(1_000, value.timeoutMs)) : 30_000;
@@ -80,8 +82,9 @@ export async function checkTurnReceipt(url: string, operationId: string, headers
   if (!response.ok) throw new Error("The earlier send could not be checked. No message was resent.");
   const capped = await readCappedBody(response, MAX_TURN_RECEIPT_RESPONSE_BYTES, { signal });
   if (!capped.ok) throw new Error("The send receipt was too large. No message was resent.");
-  const result = JSON.parse(capped.text) as { state?: unknown; ownerId?: unknown; executions?: unknown };
-  if (typeof result.state !== "string" || !result.state || typeof result.ownerId !== "string" || !result.ownerId) throw new Error("The send receipt was unavailable. No message was resent.");
+  const parsed = JSON.parse(capped.text) as unknown;
+  const result = parsed && typeof parsed === "object" ? parsed as { state?: unknown; ownerId?: unknown; executions?: unknown } : null;
+  if (!result || typeof result.state !== "string" || !result.state || typeof result.ownerId !== "string" || !result.ownerId) throw new Error("The send receipt was unavailable. No message was resent.");
   const executions = readExecutionReceipts(result.executions, operationId);
   return { state: result.state, ownerId: result.ownerId, ...(executions.length ? { executions } : {}) };
 }
@@ -94,6 +97,20 @@ export async function consumeMindTurn(input: {
   fetchImpl?: typeof fetch;
   onDelta: (text: string) => void;
 }): Promise<LiveTurnResult> {
+  // Injected transports (tests, harnesses) keep the existing path untouched.
+  if (!input.fetchImpl) try {
+    const gatewayResult = await routeChatTurnViaGateway({
+      url: input.url,
+      body: input.body,
+      headers: input.headers,
+      signal: input.signal,
+      fetchImpl: input.fetchImpl ?? fetch,
+      onDelta: input.onDelta,
+    });
+    if (gatewayResult !== null) return gatewayResult;
+  } catch {
+    // The gateway is optional; the existing turn path answers instead.
+  }
   const fetchImpl = input.fetchImpl ?? fetch;
   let response: Response;
   try {

@@ -6,6 +6,22 @@ export async function consumeProviderStream(kind: AiWireProtocol, body: { getRea
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let pending = "", text = "", model = "model unknown", characters = 0, complete = false;
+  const onAbort = () => { void reader.cancel().catch(() => undefined); };
+  if (signal) {
+    if (signal.aborted) {
+      await reader.cancel().catch(() => undefined);
+      reader.releaseLock();
+      const timedOut = signal.reason instanceof Error && signal.reason.name === "TimeoutError";
+      return {
+        ok: false,
+        error: timedOut
+          ? "The provider stream timed out before completion. No retry or fallback was dispatched."
+          : "The provider stream was canceled before completion. No retry or fallback was dispatched.",
+        ...(timedOut ? { timedOut: true } : {}),
+      };
+    }
+    signal.addEventListener("abort", onAbort, { once: true });
+  }
   let usage: { prompt_tokens?: number; completion_tokens?: number } | null = null;
   const usageValue = (prompt: unknown, completion: unknown) => {
     if (typeof prompt === "number" && Number.isFinite(prompt) && prompt >= 0) usage = { ...(usage || {}), prompt_tokens: prompt };
@@ -17,7 +33,8 @@ export async function consumeProviderStream(kind: AiWireProtocol, body: { getRea
     if (!raw) return;
     if (raw === "[DONE]") { complete = true; return; }
     const value = JSON.parse(raw);
-    if (value && typeof value === "object" && !Array.isArray(value)) onReceipt?.(value);
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("The provider reported a stream error.");
+    onReceipt?.(value);
     if (value.error || value.type === "error") throw new Error("The provider reported a stream error.");
     if (kind === "anthropic") {
       if (value.type === "message_start") { model = reportedModel(value.message?.model); usageValue(value.message?.usage?.input_tokens, value.message?.usage?.output_tokens); }
@@ -45,6 +62,7 @@ export async function consumeProviderStream(kind: AiWireProtocol, body: { getRea
   }
   try {
     for (;;) {
+      if (signal?.aborted) throw signal.reason ?? new Error("The provider stream was canceled before completion.");
       const { value, done } = await reader.read();
       if (done) break;
       const chunk = decoder.decode(value, { stream: true });
@@ -54,7 +72,10 @@ export async function consumeProviderStream(kind: AiWireProtocol, body: { getRea
       let split: number;
       while ((split = pending.indexOf("\n\n")) >= 0) { event(pending.slice(0, split)); pending = pending.slice(split + 2); }
     }
-    pending += decoder.decode();
+    if (signal?.aborted) throw signal.reason ?? new Error("The provider stream was canceled before completion.");
+    pending = (pending + decoder.decode()).replace(/\r\n/g, "\n");
+    let split: number;
+    while ((split = pending.indexOf("\n\n")) >= 0) { event(pending.slice(0, split)); pending = pending.slice(split + 2); }
     if (pending.trim()) event(pending);
     if (!complete) return { ok: false, error: "The provider stream ended before completion. The partial answer is not a completed response; no retry was dispatched." };
     if (!text.trim()) return { ok: false, error: "The provider returned no assistant text." };
@@ -67,5 +88,5 @@ export async function consumeProviderStream(kind: AiWireProtocol, body: { getRea
       error: timedOut ? "The provider stream timed out before completion. No retry or fallback was dispatched." : error instanceof Error && /Tool execution|supported size|stream error/.test(error.message) ? error.message : "The provider stream could not be completed. No retry or fallback was dispatched.",
       ...(timedOut ? { timedOut: true } : {}),
     };
-  } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
+  } finally { signal?.removeEventListener("abort", onAbort); await reader.cancel().catch(() => undefined); reader.releaseLock(); }
 }

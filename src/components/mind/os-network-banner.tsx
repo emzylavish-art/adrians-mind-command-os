@@ -41,7 +41,7 @@ export function OsNetworkBanner() {
       role="status"
       aria-live="polite"
       data-testid="os-network-banner"
-      className={`fixed bottom-4 left-1/2 z-[120] -translate-x-1/2 inline-flex items-center gap-2 rounded-full border px-4 py-2 text-xs font-medium shadow-lg backdrop-blur-md ${
+      className={`fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-[120] -translate-x-1/2 inline-flex max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full border px-4 py-2 text-xs font-medium shadow-lg backdrop-blur-md ${
         offline
           ? "border-amber-400/50 bg-amber-950/90 text-amber-100"
           : "border-emerald-400/50 bg-emerald-950/90 text-emerald-100"

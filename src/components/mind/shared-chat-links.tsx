@@ -4,6 +4,21 @@ import { chatTextDigest, shareableChatText, type SharedText } from "@/lib/mind/c
 import type { Chat } from "@/lib/mind/types";
 
 type LinkRow = { id: string; chatId: string; createdAt: string };
+function isLinkRow(value: unknown): value is LinkRow {
+  if (!value || typeof value !== "object") return false;
+  const row = value as Record<string, unknown>;
+  return typeof row.id === "string" && typeof row.chatId === "string" && typeof row.createdAt === "string";
+}
+function isSharedText(value: unknown): value is SharedText {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  if (typeof data.title !== "string" || !Array.isArray(data.messages)) return false;
+  return data.messages.every((item) => {
+    if (!item || typeof item !== "object") return false;
+    const msg = item as Record<string, unknown>;
+    return (msg.role === "user" || msg.role === "assistant") && typeof msg.text === "string";
+  });
+}
 export function SharedChatLinks({ owner, chats, initialChatId }: { owner: string; chats: Chat[]; initialChatId?: string }) {
   const [links, setLinks] = useState<LinkRow[] | null>(null);
   const [selected, setSelected] = useState(initialChatId ?? "");
@@ -18,7 +33,7 @@ export function SharedChatLinks({ owner, chats, initialChatId }: { owner: string
     const current = ++revision.current;
     try {
       const result = await shareRequest();
-      if (result.owner !== owner || !Array.isArray(result.links)) throw Error("Reopen Settings for the active account.");
+      if (result.owner !== owner || !Array.isArray(result.links) || !result.links.every(isLinkRow)) throw Error("Reopen Settings for the active account.");
       if (revision.current === current) setLinks(result.links);
     } catch (err) {
       if (revision.current === current) { setLinks(null); setStatus(err instanceof Error ? err.message : "Could not load shared links."); }
@@ -41,6 +56,7 @@ export function SharedChatLinks({ owner, chats, initialChatId }: { owner: string
     try {
       if (action === "review" && id) {
         const result = await shareRequest({ action, ownerId: owner, id });
+        if (!isSharedText(result.text)) throw Error("The shared link preview could not be verified.");
         setReview({ id, text: result.text });
       } else if (action === "revoke") {
         const result = await shareRequest({ action, ownerId: owner, id });

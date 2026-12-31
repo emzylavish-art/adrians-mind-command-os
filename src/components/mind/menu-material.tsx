@@ -34,7 +34,7 @@ export function MenuMotion() {
 
 export function finishMenu(node: HTMLElement | null, phase: "open" | "close" = "open") {
   if (!node) return;
-  const light = document.documentElement.dataset.theme === "light";
+  const light = document.documentElement.dataset.theme === "light" || document.documentElement.dataset.adrianTheme === "daylight";
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.dataset.adrianMotion === "reduce";
   node.classList.add("adrian-menu");
   node.dataset.menuMaterial = "lifted";
@@ -49,7 +49,7 @@ export function finishMenu(node: HTMLElement | null, phase: "open" | "close" = "
   node.style.setProperty("border-radius", "22px", "important");
   node.style.setProperty("box-shadow", light ? "inset 0 1px 0 #fff, 0 24px 60px rgba(15, 23, 42, 0.18)" : "inset 0 1px 0 rgba(255,255,255,0.14), 0 28px 70px rgba(0,0,0,0.55)", "important");
   node.style.setProperty("overflow", "auto", "important");
-  node.style.setProperty("max-height", "min(70vh, 32rem)", "important");
+  node.style.setProperty("max-height", "min(70dvh, 32rem)", "important");
   node.style.setProperty("padding", "8px", "important");
   if (!reduce && node.dataset.menuAnimated !== "1") {
     node.dataset.menuAnimated = "1";
@@ -95,7 +95,7 @@ export function pinShelf(node: HTMLElement | null, width = "min(36rem, calc(100v
   node.style.setProperty("min-width", "0", "important");
   node.style.setProperty("box-sizing", "border-box", "important");
   if (bound) {
-    node.style.setProperty("max-height", "min(70vh, 32rem)", "important");
+    node.style.setProperty("max-height", "min(70dvh, 32rem)", "important");
     node.style.setProperty("overflow", "auto", "important");
   }
   requestAnimationFrame(() => {
@@ -164,17 +164,28 @@ export function ComposerMore({ children, testId, onOpen }: { children: ReactNode
       const summary = details.querySelector("summary")!;
       const anchor = summary.getBoundingClientRect();
       const viewport = window.visualViewport;
+      const leftEdge = viewport?.offsetLeft ?? 0;
+      const topEdge = viewport?.offsetTop ?? 0;
       const height = viewport?.height ?? innerHeight;
       const width = viewport?.width ?? innerWidth;
       const gap = 8;
-      const panelWidth = Math.min(440, width - gap * 2);
-      const above = anchor.top - gap * 2;
-      const below = height - anchor.bottom - gap * 2;
+      const panelWidth = Math.max(0, Math.min(440, width - gap * 2));
+      const above = Math.max(0, anchor.top - topEdge - gap * 2);
+      const below = Math.max(0, topEdge + height - anchor.bottom - gap * 2);
       const opensAbove = above >= below;
+      const maxH = Math.max(44, opensAbove ? above : below);
       menu.style.setProperty("--menu-width", `${panelWidth}px`);
-      menu.style.setProperty("--menu-left", `${Math.max(gap, Math.min(anchor.left, width - panelWidth - gap))}px`);
-      menu.style.setProperty("--menu-height", `${Math.max(44, opensAbove ? above : below)}px`);
-      menu.style.setProperty("--menu-top", `${opensAbove ? Math.max(gap, anchor.top - menu.offsetHeight - gap) : anchor.bottom + gap}px`);
+      menu.style.setProperty("--menu-left", `${Math.max(leftEdge + gap, Math.min(anchor.left, leftEdge + width - panelWidth - gap))}px`);
+      menu.style.setProperty("--menu-height", `${maxH}px`);
+      const applyTop = () => {
+        if (!menu.matches(":popover-open")) return;
+        const measured = Math.min(menu.offsetHeight || maxH, maxH);
+        const rawTop = opensAbove ? anchor.top - measured - gap : anchor.bottom + gap;
+        const clampedTop = Math.max(topEdge + gap, Math.min(rawTop, topEdge + height - measured - gap));
+        menu.style.setProperty("--menu-top", `${clampedTop}px`);
+      };
+      applyTop();
+      requestAnimationFrame(applyTop);
     };
     if (open) { if (!menu.matches(":popover-open")) menu.showPopover(); position(); }
     else if (menu.matches(":popover-open")) menu.hidePopover();
@@ -188,12 +199,14 @@ export function ComposerMore({ children, testId, onOpen }: { children: ReactNode
     document.addEventListener("keydown", closeEscape, true);
     window.addEventListener("resize", position);
     window.visualViewport?.addEventListener("resize", position);
+    window.visualViewport?.addEventListener("scroll", position);
     document.addEventListener("scroll", position, true);
     return () => {
       document.removeEventListener("pointerdown", closeOutside);
       document.removeEventListener("keydown", closeEscape, true);
       window.removeEventListener("resize", position);
       window.visualViewport?.removeEventListener("resize", position);
+      window.visualViewport?.removeEventListener("scroll", position);
       document.removeEventListener("scroll", position, true);
     };
   }, [open]);
@@ -362,7 +375,7 @@ export function AnchoredCard({
     };
   }, [trigger]);
   if (typeof document === "undefined") return null;
-  const light = document.documentElement.dataset.theme === "light";
+  const light = document.documentElement.dataset.theme === "light" || document.documentElement.dataset.adrianTheme === "daylight";
   const card = (
     <div
       ref={panel}
@@ -385,7 +398,7 @@ export function AnchoredCard({
         borderRadius: 22,
         boxShadow: light ? "0 24px 60px rgba(15, 23, 42, 0.18)" : "0 28px 70px rgba(0,0,0,0.55)",
         overflow: "auto",
-        maxHeight: "min(70vh, 32rem)",
+        maxHeight: "min(70dvh, 32rem)",
         padding: 8,
       }}
       onMouseDown={(event) => event.stopPropagation()}

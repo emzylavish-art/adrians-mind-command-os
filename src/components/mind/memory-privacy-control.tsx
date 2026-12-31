@@ -43,12 +43,12 @@ export function MemoryPrivacyControl({ ownerId, request = fetch, onPolicy }: { o
     } catch (cause) { if (run === generation.current && owner === current.current.ownerId) { setError(cause instanceof Error ? cause.message : "The memory setting was not saved."); current.current.onPolicy?.(null); } }
     finally { if (run === generation.current && owner === current.current.ownerId) setPending(false); }
   };
-  return <section className="rounded-xl border border-white/10 bg-white/[.025] p-4 space-y-2" aria-labelledby="memory-privacy-title">
+  return <section className="rounded-xl border border-line bg-surface p-4 space-y-2" aria-labelledby="memory-privacy-title">
     <h3 id="memory-privacy-title" className="text-sm font-medium">Account memory privacy</h3>
-    <label className="flex gap-3 items-center text-sm"><input type="checkbox" checked={policy?.suspended ?? false} disabled={!policy || pending} onChange={(event) => void change(event.target.checked)} />Suspend saved context across all chats</label>
-    <p className="text-xs text-muted-foreground">Pauses saved memory, bot knowledge and project context for this account. Existing notes and chat preferences stay saved. New sends and retries check this setting on the server. A request already sent cannot be recalled.</p>
+    <label className="flex min-h-11 gap-3 items-center text-sm"><input type="checkbox" checked={policy?.suspended ?? false} disabled={!policy || pending} onChange={(event) => void change(event.target.checked)} />Suspend saved context across all chats</label>
+    <p className="text-xs text-muted">Pauses saved memory, bot knowledge and project context for this account. Existing notes and chat preferences stay saved. New sends and retries check this setting on the server. A request already sent cannot be recalled.</p>
     <p className="text-xs" role="status">{pending ? "Checking the account setting…" : policy ? policy.suspended ? "Suspended on the server." : "Saved context follows each chat's settings." : "Current server setting is unknown."}</p>
     {error && <p className="text-xs text-amber-300" role="alert">{error}</p>}
-    <button type="button" className="text-xs underline" disabled={pending} onClick={() => void read()}>Refresh account setting</button>
+    <button type="button" className="min-h-11 text-xs underline" disabled={pending} onClick={() => void read()}>Refresh account setting</button>
   </section>;
 }

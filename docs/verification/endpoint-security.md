@@ -2,7 +2,7 @@
 
 This checked-in inventory covers every direct route handler and exported TanStack server function discovered from TypeScript AST. A new route, HTTP method, RPC export, removed guard marker or undocumented public exception fails the normal test runner. Guard-source checks establish code reachability contracts; they do not substitute for live penetration testing or prove that a browser/provider/device was exercised.
 
-94 routes · 139 HTTP method contracts · 75 RPC exports.
+95 routes · 141 HTTP method contracts · 75 RPC exports.
 
 ## Shared policies
 
@@ -51,6 +51,7 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | `/api/mind/dispatch-policy` | GET, POST | owner_origin | Authenticated owner reads settings and approves changes. Browser mutations require the current origin. Financial policy actions scope the request to that owner. Sources: `src/routes/api/mind/dispatch-policy.ts` |
 | `/api/mind/fleet/execute` | POST | owner_origin | Rechecks the current account, emergency control and saved run for external steps. Sources: `src/routes/api/mind/fleet/execute.ts` |
 | `/api/mind/fleet/history` | POST | owner_origin | Clears selected terminal records from the verified owner’s workspace. Sources: `src/routes/api/mind/fleet/history.ts` |
+| `/api/mind/gateway-router` | GET, POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Free-model auto-router; responses carry route records with provider/model names only, never keys. Sources: `src/routes/api/mind/gateway-router.ts` |
 | `/api/mind/health` | GET | public_status | Compatibility probe redirects to the canonical sanitized dashboard health status and performs no account mutation or provider dispatch. Sources: `src/routes/api/mind/health.ts` |
 | `/api/mind/hyperbrowser/key` | POST | owner_origin | Verified session/bearer owner manages a per-account encrypted Hyperbrowser API key; same-origin protection and rate limiting precede credential changes. Sources: `src/routes/api/mind/hyperbrowser/key.ts` |
 | `/api/mind/kimi/browser` | DELETE, GET, POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Build and legacy Kimi aliases share the named runtime-specific handler; target selection is explicit. Sources: `src/lib/mind/kimi/hosted/browser-route.server.ts` |

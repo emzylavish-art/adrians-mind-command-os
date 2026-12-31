@@ -46,12 +46,12 @@ export function recoverableTurnResponse(input: {
       try {
         const part = await reader.read();
         if (finished) return;
-        if (part.done) { await complete(true); controller.close(); return; }
+        if (part.done) { await complete(true); try { controller.close(); } catch { /* already closed */ } return; }
         size += part.value.length;
         if (retain && size <= MAX_RECOVERY_BYTES) chunks.push(part.value.slice());
         else chunks.length = 0;
         controller.enqueue(part.value);
-      } catch (error) { await complete(false); controller.error(error); }
+      } catch (error) { await complete(false); try { controller.error(error); } catch { /* already closed */ } }
     },
     async cancel(reason) {
       const completion = complete(false);

@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Keep the mobile Chat queue dialog inside the viewport and keep the mobile sidebar usable.",
+  "constraints": "Chat only. Do not modify src/lib/mind/workspace.ts or .github/workflows. No new dependencies. Do not weaken tests.",
+  "sourceOfTruth": "Bug hunter report for preview/chat-r15 064305cb1; src/components/mind/composer-queue.css and modal-overlay.ts.",
+  "scope": "Preserve the mobile queue dialog translate reset in production CSS; Lightning CSS removed translate: none as an initial value.",
+  "risks": "Low; only the mobile queue dialog rule changes. Desktop centering remains unchanged.",
+  "acceptanceCriteria": [
+    "composer-queue.css clamps .overlay-panel.composer-queue-dialog to calc(100vw - 1rem) with animation: none and transform: none up to max-width: 767px."
+  ],
+  "verification": [
+    "Typecheck passed",
+    "Production build passed",
+    "Playwright production build at 390x844, 320x640 and 1440x900: dialog inside viewport and closes; mobile sidebar clickable after New chat",
+    "Final production build retains the translate reset; 36/36 targeted tests pass."
+  ],
+  "implementation": {
+    "summary": "Append a mobile-only queue dialog rule that resets translate with a CSS variable fallback, which survives production minification.",
+    "files": [
+      "src/components/mind/composer-queue.css"
+    ]
+  }
+}

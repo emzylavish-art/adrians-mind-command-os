@@ -162,12 +162,14 @@ export default defineConfig(({ command, isPreview }) => ({
     strictPort: true,
   },
   resolve: {
+    dedupe: ["react", "react-dom"],
     tsconfigPaths: true,
     alias: {
       talkinghead: fileURLToPath(new URL("./vendor/talkinghead/modules/talkinghead.mjs", import.meta.url)),
     },
   },
   optimizeDeps: {
+    include: ["react", "react-dom", "react/jsx-runtime", "react/jsx-dev-runtime", "@radix-ui/react-dialog"],
     exclude: ["@nuancelabs/js-sdk"],
   },
   plugins: [

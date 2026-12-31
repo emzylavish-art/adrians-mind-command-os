@@ -29,7 +29,7 @@ export function VoiceModeBadge(props: {
       ) : null}
       <button
         type="button"
-        className="min-h-9 rounded-panel border border-line px-2 text-xs"
+        className="min-h-11 rounded-panel border border-line px-3 text-xs"
         onClick={props.onToggle}
         aria-label={`Switch voice mode (currently ${label})`}
         data-testid={`voice-mode-toggle-${placement}`}

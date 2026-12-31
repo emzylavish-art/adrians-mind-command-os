@@ -17,6 +17,10 @@ export function CameraCapture({
   onCapture: (dataUrl: string, name: string) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const streamRef = useRef<MediaStream | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
@@ -108,6 +112,27 @@ export function CameraCapture({
     };
   }, [open, facing]);
 
+  useEffect(() => {
+    if (!open) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialogRef.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        onCloseRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      if (previousFocusRef.current?.isConnected) {
+        previousFocusRef.current.focus({ preventScroll: true });
+      }
+      previousFocusRef.current = null;
+    };
+  }, [open]);
+
   if (!open) return null;
 
   async function snap(closeAfter: boolean) {
@@ -145,7 +170,7 @@ export function CameraCapture({
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-label="Camera capture">
-      <div className="w-full max-w-lg rounded-panel border border-line bg-surface p-4">
+      <div ref={dialogRef} className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-panel border border-line bg-surface p-4">
         <h3 className="font-display text-xl font-bold">Camera</h3>
         <p className="mt-1 text-sm text-muted">
           Capture adds a chip. Use Burst to take several without closing. Tracks stop when you close.

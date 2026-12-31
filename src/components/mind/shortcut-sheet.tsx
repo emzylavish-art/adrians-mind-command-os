@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { shortcutGroupsForSheet, type ShortcutGroup } from "@/components/mind/shortcuts-catalog";
 import { finishMenu, MenuMotion } from "@/components/mind/menu-material";
 
@@ -30,14 +30,14 @@ export function ShortcutSheet(props: {
       }}
     >
       <MenuMotion />
-      <div className="shortcut-sheet-panel" ref={finishMenu} style={{ position: "fixed", top: 72, right: 16, width: "min(24rem, calc(100vw - 24px))" }}>
+      <div className="shortcut-sheet-panel" ref={finishMenu} style={{ position: "fixed", top: 72, right: 16, width: "min(24rem, calc(100vw - 24px))", maxHeight: "calc(100dvh - 88px)", overflowY: "auto" }}>
         <header className="shortcut-sheet-header">
           <div>
             <p className="shortcut-sheet-kicker">Keyboard</p>
             <h2 className="shortcut-sheet-title">Shortcuts</h2>
             <p className="shortcut-sheet-lead">Only bindings that exist in this build. No decorative fakes.</p>
           </div>
-          <button type="button" className="shortcut-sheet-close focus-ring" onClick={props.onClose} aria-label="Close shortcuts" data-testid="shortcut-sheet-close">
+          <button type="button" className="shortcut-sheet-close focus-ring min-h-11 min-w-11" onClick={props.onClose} aria-label="Close shortcuts" data-testid="shortcut-sheet-close">
             Esc
           </button>
         </header>
@@ -75,6 +75,20 @@ export function ShortcutSheet(props: {
  */
 export function ShortcutSheetHost() {
   const [open, setOpen] = useState(false);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>('[data-testid="shortcut-sheet-close"]')?.focus();
+      });
+    } else if (previousFocusRef.current) {
+      const target = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (target.isConnected) target.focus({ preventScroll: true });
+    }
+  }, [open]);
 
   useEffect(() => {
     const isEditable = (target: EventTarget | null) => {

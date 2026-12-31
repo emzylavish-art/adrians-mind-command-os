@@ -19,7 +19,7 @@ import { readInterface } from "@/lib/mind/interface-preferences";
 import { ArchiveSettings, StorageSettings, SharedChatLinks } from "./storage-settings";
 import { chord, submitOnKey, KEY_ACTIONS, type Action as ShortcutAction } from "@/lib/mind/interface-preferences";
 import type { SettingsPane } from "@/lib/mind/app-location";
-import { ChatPane, ComposerQueue, queueRemovalMatches, StagedTextActions, NotionPreviewPanel } from "./chat-pane";
+import { ChatPane, ChatEmptyHero, ComposerQueue, queueRemovalMatches, StagedTextActions, NotionPreviewPanel } from "./chat-pane";
 import type { ChatReadingPositions } from "./chat-pane";
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ProviderPicker } from "./chat-controls";
 import { stamp, PRODUCT_LOGO, savedMcpPresentation, retryTargetMatches, chatTranscriptText, requestTranscriptDownload } from "./chat-presentation";
@@ -318,7 +318,7 @@ import { canSend } from "@/lib/mind/send-gate";
 import { cueMessage, dropCued, EMPTY_CUE, hasCueAttachments, moveCued, readCue, receiveTransferredCue, type CuedFile, type CuedMessage } from "@/lib/mind/message-cue";
 import { saveFailureMessage } from "@/lib/mind/save-error";
 import { resetVoice } from "@/lib/mind/settings-reset";
-import { FirstSteps } from "@/components/mind/first-steps";
+import { FirstSteps, HeaderContextControls } from "@/components/mind/first-steps";
 import { applyMotionChoice, MOTION_KEY, readMotionChoice, type MotionChoice } from "@/lib/mind/apple-motion";
 import { FIRST_STEPS_KEY, readFirstSteps, reopenFirstSteps, type FirstStepId, type FirstStepsState } from "@/lib/mind/first-steps";
 import {
@@ -456,7 +456,7 @@ function showRailLabel(node: HTMLElement | null) {
 }
 const NAV_GROUPS: { label: string; items: { id: View; label: string; icon: typeof Home }[] }[] = [
   {
-    label: "Work",
+    label: "OS",
     items: [
       { id: "build", label: "Build", icon: Terminal },
       { id: "trading", label: "Trading", icon: TrendingUp },
@@ -467,7 +467,7 @@ const NAV_GROUPS: { label: string; items: { id: View; label: string; icon: typeo
     ],
   },
   {
-    label: "Connect",
+    label: "CONNECT",
     items: [
       { id: "connected", label: "Plugins", icon: Zap },
       { id: "scheduled", label: "Scheduled", icon: CalendarClock },
@@ -1928,7 +1928,11 @@ const controlsPopoverAnchor = useCallback(() => {
   }
 
   useEffect(() => {
-    setRatings(readRatings(localStorage, ratingOwner));
+    try {
+      setRatings(readRatings(localStorage, ratingOwner));
+    } catch {
+      setRatings([]);
+    }
   }, [ratingOwner]);
 
   function rateReply(messageId: string, score: 1 | 2 | 3 | 4 | 5, model: string | null) {
@@ -2793,11 +2797,19 @@ const controlsPopoverAnchor = useCallback(() => {
 
   function rememberHiddenSettings(next: string[]) {
     setHiddenSettings(next);
-    localStorage.setItem(HIDDEN_SETTINGS_SECTIONS_KEY, JSON.stringify(next));
+    try {
+      localStorage.setItem(HIDDEN_SETTINGS_SECTIONS_KEY, JSON.stringify(next));
+    } catch {
+      /* a private browser can refuse storage */
+    }
   }
 
   useEffect(() => {
-    setHiddenSettings(readHiddenSections(localStorage.getItem(HIDDEN_SETTINGS_SECTIONS_KEY)));
+    try {
+      setHiddenSettings(readHiddenSections(localStorage.getItem(HIDDEN_SETTINGS_SECTIONS_KEY)));
+    } catch {
+      setHiddenSettings([]);
+    }
   }, []);
 
   function confirmPending() {
@@ -3717,6 +3729,7 @@ const controlsPopoverAnchor = useCallback(() => {
         signal,
         headers: {
           "x-mind-turn-id": request.id,
+          "x-mind-chat-gateway": "1",
           "content-type": "application/json",
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
@@ -4059,7 +4072,7 @@ const controlsPopoverAnchor = useCallback(() => {
     if (!selectionLoaded) { setNotice("Loading your model selection. Your draft is ready to send when it finishes."); return; }
     if (busy || turnInFlight.current) return;
     const text = draft.trim();
-    const images = snapshotImages(pendingImages);
+    const images = snapshotImages(pendingImagesRef.current);
     const file = staged;
     const gate = canSend({ halted: wsRef.current.halted, busy });
     if (!gate.ok) {
@@ -4440,7 +4453,7 @@ const controlsPopoverAnchor = useCallback(() => {
       return;
     }
     const text = draft.trim();
-    const images = snapshotImages(pendingImages);
+    const images = snapshotImages(pendingImagesRef.current);
     const file = staged;
     const gate = canSend({ halted: wsRef.current.halted, busy });
     if (!gate.ok) {
@@ -5019,6 +5032,7 @@ const controlsPopoverAnchor = useCallback(() => {
     } catch {
       const error = "That image could not be prepared.";
       setError(error);
+      setNotice(null);
       return { ok: false, error };
     }
   }
@@ -6954,6 +6968,8 @@ const controlsPopoverAnchor = useCallback(() => {
             className="grid size-11 place-items-center rounded-full bg-white/8"
             aria-label="Search workspace"
             onClick={() => {
+              navWasOpenRef.current = false;
+              closeMenus("palette");
               setPaletteOpen(true);
               setNavOpen(false);
               window.setTimeout(() => searchRef.current?.focus(), 0);
@@ -7020,7 +7036,7 @@ const controlsPopoverAnchor = useCallback(() => {
             className={`nav-item flex min-h-11 items-center gap-3 rounded-2xl px-3 text-sm font-medium text-muted ${compactRail ? "justify-center" : ""}`}
             onClick={() => setNavOpen(false)}
           >
-            <img className="service-mark size-5 rounded-md object-cover" src="/brand/marks/explore.png" alt="" width={22} height={22} />
+            <Sparkles className="size-5 shrink-0" strokeWidth={1.7} aria-hidden="true" />
             {!compactRail && "Explore"}
           </Link>
           <Link
@@ -7029,7 +7045,7 @@ const controlsPopoverAnchor = useCallback(() => {
             className={`nav-item flex min-h-11 items-center gap-3 rounded-2xl px-3 text-sm font-medium text-muted ${compactRail ? "justify-center" : ""}`}
             onClick={() => setNavOpen(false)}
           >
-            <img className="service-mark size-5 rounded-md object-cover" src="/brand/marks/research.png" alt="" width={22} height={22} />
+            <Search className="size-5 shrink-0" strokeWidth={1.7} aria-hidden="true" />
             {!compactRail && "Research"}
           </Link>
           <Link
@@ -7049,7 +7065,7 @@ const controlsPopoverAnchor = useCallback(() => {
             className={`nav-item flex min-h-11 w-full items-center gap-3 rounded-2xl px-3 text-sm font-medium ${view === "social" ? "nav-item-active" : "text-muted"} ${compactRail ? "justify-center" : ""}`}
             onClick={openSocial}
           >
-            <img className="service-mark size-5 rounded-md object-cover" src="/apps/social/assets/mark.jpg" alt="" width={22} height={22} />
+            <MessageSquare className="size-5 shrink-0" strokeWidth={1.7} aria-hidden="true" />
             {!compactRail && "Adrian Social"}
           </button>
           <Link
@@ -7060,7 +7076,7 @@ const controlsPopoverAnchor = useCallback(() => {
             className={`nav-item flex min-h-11 items-center gap-3 rounded-2xl px-3 text-sm font-medium text-muted ${compactRail ? "justify-center" : ""}`}
             onClick={() => setNavOpen(false)}
           >
-            <img className="service-mark size-5 rounded-md object-cover" src="/brand/marks/gpt-wrapper.svg" alt="" width={22} height={22} />
+            <LayoutDashboard className="size-5 shrink-0" strokeWidth={1.7} aria-hidden="true" />
             {!compactRail && "GPT wrapper"}
           </Link>
           {!compactRail && (
@@ -7112,7 +7128,7 @@ const controlsPopoverAnchor = useCallback(() => {
             ) : null}
             </>
           )}
-          {!compactRail && <div className="mx-3 my-3 border-t border-white/10" />}
+          {!compactRail && <div className="mx-3 my-3 border-t border-line" />}
           {!compactRail && (
             <div className="mb-4" data-testid="sidebar-recent">
               <p className="px-3 pb-2 text-xs font-medium text-muted">Recent conversations</p>
@@ -7226,6 +7242,7 @@ const controlsPopoverAnchor = useCallback(() => {
             <span aria-hidden="true" className="text-muted/60">/</span>
             <span className="max-w-40 truncate font-medium text-fg">{TITLES[view] ?? "Chat"}</span>
           </div>
+          <HeaderContextControls temporary={temporary} onToggleTemporary={() => setTemporary((on) => !on)} projectCount={ws.projects.filter((project) => !project.archived).length} memoryCount={ws.memories.length} activeModelLabel={controlsModelLabel} onOpenProjects={() => { setView("projects"); setNavOpen(false); closeMenus(); }} onOpenMemory={() => { setView("memory"); setNavOpen(false); closeMenus(); }} onOpenControls={() => { closeMenus("controls"); setControlsOpen(true); }} spacesActive={view === "projects"} onToggleSpaces={() => { setView(view === "projects" ? "command" : "projects"); setNavOpen(false); closeMenus(); }} />
           <div className="command-search relative min-w-0 flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" />
             <input
@@ -7257,7 +7274,7 @@ const controlsPopoverAnchor = useCallback(() => {
             <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-muted">{typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K"}</span>
             {paletteOpen && (
               <>
-              <button type="button" className="fixed inset-0 z-[145] cursor-default bg-black/55 backdrop-blur-[2px]" aria-label="Close Spotlight search" onClick={() => { setPaletteOpen(false); searchRef.current?.focus(); }} /><div id="command-palette" ref={finishMenu} className="command-palette floating-menu fixed left-1/2 top-[12vh] z-[160] w-[min(560px,calc(100vw-2rem))] -translate-x-1/2" role="listbox" aria-label="Spotlight search results">
+              <button type="button" className="fixed inset-0 z-[145] cursor-default bg-black/55 backdrop-blur-[2px]" aria-label="Close Spotlight search" onClick={() => { setPaletteOpen(false); searchRef.current?.focus(); }} /><div id="command-palette" ref={finishMenu} className="command-palette floating-menu fixed left-1/2 top-[12dvh] z-[160] w-[min(560px,calc(100vw-2rem))] -translate-x-1/2" role="listbox" aria-label="Spotlight search results">
                 <label className="flex items-center gap-2 px-3 text-xs">Filter<select className="min-h-11 max-w-full bg-bg px-2" value={paletteFilter} onChange={(event) => { setPaletteFilter(event.target.value as typeof paletteFilter); setPaletteIndex(0); setPaletteLimit(50); }}><option value="all">All resources</option>{[["dashboard", "Dashboard worlds"], ["chat", "Chats"], ["projects", "Projects"], ["files", "Files"], ["memory", "Notes"], ["agents", "Agents"], ["runs", "Runs"], ["research", "Research"], ["scheduled", "Schedules"], ["connected", "Connections"], ["skills", "Skills"], ["activity", "Activity"]].map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
                 <p className="px-3 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">{hits.length} results</p>
                 {palettePinKind(hits[paletteIndex]) && <button type="button" className="min-h-11 px-3 text-xs" aria-keyshortcuts="Alt+P" aria-pressed={selectedHitPinned} onClick={() => pinPaletteHit(hits[paletteIndex])}>{selectedHitPinned ? "Unpin" : "Pin"} selected result · Alt P</button>}
@@ -7707,15 +7724,7 @@ const controlsPopoverAnchor = useCallback(() => {
               <div className="masthead flex w-full items-center gap-3">
                 <div className="flex w-full flex-wrap items-end justify-between gap-3">
                   <div className="w-full min-w-0">
-                    <div className="home-greeting">
-                      <img src="/brand/logo-mark.jpg" alt="" width={52} height={52} />
-                      <div>
-                        <h1 className="font-display text-3xl font-bold md:text-4xl">
-                          <span data-greeting={greet}>{greet}</span>, <span className="text-accent">Adrian</span>
-                        </h1>
-                        <p className="text-sm text-muted">What would you like to work on?</p>
-                      </div>
-                    </div>
+                    <ChatEmptyHero title="Adrian’s Mind OS" subtitle={`${greet}, Adrian`} />
                     <ModuleSuggestions draft={draft} onPick={pickModule} />
                     {ws.chats.length > 0 ? (
                       <div className="mt-3 w-full" aria-label="Recent">
@@ -7819,7 +7828,7 @@ const controlsPopoverAnchor = useCallback(() => {
                         event.currentTarget.form?.requestSubmit();
                       }
                     }}
-                    placeholder={homeAction === "image" ? "Describe the image" : homeAction === "video" ? "Describe the video" : homeAction === "write" ? "What should I write or edit?" : homeAction === "search" ? "Search the web" : "Ask Adrian"}
+                    placeholder={homeAction === "image" ? "Describe the image" : homeAction === "video" ? "Describe the video" : homeAction === "write" ? "What should I write or edit?" : homeAction === "search" ? "Search the web" : "Ask Adrian anything (Type '/' for tasks, '@' to mention)"}
                     aria-label="Command"
                     data-testid="home-command"
                     rows={3}

@@ -43,8 +43,8 @@
 .queue-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
 .queue-actions > * { flex: 0 1 auto; }
 
-@media (max-width: 640px) {
-  .composer-queue { gap: .25rem; }
+@media (max-width: 767px) {
+  .composer-queue { gap: .25rem; max-width: 100%; }
   .composer-queue :is(.queue-add, .queue-view) { gap: .3rem; padding-inline: .45rem; }
   .composer-queue .queue-view { width: 44px; padding-inline: .3rem; }
   .overlay-panel.composer-queue-dialog {
@@ -54,11 +54,13 @@
     right: .5rem !important;
     top: auto !important;
     bottom: max(.5rem, env(safe-area-inset-bottom)) !important;
+    margin: 0 !important;
     translate: none !important;
     transform: none !important;
-    width: auto !important;
+    animation: none !important;
+    width: calc(100vw - 1rem) !important;
     min-width: 0 !important;
-    max-width: none !important;
+    max-width: calc(100vw - 1rem) !important;
     max-height: min(78dvh, 42rem) !important;
     overflow-x: hidden !important;
     overflow-y: auto !important;
@@ -74,15 +76,15 @@
 }
 
 @media (max-width: 420px) {
-  #chat-thread form.thread-composer .composer-toolbar .queue-add {
+  :is(#chat-thread form.thread-composer, #command-home .composer-dock) .composer-toolbar .queue-add {
     width: auto;
     padding-inline: .5rem !important;
   }
-  #chat-thread form.thread-composer .composer-toolbar .queue-view {
+  :is(#chat-thread form.thread-composer, #command-home .composer-dock) .composer-toolbar .queue-view {
     width: 44px;
     padding-inline: .3rem !important;
   }
-  #chat-thread form.thread-composer .composer-toolbar button:is(.gpt-voice, .composer-mic-dictate) {
+  :is(#chat-thread form.thread-composer, #command-home .composer-dock) .composer-toolbar button:is(.gpt-voice, .composer-mic-dictate) {
     width: 44px;
     min-width: 44px;
     padding-inline: 0 !important;
@@ -90,7 +92,7 @@
     justify-content: center;
     font-size: 0 !important;
   }
-  #chat-thread form.thread-composer .composer-toolbar :is(.queue-add, .queue-view) svg { flex: none; }
+  :is(#chat-thread form.thread-composer, #command-home .composer-dock) .composer-toolbar :is(.queue-add, .queue-view) svg { flex: none; }
 }
 
 @keyframes queue-appear {
@@ -102,3 +104,144 @@
   .composer-queue button, .queue-sheet, .queue-sheet button { animation: none; transition: none; }
 }
 html[data-adrian-motion="reduce"] :is(.composer-queue button, .queue-sheet, .queue-sheet button) { animation: none; transition: none; }
+
+/* Round 13: portaled Queue modal (ModalOverlay Dialog.Portal) + compact populated pill + reduced-motion visibility */
+.queue-view--populated {
+  border-color: rgba(139, 92, 246, 0.52);
+  background: rgba(124, 58, 237, 0.22);
+  color: #f5f3ff;
+  font-weight: 600;
+  white-space: nowrap;
+}
+html[data-theme="light"] .queue-view--populated,
+html[data-adrian-theme="daylight"] .queue-view--populated {
+  border-color: rgba(79, 70, 229, 0.45);
+  background: rgba(79, 70, 229, 0.12);
+  color: #1e1b4b;
+}
+.queue-count-suffix {
+  font-weight: 500;
+}
+@media (max-width: 379px) {
+  .queue-count-suffix {
+    display: none;
+  }
+}
+body > .fixed.inset-0.z-40 {
+  z-index: 999 !important;
+}
+.overlay-panel.composer-queue-dialog {
+  position: fixed !important;
+  z-index: 1000 !important;
+  width: min(calc(100vw - 1.5rem), 29rem);
+  max-width: min(calc(100vw - 1.5rem), 29rem);
+  max-height: 85dvh;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.75rem;
+  border-radius: 1rem;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: #0d1220;
+  color: #f1f5f9;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.55);
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  box-sizing: border-box;
+}
+html[data-theme="light"] .overlay-panel.composer-queue-dialog,
+html[data-adrian-theme="daylight"] .overlay-panel.composer-queue-dialog {
+  border-color: rgba(15, 23, 42, 0.14);
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.16);
+}
+.overlay-panel.composer-queue-dialog .queue-sheet {
+  padding: 0;
+  animation: queue-appear 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.overlay-panel.composer-queue-dialog .queue-sheet-heading {
+  gap: 0.5rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+}
+html[data-theme="light"] .overlay-panel.composer-queue-dialog .queue-sheet-heading,
+html[data-adrian-theme="daylight"] .overlay-panel.composer-queue-dialog .queue-sheet-heading {
+  border-bottom-color: rgba(15, 23, 42, 0.1);
+}
+.overlay-panel.composer-queue-dialog .queue-description {
+  margin-block: 0.35rem 0.5rem;
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+.overlay-panel.composer-queue-dialog .queue-list {
+  gap: 0.45rem;
+  margin-top: 0.45rem;
+}
+.overlay-panel.composer-queue-dialog .queue-row {
+  padding: 0.55rem 0.65rem;
+  border-radius: 0.75rem;
+  border-color: rgba(148, 163, 184, 0.18);
+  background: rgba(255, 255, 255, 0.03);
+}
+html[data-theme="light"] .overlay-panel.composer-queue-dialog .queue-row,
+html[data-adrian-theme="daylight"] .overlay-panel.composer-queue-dialog .queue-row {
+  border-color: rgba(15, 23, 42, 0.12);
+  background: rgba(15, 23, 42, 0.03);
+}
+.overlay-panel.composer-queue-dialog .queue-row-header {
+  gap: 0.35rem;
+  font-size: 0.72rem;
+  line-height: 1.2;
+}
+.overlay-panel.composer-queue-dialog .queue-message {
+  margin-block: 0.25rem 0.4rem;
+  font-size: 0.84rem;
+  line-height: 1.3;
+  max-height: 5.5rem;
+}
+.overlay-panel.composer-queue-dialog .queue-actions {
+  display: flex;
+  flex-wrap: wrap !important;
+  gap: 0.35rem;
+  overflow-x: visible !important;
+}
+.overlay-panel.composer-queue-dialog .queue-actions > :is(.queue-action, .queue-icon),
+.overlay-panel.composer-queue-dialog .queue-icon {
+  min-width: 40px;
+  min-height: 40px;
+  height: 40px;
+  padding-inline: 0.6rem;
+  font-size: 0.78rem;
+}
+.overlay-panel.composer-queue-dialog .queue-actions > .queue-icon,
+.overlay-panel.composer-queue-dialog .queue-sheet-heading > .queue-icon {
+  width: 40px;
+  padding-inline: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .overlay-panel.composer-queue-dialog,
+  .overlay-panel.composer-queue-dialog .queue-sheet {
+    opacity: 1 !important;
+    visibility: visible !important;
+    pointer-events: auto !important;
+    animation: none !important;
+    transition: none !important;
+  }
+}
+html[data-adrian-motion="reduce"] .overlay-panel.composer-queue-dialog,
+html[data-adrian-motion="reduce"] .overlay-panel.composer-queue-dialog .queue-sheet {
+  opacity: 1 !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+  animation: none !important;
+  transition: none !important;
+}
+
+/* The production minifier removes the initial translate: none value above. */
+@media (max-width: 767px) {
+  .overlay-panel.composer-queue-dialog {
+    translate: var(--queue-dialog-translate, 0 0) !important;
+  }
+}

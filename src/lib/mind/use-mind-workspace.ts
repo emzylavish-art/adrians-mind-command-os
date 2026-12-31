@@ -246,11 +246,15 @@ export function useMindWorkspace(userId: string | null = "dev-user", email: stri
   useEffect(() => {
     if (!ready || !userId) return;
     const reconcile = (event: StorageEvent) => {
-      if (event.key !== accountWorkspaceKey(userId) || event.storageArea !== localStorage) return;
-      const stored = loadWorkspaceForAccount(localStorage, userId, email);
-      const base = scope.browserBase;
-      scope.browserBase = stored;
-      setWs((current) => mergeWorkspaceEdits(stored, base, current));
+      try {
+        if (event.key !== accountWorkspaceKey(userId) || event.storageArea !== localStorage) return;
+        const stored = loadWorkspaceForAccount(localStorage, userId, email);
+        const base = scope.browserBase;
+        scope.browserBase = stored;
+        setWs((current) => mergeWorkspaceEdits(stored, base, current));
+      } catch {
+        setSaveError("This browser could not read updated workspace storage from another tab.");
+      }
     };
     window.addEventListener("storage", reconcile);
     return () => window.removeEventListener("storage", reconcile);

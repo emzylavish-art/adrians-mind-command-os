@@ -129,7 +129,7 @@ export function ToolArguments({ schema, running, draft, onEmpty }: { schema: unk
       )}
       {toolSchema?.properties && Object.keys(toolSchema.properties).length > 0 && (
         <details className="mt-1">
-          <summary className="cursor-pointer">Tool parameters</summary>
+          <summary className="flex min-h-11 cursor-pointer items-center">Tool parameters</summary>
           {Object.entries(toolSchema.properties).map(([name, field]) => (
             <p key={name}>{name} · {field.type} · {requiredFields.includes(name) ? "required" : "optional"}</p>
           ))}

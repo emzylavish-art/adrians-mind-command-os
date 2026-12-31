@@ -30,6 +30,10 @@ function authHeaders(): HeadersInit {
 
 export function CloudPicker({ open, onClose, onAttach, onNotice, purpose = "chat" }: Props) {
   const requestEpoch = useRef(0);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const isOpen = useRef(open);
   isOpen.current = open;
   const [sources, setSources] = useState<CloudConnectionPublic[]>([]);
@@ -156,16 +160,42 @@ export function CloudPicker({ open, onClose, onAttach, onNotice, purpose = "chat
     }
   }
 
+  useEffect(() => {
+    if (!open) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialogRef.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+    return () => {
+      if (previousFocusRef.current?.isConnected) {
+        previousFocusRef.current.focus({ preventScroll: true });
+      }
+      previousFocusRef.current = null;
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !busy) {
+        event.preventDefault();
+        event.stopPropagation();
+        onCloseRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, busy]);
+
   if (!open) return null;
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-label="Cloud files">
-      <div className="flex max-h-[90vh] w-full max-w-lg flex-col rounded-panel border border-line bg-surface p-4">
+      <div ref={dialogRef} className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-y-auto rounded-panel border border-line bg-surface p-4">
         <h3 className="font-display text-xl font-bold">Cloud files</h3>
         <p className="mt-1 text-sm text-muted">{purpose === "library" ? "Choose a text file to save in the selected Library destination." : "Choose a file to attach to this conversation."}</p>
         <div className="mt-3 flex flex-wrap gap-2">
           <button
             type="button"
+            aria-pressed={source === "google_drive"}
             className={`min-h-11 rounded-panel px-3 text-sm ${source === "google_drive" ? "bg-accent text-accent-ink" : "border border-line"}`}
             onClick={() => {
               setSource("google_drive");
@@ -177,6 +207,7 @@ export function CloudPicker({ open, onClose, onAttach, onNotice, purpose = "chat
           </button>
           <button
             type="button"
+            aria-pressed={source === "onedrive"}
             className={`min-h-11 rounded-panel px-3 text-sm ${source === "onedrive" ? "bg-accent text-accent-ink" : "border border-line"}`}
             onClick={() => {
               setSource("onedrive");
