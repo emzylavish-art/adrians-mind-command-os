@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "objective": "Make recovery actionable when an older open tab cannot load a component after deployment.",
+  "constraints": "Do not automatically reload or discard unsaved user input; preserve generic error recovery.",
+  "sourceOfTruth": "Production dashboard failed to fetch a dynamically imported module after a deployment and recovered after the user-facing reload action.",
+  "scope": "Workspace error boundary.",
+  "acceptanceCriteria": ["A module loading failure explains that reloading can recover the page.", "Generic failures retain the retry action and unsaved-text warning."],
+  "implementation": {"summary": "Distinguish module loading failures and provide the reload action without an ineffective retry.", "files": ["src/components/mind/surface-error-boundary.tsx"]},
+  "verification": ["Typecheck and relevant frontend checks."],
+  "risks": "Browser error messages vary; unknown messages retain the generic recovery flow."
+}
