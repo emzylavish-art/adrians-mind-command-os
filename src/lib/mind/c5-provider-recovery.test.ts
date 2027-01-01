@@ -201,7 +201,7 @@ test("C5 AA003 rendered Plugins badges distinguish sign-in, unavailable and a co
       "react/jsx-runtime": jsxRuntime,
       "@/lib/auth/client": { getBearerToken: () => null },
       "@/lib/mind/connectors/oauth-return": { rememberOAuthReturn: () => undefined },
-      "lucide-react": { AudioLines: () => null, Image: () => null, Monitor: () => null, Search: () => null, Cpu: () => null },
+      "lucide-react": { AudioLines: () => null, Compass: () => null, Cpu: () => null, Image: () => null, KeyRound: () => null, Monitor: () => null, Plug: () => null, Search: () => null, Terminal: () => null },
       "./connector-directory": { ConnectorDirectory: () => null },
       "./cloud-browser-settings": { CloudBrowserSettings: () => null },
       "@/lib/mind/connector-directory": { knownBrandLogo },

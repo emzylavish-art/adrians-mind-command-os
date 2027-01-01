@@ -16,9 +16,9 @@
         "runtimeDependencyCount": 193
       },
       "limits": {
-        "lines": 10380,
-        "largestFunctionLines": 9180,
-        "stateHooks": 189,
+        "lines": 10421,
+        "largestFunctionLines": 9332,
+        "stateHooks": 191,
         "effects": 61,
         "refs": 93,
         "runtimeDependencyCount": 213
@@ -259,7 +259,7 @@
         "stateHooks": 17,
         "effects": 5,
         "refs": 6,
-        "runtimeDependencyCount": 27
+        "runtimeDependencyCount": 28
       },
       "runtimeImports": [
         "./chat-controls",

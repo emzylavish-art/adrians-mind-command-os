@@ -22,21 +22,42 @@ export function captureBrowserSpeech(signal: AbortSignal): Promise<{ text: strin
     };
     const abort = () => finish(undefined, "Voice turn canceled.");
     const timer = setTimeout(() => finish(undefined, "No final transcript arrived. Nothing was sent to the answer model."), 30_000);
-    rec.lang = typeof navigator !== "undefined" ? navigator.language : "en-US";
-    rec.continuous = false;
-    rec.interimResults = false;
+    rec.lang = typeof navigator !== "undefined" ? navigator.language || "en-US" : "en-US";
+    rec.continuous = true;
+    rec.interimResults = true;
+    let latest = "";
+    let pauseTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearPause = () => { if (pauseTimer) { clearTimeout(pauseTimer); pauseTimer = null; } };
     rec.onresult = (event) => {
-      const parts: string[] = [];
-      for (let i = event.resultIndex; i < event.results.length; i++) {
+      const finals: string[] = [];
+      const interims: string[] = [];
+      for (let i = 0; i < event.results.length; i++) {
         const result = event.results[i];
-        if (result?.isFinal !== false && result?.[0]?.transcript) parts.push(result[0].transcript);
+        const t = result?.[0]?.transcript?.trim();
+        if (!t) continue;
+        if (result?.isFinal) finals.push(t);
+        else interims.push(t);
       }
-      if (parts.length) finish(parts.join(" "));
+      const next = [...finals, ...interims].join(" ").trim();
+      if (next) latest = next;
+      clearPause();
+      if (finals.length) {
+        pauseTimer = setTimeout(() => finish(latest || finals.join(" ")), 950);
+      }
     };
-    rec.onerror = (event) => finish(undefined, event.error === "not-allowed" ? "Microphone permission was denied." : `Browser recognition failed (${event.error || "unknown"}). Nothing was substituted.`);
-    rec.onend = () => { if (!settled) finish(undefined, "No words were recognized. Nothing was sent to the answer model."); };
-    signal.addEventListener("abort", abort, { once: true });
-    try { rec.start(); } catch { finish(undefined, "Browser speech could not start. Check microphone permission."); }
+    rec.onerror = (event) => {
+      if (event.error === "no-speech" || event.error === "aborted") return;
+      clearPause();
+      finish(undefined, event.error === "not-allowed" ? "Microphone permission was denied." : `Browser recognition failed (${event.error || "unknown"}). Nothing was substituted.`);
+    };
+    rec.onend = () => {
+      clearPause();
+      if (settled) return;
+      if (latest.trim()) finish(latest.trim());
+      else finish(undefined, "No words were recognized. Nothing was sent to the answer model.");
+    };
+    signal.addEventListener("abort", () => { clearPause(); abort(); }, { once: true });
+    try { rec.start(); } catch { clearPause(); finish(undefined, "Browser speech could not start. Check microphone permission."); }
   });
 }
 
@@ -71,21 +92,36 @@ export async function playComposedSpeech(text: string, provider: SpeechEngine, o
     await new Promise<void>((resolve, reject) => {
       const settings = options.output();
       if (settings.muted || options.signal.aborted) { resolve(); return; }
+      try {
+        // Flush any stuck Chromium/Safari utterance and unpause before speaking.
+        if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
+        if (speechSynthesis.paused) speechSynthesis.resume();
+      } catch { /* ignore */ }
       const speech = new SpeechSynthesisUtterance(text);
       speech.volume = Math.min(1, Math.max(0, settings.volume));
-      speech.rate = settings.rate;
+      speech.rate = Math.min(2, Math.max(0.5, settings.rate || 1));
+      if (options.voiceId) {
+        try {
+          const match = speechSynthesis.getVoices().find((v) => v.voiceURI === options.voiceId || v.name === options.voiceId);
+          if (match) speech.voice = match;
+        } catch { /* ignore */ }
+      }
       let settled = false;
+      const watchdogMs = Math.min(90_000, Math.max(12_000, text.length * 140));
+      const watchdog = setTimeout(() => finish(), watchdogMs);
       const finish = (error?: string) => {
         if (settled) return;
         settled = true;
+        clearTimeout(watchdog);
         options.signal.removeEventListener("abort", abort);
         if (error) reject(new Error(error)); else resolve();
       };
-      const abort = () => { speechSynthesis.cancel(); finish(); };
+      const abort = () => { try { speechSynthesis.cancel(); } catch { /* ignore */ } finish(); };
       speech.onend = () => finish();
       speech.onerror = () => finish(options.output().muted || options.signal.aborted ? undefined : "Browser speech playback did not finish.");
       options.signal.addEventListener("abort", abort, { once: true });
       speechSynthesis.speak(speech);
+      try { if (speechSynthesis.paused) speechSynthesis.resume(); } catch { /* ignore */ }
     });
     return { provider: speechEngineLabel(provider) };
   }

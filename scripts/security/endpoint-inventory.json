@@ -3,6 +3,29 @@
   "scope": "all AST-discovered direct route methods and exported createServerFn handlers under src; background worker internal functions retain service/owner checks at their dispatch boundary",
   "routes": [
     {
+      "file": "src/routes/api/$.ts",
+      "path": "/api/$",
+      "methods": [
+        "DELETE",
+        "GET",
+        "HEAD",
+        "OPTIONS",
+        "PATCH",
+        "POST",
+        "PUT"
+      ],
+      "policy": "public_status",
+      "notes": "Sanitized JSON 404 catch-all for unknown /api/* paths so SPA HTML shells never leak.",
+      "evidence": [
+        {
+          "file": "src/routes/api/$.ts",
+          "requires": [
+            "apiNotFound"
+          ]
+        }
+      ]
+    },
+    {
       "file": "src/routes/api/auth/$.ts",
       "path": "/api/auth/$",
       "methods": [
@@ -339,6 +362,26 @@
       ]
     },
     {
+      "file": "src/routes/api/mind/colab.ts",
+      "path": "/api/mind/colab",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "policy": "owner_origin",
+      "notes": "GET exposes static Colab preset metadata only. POST enforces same-origin, verified owner, rate limiting, and HTTPS non-private URL validation.",
+      "evidence": [
+        {
+          "file": "src/routes/api/mind/colab.ts",
+          "requires": [
+            "assertSameOrigin(request)",
+            "requireUserId",
+            "allowSharedMindRequest"
+          ]
+        }
+      ]
+    },
+    {
       "file": "src/routes/api/mind/dashboard/health.ts",
       "path": "/api/mind/dashboard/health",
       "methods": [
@@ -441,7 +484,7 @@
         "POST"
       ],
       "policy": "owner_origin",
-      "notes": "Clears selected terminal records from the verified owner\u2019s workspace.",
+      "notes": "Clears selected terminal records from the verified owner’s workspace.",
       "evidence": [
         {
           "file": "src/routes/api/mind/fleet/history.ts",
@@ -469,6 +512,26 @@
           "requires": [
             "requireUserId",
             "assertSameOrigin"
+          ]
+        }
+      ]
+    },
+    {
+      "file": "src/routes/api/mind/harnesses.ts",
+      "path": "/api/mind/harnesses",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "policy": "owner_origin",
+      "notes": "GET/POST require verified owner and rate limit; POST enforces same-origin. Probes official local CLIs without reading secrets/cookies.",
+      "evidence": [
+        {
+          "file": "src/routes/api/mind/harnesses.ts",
+          "requires": [
+            "assertSameOrigin(request)",
+            "requireUserId",
+            "allowSharedMindRequest"
           ]
         }
       ]
@@ -936,7 +999,7 @@
         "POST"
       ],
       "policy": "owner_origin",
-      "notes": "Reads and updates the verified owner\u2019s dispatch-time memory permissions.",
+      "notes": "Reads and updates the verified owner’s dispatch-time memory permissions.",
       "evidence": [
         {
           "file": "src/routes/api/mind/memory-policy.ts",
@@ -945,6 +1008,26 @@
             "assertSameOrigin",
             "readOwnerMemoryPolicy",
             "writeOwnerMemoryPolicy"
+          ]
+        }
+      ]
+    },
+    {
+      "file": "src/routes/api/mind/memory-spine.ts",
+      "path": "/api/mind/memory-spine",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "policy": "owner_origin",
+      "notes": "Owner-scoped cross-surface memory spine graph; POST enforces same-origin, verified owner, and rate limiting.",
+      "evidence": [
+        {
+          "file": "src/routes/api/mind/memory-spine.ts",
+          "requires": [
+            "assertSameOrigin(request)",
+            "requireUserId",
+            "allowSharedMindRequest"
           ]
         }
       ]
@@ -1730,7 +1813,7 @@
         "POST"
       ],
       "policy": "owner_origin",
-      "notes": "Lists the verified owner\u2019s Better Auth devices. Requires the configured PIN to revoke another device or all other sessions. PIN changes use recent sign-in and verify the password for credential accounts.",
+      "notes": "Lists the verified owner’s Better Auth devices. Requires the configured PIN to revoke another device or all other sessions. PIN changes use recent sign-in and verify the password for credential accounts.",
       "evidence": [
         {
           "file": "src/routes/api/mind/sessions.ts",
@@ -1903,6 +1986,26 @@
       ]
     },
     {
+      "file": "src/routes/api/mind/voice/voices.ts",
+      "path": "/api/mind/voice/voices",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "policy": "owner_origin",
+      "notes": "Owner-scoped dynamic voice catalog discovery; enforces verified owner, rate limiting, and same-origin on mutations.",
+      "evidence": [
+        {
+          "file": "src/routes/api/mind/voice/voices.ts",
+          "requires": [
+            "assertSameOrigin(request)",
+            "requireUserId",
+            "allowSharedMindRequest"
+          ]
+        }
+      ]
+    },
+    {
       "file": "src/routes/auth/callback.tsx",
       "path": "/auth/callback",
       "methods": [
@@ -2017,7 +2120,7 @@
       "name": "refreshCustomConnectionFn",
       "method": "POST",
       "policy": "owner_rpc",
-      "notes": "Refreshes the signed-in owner\u2019s connection while honoring the stop state.",
+      "notes": "Refreshes the signed-in owner’s connection while honoring the stop state.",
       "evidence": [
         {
           "file": "src/lib/mind/custom-connection-fns.ts",
@@ -3338,7 +3441,7 @@
       "name": "endSupabaseSession",
       "method": "POST",
       "policy": "credential_establishment",
-      "notes": "Ends the current browser\u2019s Supabase session after verifying origin and reports cleanup failures.",
+      "notes": "Ends the current browser’s Supabase session after verifying origin and reports cleanup failures.",
       "evidence": [
         {
           "file": "src/lib/supabase/actions.ts",

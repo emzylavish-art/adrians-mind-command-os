@@ -13,6 +13,7 @@ import {
   type PhonePairingSummary,
 } from "@/lib/mind/silent-edge-router";
 import { ComposerTriggerMenu } from "@/components/mind/composer-trigger-menu";
+import { LiveMicAutoDetect } from "@/components/mind/live-mic-auto-detect";
 
 /**
  * Silent, non-blocking edge module router anchored at the bottom-right corner.
@@ -337,6 +338,7 @@ export function SilentEdgeRouter() {
         <span>Nyx · Phone</span>
       </button>
       <ComposerTriggerMenu />
+      <LiveMicAutoDetect />
     </div>
   );
 }

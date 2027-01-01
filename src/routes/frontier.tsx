@@ -34,7 +34,7 @@ function FrontierPage() {
 
   if (error) {
     return (
-      <main role="alert" className="mind-p4-stage min-h-screen text-fg">
+      <main role="alert" className="os-frontier-bg mind-p4-stage min-h-screen text-fg">
         <div className="mx-auto max-w-6xl px-4 py-4 md:px-6 space-y-6">
           <OsShellRail active="frontier" />
           <section className="mind-p4-gate-card mx-auto max-w-lg p-6 space-y-4">
@@ -56,7 +56,7 @@ function FrontierPage() {
 
   if (isPending || !ready) {
     return (
-      <main className="mind-p4-stage min-h-screen text-fg">
+      <main className="os-frontier-bg mind-p4-stage min-h-screen text-fg">
         <div className="mx-auto max-w-6xl px-4 py-4 md:px-6 space-y-5">
           <OsShellRail active="frontier" />
           <div className="space-y-3" role="status" aria-label="Loading Frontier Intelligence Observatory">
@@ -76,7 +76,7 @@ function FrontierPage() {
 
   if (!user) {
     return (
-      <main className="mind-p4-stage mind-p4-grid min-h-screen text-fg">
+      <main className="os-frontier-bg mind-p4-stage mind-p4-grid min-h-screen text-fg">
         <div className="mx-auto max-w-6xl px-4 py-4 md:px-6 space-y-6">
           <OsShellRail active="frontier" />
           <div className="flex min-h-[calc(100dvh-10rem)] items-center justify-center px-1 py-6">

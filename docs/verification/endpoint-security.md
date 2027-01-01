@@ -2,7 +2,7 @@
 
 This checked-in inventory covers every direct route handler and exported TanStack server function discovered from TypeScript AST. A new route, HTTP method, RPC export, removed guard marker or undocumented public exception fails the normal test runner. Guard-source checks establish code reachability contracts; they do not substitute for live penetration testing or prove that a browser/provider/device was exercised.
 
-95 routes · 141 HTTP method contracts · 75 RPC exports.
+100 routes · 156 HTTP method contracts · 75 RPC exports.
 
 ## Shared policies
 
@@ -29,6 +29,7 @@ This checked-in inventory covers every direct route handler and exported TanStac
 
 | Route | Methods | Policy | Guard source / ownership boundary |
 |---|---|---|---|
+| `/api/$` | DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT | public_status | Sanitized JSON 404 catch-all for unknown /api/* paths so SPA HTML shells never leak. Sources: `src/routes/api/$.ts` |
 | `/api/auth/$` | GET, POST | framework_auth | Better Auth and explicit trusted origins own login and callbacks. Passkey routes check the configured origin and protect account credential changes with a fresh verified session. Authenticator changes use the canonical account and login challenges are verified by Better Auth. Account email is origin-bound, and address verification is scoped to the signed-in credential account. Framework revocation routes enforce the account PIN boundary. Sources: `src/routes/api/auth/$.ts`, `src/lib/auth/server.ts`, `src/lib/auth/authenticator-policy.ts` |
 | `/api/mind/account-photo` | GET, POST | owner_origin | Reads bind to the verified account. Same-origin edits require the account and saved photo revision. Sources: `src/routes/api/mind/account-photo.ts` |
 | `/api/mind/account-profile` | GET, POST | owner_origin | Reads bind to the verified account. Same-origin edits require the owner, valid profile fields and current profile revision. Sources: `src/routes/api/mind/account-profile.ts` |
@@ -45,6 +46,7 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | `/api/mind/build/session` | GET, POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Build and legacy Kimi aliases share the named runtime-specific handler; target selection is explicit. Sources: `src/lib/mind/kimi/acp.server.ts` |
 | `/api/mind/build/terminal` | POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Build and legacy Kimi aliases share the named runtime-specific handler; target selection is explicit. Sources: `src/routes/api/mind/build/terminal.ts` |
 | `/api/mind/build/voice` | POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Build and legacy Kimi aliases share the named runtime-specific handler; target selection is explicit. Sources: `src/lib/mind/kimi/phase4.server.ts` |
+| `/api/mind/colab` | GET, POST | owner_origin | GET exposes static Colab preset metadata only. POST enforces same-origin, verified owner, rate limiting, and HTTPS non-private URL validation. Sources: `src/routes/api/mind/colab.ts` |
 | `/api/mind/dashboard/health` | GET | owner_read | Reads owner-scoped dashboard and worker evidence; rejects cross-site requests and rate-limits both snapshots and bounded notification streams. Sources: `src/routes/api/mind/dashboard/health.ts` |
 | `/api/mind/dashboard/status` | GET | public_status | Explicit public sanitized dashboard readiness; no private connected-account records. Sources: `src/routes/api/mind/dashboard/status.ts` |
 | `/api/mind/desktop-update` | GET | public_status | Public installer update manifest only; no install or account mutation. Sources: `src/routes/api/mind/desktop-update.ts` |
@@ -52,6 +54,7 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | `/api/mind/fleet/execute` | POST | owner_origin | Rechecks the current account, emergency control and saved run for external steps. Sources: `src/routes/api/mind/fleet/execute.ts` |
 | `/api/mind/fleet/history` | POST | owner_origin | Clears selected terminal records from the verified owner’s workspace. Sources: `src/routes/api/mind/fleet/history.ts` |
 | `/api/mind/gateway-router` | GET, POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Free-model auto-router; responses carry route records with provider/model names only, never keys. Sources: `src/routes/api/mind/gateway-router.ts` |
+| `/api/mind/harnesses` | GET, POST | owner_origin | GET/POST require verified owner and rate limit; POST enforces same-origin. Probes official local CLIs without reading secrets/cookies. Sources: `src/routes/api/mind/harnesses.ts` |
 | `/api/mind/health` | GET | public_status | Compatibility probe redirects to the canonical sanitized dashboard health status and performs no account mutation or provider dispatch. Sources: `src/routes/api/mind/health.ts` |
 | `/api/mind/hyperbrowser/key` | POST | owner_origin | Verified session/bearer owner manages a per-account encrypted Hyperbrowser API key; same-origin protection and rate limiting precede credential changes. Sources: `src/routes/api/mind/hyperbrowser/key.ts` |
 | `/api/mind/kimi/browser` | DELETE, GET, POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Build and legacy Kimi aliases share the named runtime-specific handler; target selection is explicit. Sources: `src/lib/mind/kimi/hosted/browser-route.server.ts` |
@@ -77,6 +80,7 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | `/api/mind/media/storage/status` | GET | owner_fetch_metadata | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Sources: `src/lib/mind/media/storage/http.ts` |
 | `/api/mind/media/storage/upload` | POST | owner_fetch_metadata | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Sources: `src/lib/mind/media/storage/http.ts` |
 | `/api/mind/memory-policy` | GET, POST | owner_origin | Reads and updates the verified owner’s dispatch-time memory permissions. Sources: `src/routes/api/mind/memory-policy.ts` |
+| `/api/mind/memory-spine` | GET, POST | owner_origin | Owner-scoped cross-surface memory spine graph; POST enforces same-origin, verified owner, and rate limiting. Sources: `src/routes/api/mind/memory-spine.ts` |
 | `/api/mind/notifications` | GET, POST | owner_origin | The current owner manages consent and inbox marks, and may confirm only their own current push receipt. Email is derived from the verified account. Sources: `src/routes/api/mind/notifications.ts`, `src/lib/mind/notification-delivery.server.ts` |
 | `/api/mind/notifications/tick` | POST | notification_worker | A dedicated token authorizes delivery only after account consent, current destination, halt state and event deduplication are checked. Sources: `src/routes/api/mind/notifications/tick.ts`, `src/lib/mind/notification-delivery.server.ts` |
 | `/api/mind/nuance/key` | POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Sources: `src/routes/api/mind/nuance/key.ts` |
@@ -123,6 +127,7 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | `/api/mind/voice/session` | POST | owner_fetch_metadata | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Sources: `src/lib/mind/voice/http.server.ts` |
 | `/api/mind/voice/stt` | POST | owner_fetch_metadata | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Sources: `src/lib/mind/voice/http.server.ts` |
 | `/api/mind/voice/tts` | POST | owner_fetch_metadata | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Sources: `src/lib/mind/voice/http.server.ts` |
+| `/api/mind/voice/voices` | GET, POST | owner_origin | Owner-scoped dynamic voice catalog discovery; enforces verified owner, rate limiting, and same-origin on mutations. Sources: `src/routes/api/mind/voice/voices.ts` |
 | `/auth/callback` | GET | oauth_callback | Supabase PKCE/code exchange and safe redirect; active-identity continuity checked before replacing a session. Sources: `src/routes/auth/callback.tsx`, `src/lib/supabase/callback.server.ts` |
 
 ## Server functions

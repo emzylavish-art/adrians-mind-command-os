@@ -275,7 +275,7 @@ export function SpeakStage(props: {
     ];
     let providers: VoiceProviderId[] = ["xai", "browser"];
     let note = `Loaded ${browserVoices.length || 1} local browser voice(s). Sign in to discover API key voices.`;
-    if (props.signedIn) {
+    if (props.signedIn && (forceLive || getBearerToken())) {
       try {
         const token = getBearerToken();
         const res = await fetch("/api/mind/voice/voices", {
@@ -392,42 +392,116 @@ export function SpeakStage(props: {
     }
     try {
       const rec = new SpeechRecCtor();
-      rec.lang = "en-US";
+      rec.lang = (typeof navigator !== "undefined" && navigator.language) || "en-US";
       rec.interimResults = true;
-      rec.continuous = false;
+      rec.continuous = true;
       let latest = "";
+      let silenceTimer: ReturnType<typeof setTimeout> | null = null;
+      const clearSilence = () => { if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; } };
+      const submitCaptured = (text: string) => {
+        const clean = text.trim();
+        if (!clean || haltedRef.current) return;
+        if (!props.onAsk) {
+          setNotice(`Captured: "${clean}". Sign in to send it to Speak.`);
+          return;
+        }
+        setNotice(`Heard: "${clean}" — sending…`);
+        void (async () => {
+          try {
+            const answer = await props.onAsk?.(clean, {
+              canSpeak: () => !haltedRef.current && !speakerMuted && volume > 0,
+              showAnswer: (text: string) => {
+                setReply(text);
+                setShowTranscript(true);
+              },
+            });
+            const replyText =
+              typeof answer === "string"
+                ? answer.trim()
+                : answer && typeof answer === "object" && typeof answer.reply === "string"
+                  ? answer.reply.trim()
+                  : "";
+            const alreadyPlayed = Boolean(answer && typeof answer === "object" && answer.speech === "played");
+            if (answer && typeof answer === "object" && answer.error) {
+              setNotice(answer.error);
+              return;
+            }
+            if (replyText) {
+              setReply(replyText);
+              setShowTranscript(true);
+              if (!alreadyPlayed && !speakerMuted && volume > 0 && typeof speechSynthesis !== "undefined" && typeof SpeechSynthesisUtterance !== "undefined") {
+                try {
+                  if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
+                  const u = new SpeechSynthesisUtterance(replyText);
+                  u.volume = Math.min(1, Math.max(0, volume / 100));
+                  u.rate = rate === "slow" ? 0.85 : rate === "brisk" ? 1.15 : 1;
+                  if (selectedVoiceId) {
+                    const mv = speechSynthesis.getVoices().find((v) => v.voiceURI === selectedVoiceId || v.name === selectedVoiceId);
+                    if (mv) u.voice = mv;
+                  }
+                  speechSynthesis.speak(u);
+                  if (speechSynthesis.paused) speechSynthesis.resume();
+                } catch { /* ignore */ }
+              }
+            }
+          } catch {
+            setNotice("Speak could not complete that turn. Your words stayed in the input.");
+          }
+        })();
+      };
       rec.onresult = (ev) => {
-        const parts: string[] = [];
+        const finals: string[] = [];
+        const interims: string[] = [];
         for (let i = 0; i < ev.results.length; i += 1) {
           const item = ev.results[i];
-          if (item?.[0]?.transcript) parts.push(item[0].transcript);
+          const t = item?.[0]?.transcript?.trim();
+          if (!t) continue;
+          if (item?.isFinal) {
+            const prev = finals[finals.length - 1];
+            if (prev && t.toLowerCase() === prev.toLowerCase()) continue;
+            if (prev && t.toLowerCase().startsWith(prev.toLowerCase())) finals[finals.length - 1] = t;
+            else finals.push(t);
+          } else {
+            interims.push(t);
+          }
         }
-        latest = parts.join(" ").trim();
+        latest = [...finals, ...interims].join(" ").trim();
         if (latest) {
           setLine(latest);
           setShowTranscript(true);
-        }
-      };
-      rec.onerror = (ev) => {
-        stopLocalMic();
-        const code = ev.error ?? "";
-        setNotice(code === "not-allowed" ? "Microphone permission was denied." : code === "no-speech" ? "No speech detected. Tap the mic to try again." : `Microphone stopped (${code || "error"}).`);
-      };
-      rec.onend = () => {
-        localRecRef.current = null;
-        setLocalListening(false);
-        const captured = latest.trim();
-        if (captured) {
-          if (props.onAsk) {
-            setNotice(`Heard: "${captured}"`);
-          } else {
-            setNotice(`Captured: "${captured}". Sign in to send it to Speak.`);
+          clearSilence();
+          if (finals.length) {
+            silenceTimer = setTimeout(() => {
+              const finalPhrase = finals.join(" ").trim();
+              if (localRecRef.current === rec && finalPhrase) {
+                stopLocalMic();
+                submitCaptured(finalPhrase);
+              }
+            }, 1300);
           }
         }
       };
+      rec.onerror = (ev) => {
+        const code = ev.error ?? "";
+        if (code === "no-speech" || code === "aborted") {
+          setNotice("Listening — speak clearly near your microphone…");
+          return;
+        }
+        clearSilence();
+        stopLocalMic();
+        setNotice(code === "not-allowed" ? "Microphone permission was denied." : `Microphone stopped (${code || "error"}).`);
+      };
+      rec.onend = () => {
+        clearSilence();
+        if (localRecRef.current !== rec) return;
+        localRecRef.current = null;
+        setLocalListening(false);
+        const captured = latest.trim();
+        if (captured) submitCaptured(captured);
+      };
       localRecRef.current = rec;
       setLocalListening(true);
-      setNotice("Listening with browser microphone…");
+      setNotice("Listening live — speak now. Words appear and send automatically.");
       rec.start();
     } catch {
       stopLocalMic();

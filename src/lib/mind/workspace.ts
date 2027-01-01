@@ -136,12 +136,21 @@ export function changeChatMemory(ws: Workspace, chatId: string, memory: Chat["me
     memory === "on" ? "owner enabled retrieval" : "retrieval stopped");
 }
 
+const isActiveProject = (project: { archived?: boolean; lifecycle?: string }) =>
+  !project.archived && project.lifecycle !== "archived";
+
 export function memoriesForChat(ws: Workspace, chat: Chat): MemoryItem[] {
   if (chat.memory !== "on" || chat.temporary) return [];
   return ws.memories.filter((item) => {
     if (item.archived || item.reviewReason) return false;
     if (item.scope === "global") return true;
-    if (item.scope === "project") return !!chat.projectId && ws.projects.some((project) => project.id === chat.projectId) && item.projectId === chat.projectId;
+    if (item.scope === "project") {
+      return (
+        !!chat.projectId &&
+        ws.projects.some((project) => project.id === chat.projectId && isActiveProject(project)) &&
+        item.projectId === chat.projectId
+      );
+    }
     return item.scope === "chat" && item.chatId === chat.id;
   });
 }
@@ -151,13 +160,16 @@ export function workspaceForChat(ws: Workspace, chat: Chat): Workspace {
   const context = chat.memory === "on" && !chat.temporary;
   const policy = effectiveContextPolicy(chat);
   const projectContext = chat.contextPolicy?.projectDocuments === undefined ? context : policy.projectDocuments;
+  const activeProject = projectContext && chat.projectId
+    ? ws.projects.find((row) => row.id === chat.projectId && isActiveProject(row)) ?? null
+    : null;
   return {
     ...ws,
     memories: memoriesForChat(ws, chat),
     chats: context ? ws.chats.filter((row) => row.id === chat.id) : [],
     scheduleDiscovery: emptyScheduleDiscovery(), styleLibrary: [],
-    projects: projectContext ? ws.projects.filter((row) => row.id === chat.projectId) : [],
-    files: projectContext && chat.projectId ? ws.files.filter((row) => row.projectId === chat.projectId && !row.archived && !row.retrievalDisabled) : [],
+    projects: activeProject ? [activeProject] : [],
+    files: activeProject ? ws.files.filter((row) => row.projectId === activeProject.id && !row.archived && !row.retrievalDisabled) : [],
     agents: [], connections: [], schedules: [],
   };
 }

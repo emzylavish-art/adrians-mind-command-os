@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "task": "phase11-live-mic-speak-dashboard",
+  "objective": "Fix universal auto-detecting live mic into active/empty inputs on mobile & desktop, fix Speak continuous mic + speaker TTS playback, preserve animation-off/reduced-motion parity, add Dashboard Desktop Control & Intervention Hub, port PR #352 archived-project filter, and close all 4 local CI test failures (AA060, C5 AA003, os-wave-polish, frontend-architecture baseline) without touching efc3bac.",
+  "constraints": "Keep feat/chat-work-speak-locked-os @ efc3bac completely untouched for Management deploy. Do not edit command-app.tsx or chat-pane.tsx; preserve ceilings (191/61/93/213 and 28). Zero fictional telemetry, zero live secrets, strict $0 free-first routing, honest headless vs physical hardware status.",
+  "sourceOfTruth": "src/lib/mind/voice/auto-detect-mic.ts, src/components/mind/live-mic-auto-detect.tsx, src/components/mind/speak-stage.tsx, src/lib/mind/voice/composed-browser.ts, src/components/mind/dashboard-3d/desktop-control-panel.tsx, src/components/mind/command-nexus.tsx, and src/lib/mind/workspace.ts.",
+  "scope": "Universal LiveMicAutoDetect bridge portaled to document.body across Chat/active #chat-thread/Work/Intelligence/Dashboard; Speak continuous mic + auto-ask + browser speechSynthesis resume/cancel/watchdog; DashboardDesktopControlPanel wired to real /api/mind/pc/* endpoints; PR #352 archived-project filter + regression test; AA060 endpoint inventory (100 routes, 156 methods, 75 RPCs), C5 AA003 icon stubs, os-frontier-bg class, and frontend-architecture-baseline.json sync.",
+  "acceptanceCriteria": [
+    "All 48 unit/integration/security/architecture tests pass.",
+    "css-parse-check, visual:css (0 errors), typecheck, Vite build, and Blood 31/31 + self-check pass.",
+    "Playwright 7/7 pass across animation ON/OFF, Dark/Daylight, 1440x900/390x844 with zero page errors and zero bad local responses.",
+    "command-app.tsx and chat-pane.tsx remain completely untouched."
+  ],
+  "implementation": {
+    "summary": "Added pure auto-detect mic helpers and portaled LiveMicAutoDetect bar targeting active #chat-thread and focused inputs, upgraded SpeakStage continuous mic + auto-submit + speechSynthesis fallback, hardened composed-browser capture/playback, added animation-off visibility/pointer-events CSS rules, added DashboardDesktopControlPanel inside CommandNexus, ported PR #352 archived-project filter, and fixed all 4 local CI test failures.",
+    "files": [
+      "scripts/frontend-architecture-baseline.json",
+      "scripts/security/endpoint-inventory.json",
+      "src/components/mind/command-nexus.tsx",
+      "src/components/mind/dashboard-3d/desktop-control-panel.tsx",
+      "src/components/mind/live-mic-auto-detect.tsx",
+      "src/components/mind/silent-edge-router.tsx",
+      "src/components/mind/speak-stage.tsx",
+      "src/lib/mind/c5-provider-recovery.test.ts",
+      "src/lib/mind/voice/auto-detect-mic.test.ts",
+      "src/lib/mind/voice/auto-detect-mic.ts",
+      "src/lib/mind/voice/composed-browser.ts",
+      "src/lib/mind/workspace-archived-project.test.ts",
+      "src/lib/mind/workspace.ts",
+      "src/routes/frontier.tsx",
+      "src/styles/mind-os-phase3-selective3d.css"
+    ]
+  },
+  "verification": [
+    "bash scripts/fast-gate.sh --tests \"auto-detect-mic workspace-archived-project workspace-shortcuts os-wave-polish frontend-architecture endpoint-inventory c5-provider-recovery dictation voice-router\" --build --blood -> PASS (48/48 tests, 0 CSS errors, typecheck PASS, build 7.63s, Blood 31/31 + self-check ok).",
+    "node scratch/verify-phase11.mjs (http://127.0.0.1:4225) -> PHASE11_PLAYWRIGHT_PASS (7/7 scenarios, 0 overflow, 0 pageErrors, 0 badResponses, animation ON/OFF verified).",
+    "command-app.tsx (191/61/93/213) and chat-pane.tsx (28) untouched."
+  ],
+  "risks": "Real mobile Safari/Android Chrome audio hardware requires physical device confirmation (HG-06..HG-10). GitHub direct push remains scoped separately from Drive checkpointing. FORCE ROW LEVEL SECURITY remains deferred until all 22 @/lib/db callers adopt withUserScope."
+}
