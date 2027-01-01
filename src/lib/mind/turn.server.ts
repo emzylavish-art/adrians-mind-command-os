@@ -233,6 +233,7 @@ export async function prepareMindTurnWithHelp(userId: string, data: TurnBody, co
     skillApplications: data.skillApplications,
     projectContext: data.projectContext, knowledgePassages: data.knowledgePassages,
     projectInstructions: data.projectInstructions,
+    reviewedInstructionContext: data.reviewedInstructionContext,
     checkpoints: readCheckpoints(data.checkpoints),
     personaRouting: { priorLabels: derivePriorPersonaLabels(history, data.priorPersonaLabels) },
     contextOptions: { model: tier.model, contextWindowTokens: capabilities?.contextWindowTokens, maxInputTokens: capabilities?.maxInputTokens, outputTokens: tier.params.max_tokens, selectedImageMessageIds: Array.isArray(data.selectedImageMessageIds) ? data.selectedImageMessageIds.filter((id): id is string => typeof id === "string") : [], supportsImages: readiness.availability === "catalogued" ? capabilities?.imageInput === "supported" : true },
@@ -590,7 +591,14 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
   body = { ...body, reviewedInstructionContext: "" };
   try {
     reviewedInstructions = await resolveTurnInstructions(userId, body.chatId);
-    body = { ...body, reviewedInstructionContext: instructionContext(reviewedInstructions) };
+    const baseReviewed = instructionContext(reviewedInstructions);
+    const { buildOwnerToolAwarenessContext } = await import("./tool-awareness.server.ts");
+    const toolAwareness = await buildOwnerToolAwarenessContext(userId).catch((error) => {
+      warnOptionalRead("tool-awareness", error);
+      return "";
+    });
+    const combined = [baseReviewed, toolAwareness].filter(Boolean).join("\n\n");
+    body = { ...body, reviewedInstructionContext: combined };
   } catch {
     return json({ ok: false, error: "Owner-reviewed skill assignments could not be verified. Nothing was sent; refresh Skills and retry." }, 503);
   }

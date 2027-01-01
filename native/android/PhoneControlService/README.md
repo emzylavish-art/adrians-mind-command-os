@@ -17,11 +17,12 @@
 - `PhoneControlAccessibilityService.kt` — redacted snapshot walker (`isPassword` + password managers masked before leaving device) and independent local emergency stop.
 - `NyxPairingClient.kt` — HTTPS-only pairing validator, protocol v1 compatibility check, replay-safe nonce cache, epoch bump invalidation, and natural-language intent queue (zero blind coordinates).
 - `PhoneSafetyControllerTest.kt` — JUnit unit tests covering emergency stop, sensitive redaction, consequential confirmation, replay rejection, and stale epochs.
+- `settings.gradle.kts`, `build.gradle.kts`, `gradle.properties` — Android Gradle module scaffold (`compileSdk 35`, `minSdk 26`, Kotlin `2.0.21`, JUnit 4) preserving the flat layout.
 
 ## Hardware Verification Checklist (Android SDK + Real Phone)
-1. Wrap files into an Android Studio / Gradle module (`compileSdk 35`, `minSdk 26`, Kotlin `2.0`, JUnit 4).
-2. Run `./gradlew testDebugUnitTest` and verify all tests in `PhoneSafetyControllerTest`.
-3. Install debug APK via sideload, grant Accessibility permission once, and verify password managers (`1Password`, `Bitwarden`, `KeePass`) emit `[redacted:sensitive_app]`.
-4. Confirm consequential actions (`send`, `delete`, `pay`, `install`) trigger local confirmation.
-5. Tap local Emergency Stop and confirm queued intents drop to `0` and previous `sessionEpoch` commands are rejected.
-6. Confirm GitHub release updates check contract compatibility (`protocolMajor == 1`) before pairing.
+1. Run `gradle testDebugUnitTest assembleDebug` (or open `native/android/PhoneControlService` in Android Studio and run `./gradlew testDebugUnitTest assembleDebug`) to verify all `PhoneSafetyControllerTest` unit tests and compile the debug APK.
+2. Install the debug APK via sideload on a physical Android device, grant Accessibility permission once, and verify password managers (`1Password`, `Bitwarden`, `KeePass`) emit `[redacted:sensitive_app]`.
+3. Confirm consequential actions (`send`, `delete`, `pay`, `install`) trigger local confirmation.
+4. Tap local Emergency Stop and confirm queued intents drop to `0` and previous `sessionEpoch` commands are rejected.
+5. Confirm GitHub release updates check contract compatibility (`protocolMajor == 1`) before pairing.
+

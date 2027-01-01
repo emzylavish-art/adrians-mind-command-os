@@ -24,3 +24,24 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_FILE: AdrianMindOSApp/Info.plist
         CODE_SIGNING_ALLOWED: "NO"
+  AdrianMindOSTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: AdrianMindOSAppTests
+    dependencies:
+      - target: AdrianMindOS
+    settings:
+      base:
+        SWIFT_VERSION: "5.9"
+        CODE_SIGNING_ALLOWED: "NO"
+schemes:
+  AdrianMindOS:
+    build:
+      targets:
+        AdrianMindOS: all
+        AdrianMindOSTests: [test]
+    test:
+      targets:
+        - AdrianMindOSTests
+

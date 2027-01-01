@@ -43,8 +43,20 @@ jobs:
         working-directory: native/ios/AdriansMindOSApp
         run: |
           xcodebuild \
-            -scheme AdrianMindOSApp \
+            -scheme AdrianMindOS \
             -configuration "${{ inputs.configuration }}" \
             -sdk iphonesimulator \
             CODE_SIGNING_ALLOWED=NO \
             build
+
+      - name: Run iOS safety unit tests
+        working-directory: native/ios/AdriansMindOSApp
+        run: |
+          xcodebuild \
+            -scheme AdrianMindOS \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'platform=iOS Simulator,name=iPhone 16' \
+            CODE_SIGNING_ALLOWED=NO \
+            test
+

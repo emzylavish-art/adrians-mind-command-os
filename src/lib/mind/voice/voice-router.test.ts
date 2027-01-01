@@ -63,3 +63,52 @@ test("redactVoiceError strips bearer and provider keys", () => {
   const cleaned = redactVoiceError("Auth failed for Bearer abcdefghij12345 and gsk_12345678901234567890", "mysecretkey99");
   assert.doesNotMatch(cleaned, /abcdefghij12345|gsk_12345|mysecretkey99/);
 });
+
+test("VoiceFailoverRouter falls back cleanly to browser when every cloud TTS provider fails", async () => {
+  const router = new VoiceFailoverRouter();
+  const baseNow = 1_700_000_100_000;
+  const run = await router.executeWithFailover(
+    "tts",
+    ["groq", "gemini", "xai"],
+    "auto",
+    async (provider) => {
+      if (provider === "browser") return { ok: true, value: "browser-speech-synthesis" };
+      return { ok: false, status: 503, error: `${provider} unavailable` };
+    },
+    baseNow,
+  );
+  assert.equal(run.ok, true);
+  if (run.ok) {
+    assert.equal(run.provider, "browser");
+    assert.equal(run.value, "browser-speech-synthesis");
+    assert.equal(run.tried[run.tried.length - 1], "browser");
+    assert.equal(run.tried.length, 4);
+    assert.ok(run.tried.includes("groq") && run.tried.includes("xai") && run.tried.includes("gemini"));
+  }
+});
+
+test("VoiceFailoverRouter respects explicit preferred provider first and falls over on STT error", async () => {
+  const router = new VoiceFailoverRouter();
+  const baseNow = 1_700_000_200_000;
+  const chain = router.planChain("stt", ["groq", "openai"], "openai", baseNow);
+  assert.equal(chain[0], "openai");
+  assert.equal(chain[1], "groq");
+  assert.equal(chain[chain.length - 1], "browser");
+
+  const run = await router.executeWithFailover(
+    "stt",
+    ["groq", "openai"],
+    "openai",
+    async (provider) => {
+      if (provider === "openai") return { ok: false, status: 500, error: "upstream 500" };
+      return { ok: true, value: `stt:${provider}` };
+    },
+    baseNow,
+  );
+  assert.equal(run.ok, true);
+  if (run.ok) {
+    assert.equal(run.provider, "groq");
+    assert.deepEqual(run.tried, ["openai", "groq"]);
+  }
+});
+

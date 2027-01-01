@@ -12,6 +12,7 @@ import {
   type GatewayProbeSummary,
   type PhonePairingSummary,
 } from "@/lib/mind/silent-edge-router";
+import { ComposerTriggerMenu } from "@/components/mind/composer-trigger-menu";
 
 /**
  * Silent, non-blocking edge module router anchored at the bottom-right corner.
@@ -335,6 +336,7 @@ export function SilentEdgeRouter() {
         <span className={dotClass} aria-hidden="true" />
         <span>Nyx · Phone</span>
       </button>
+      <ComposerTriggerMenu />
     </div>
   );
 }

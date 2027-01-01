@@ -1212,3 +1212,256 @@ html:not([data-p8-a]):not([data-p8-b]) #mind-workspace #chat-thread form.thread-
     min-height: 44px;
   }
 }
+
+/* ==========================================================================
+   Phase 10 — On-Demand Inline Connect Cards (Chat, Work/Build, Intelligence)
+   ========================================================================== */
+.mind-inline-connect-card {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  margin: 0.5rem 0;
+  padding: 0.8rem 0.95rem;
+  border-radius: 0.95rem;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(19, 21, 28, 0.88);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  color: #f4f6fb;
+}
+
+.mind-inline-connect-icon {
+  display: grid;
+  place-items: center;
+  width: 2.35rem;
+  height: 2.35rem;
+  flex-shrink: 0;
+  border-radius: 0.65rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.07);
+  color: #f8fafc;
+}
+
+.mind-inline-connect-icon--drive { background: linear-gradient(135deg, rgba(52, 168, 83, 0.28), rgba(66, 133, 244, 0.28)); color: #d8f8e2; }
+.mind-inline-connect-icon--notion { background: rgba(255, 255, 255, 0.11); color: #ffffff; }
+.mind-inline-connect-icon--github { background: rgba(148, 163, 184, 0.18); color: #f8fafc; }
+.mind-inline-connect-icon--gmail { background: rgba(234, 67, 53, 0.24); color: #fee2e2; }
+.mind-inline-connect-icon--calendar { background: rgba(66, 133, 244, 0.24); color: #dbeafe; }
+.mind-inline-connect-icon--slack { background: rgba(168, 85, 247, 0.24); color: #f3e8ff; }
+.mind-inline-connect-icon--vercel { background: rgba(255, 255, 255, 0.12); color: #ffffff; }
+.mind-inline-connect-icon--mcp { background: rgba(56, 189, 248, 0.22); color: #e0f2fe; }
+.mind-inline-connect-icon--colab { background: rgba(245, 158, 11, 0.24); color: #fef3c7; }
+.mind-inline-connect-icon--gold { background: rgba(212, 175, 55, 0.24); color: #fef08a; }
+
+.mind-inline-connect-body {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.mind-inline-connect-title {
+  font-size: 0.92rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: inherit;
+}
+
+.mind-inline-connect-desc {
+  margin-top: 0.18rem;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  color: rgba(226, 232, 240, 0.74);
+  overflow-wrap: anywhere;
+}
+
+.mind-inline-connect-action {
+  flex-shrink: 0;
+}
+
+.mind-inline-connect-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 2rem;
+  padding: 0.28rem 0.72rem;
+  border-radius: 9999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.mind-inline-connect-pill--connected {
+  background: rgba(34, 197, 94, 0.16);
+  border: 1px solid rgba(74, 222, 128, 0.34);
+  color: #86efac;
+}
+
+.mind-inline-connect-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  min-height: 2.25rem;
+  padding: 0.38rem 0.85rem;
+  border-radius: 9999px;
+  border: 1px solid rgba(139, 92, 246, 0.45);
+  background: linear-gradient(135deg, #6d28d9, #4f46e5);
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mind-inline-connect-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-inline-connect-card {
+  background: rgba(255, 255, 255, 0.96);
+  border-color: rgba(15, 23, 42, 0.12);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.08);
+  color: #0f172a;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-inline-connect-desc {
+  color: #475569;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-inline-connect-icon {
+  border-color: rgba(15, 23, 42, 0.12);
+  color: #0f172a;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-inline-connect-pill--connected {
+  background: rgba(22, 163, 74, 0.12);
+  border-color: rgba(22, 163, 74, 0.32);
+  color: #166534;
+}
+
+@media (max-width: 640px) {
+  .mind-inline-connect-card {
+    flex-wrap: wrap;
+    gap: 0.65rem;
+  }
+  .mind-inline-connect-btn {
+    min-height: 44px;
+  }
+}
+
+/* ==========================================================================
+   Phase 10 — Floating `/` (Skills) & `@` (Mentions) Composer Trigger Menu
+   ========================================================================== */
+.mind-composer-trigger-menu {
+  position: fixed;
+  z-index: 90;
+  border-radius: 1rem;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(18, 20, 27, 0.96);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  padding: 0.45rem;
+  color: #f8fafc;
+}
+
+.mind-composer-trigger-menu__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.25rem 0.55rem 0.4rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: rgba(203, 213, 225, 0.78);
+}
+
+.mind-composer-trigger-menu__hint {
+  font-size: 0.68rem;
+  opacity: 0.72;
+}
+
+.mind-composer-trigger-menu__list {
+  display: grid;
+  gap: 0.22rem;
+  max-height: min(44dvh, 18.5rem);
+  overflow-y: auto;
+}
+
+.mind-composer-trigger-item {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.45rem 0.55rem;
+  border-radius: 0.7rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mind-composer-trigger-item.is-active,
+.mind-composer-trigger-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.mind-composer-trigger-item__icon {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  flex-shrink: 0;
+  border-radius: 0.55rem;
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+}
+
+.mind-composer-trigger-item__body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.mind-composer-trigger-item__label {
+  font-size: 0.86rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.mind-composer-trigger-item__desc {
+  font-size: 0.74rem;
+  line-height: 1.3;
+  color: rgba(203, 213, 225, 0.74);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-composer-trigger-menu {
+  background: rgba(255, 255, 255, 0.98);
+  border-color: rgba(15, 23, 42, 0.14);
+  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.16);
+  color: #0f172a;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-composer-trigger-menu__header,
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-composer-trigger-item__desc {
+  color: #475569;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-composer-trigger-item.is-active,
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-composer-trigger-item:hover {
+  background: rgba(109, 40, 217, 0.08);
+  border-color: rgba(109, 40, 217, 0.18);
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-composer-trigger-item__icon {
+  background: rgba(109, 40, 217, 0.1);
+  color: #5b21b6;
+}
+
+
