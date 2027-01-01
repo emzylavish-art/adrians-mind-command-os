@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "objective": "Clear all 8 transitive npm advisories (CI run 52998154992) and install the 3-layer guaranteed Antigravity skill auto-loader (Always-On GEMINI.md/AGENTS.md bootstrap + SessionStart hook).",
+  "constraints": "Preserve all existing APEX V3 instructions verbatim (append-only). Do not use npm audit fix --force. Work strictly on feat/chat-work-speak-locked-os off main @ 41dffde0ad16625efea19889059bbf349ad369cc.",
+  "sourceOfTruth": "ADRIANS-MIND-OS-MASTER-HANDOFF.pdf P0 runbook, adrians-mind-os-antigravity-master-306-blueprint.pdf, and /opt/antigravity/builtin/skills/agy-customizations/docs/hooks.md.",
+  "scope": "package-lock.json advisory remediation plus append-only skill bootstrap rules in GEMINI.md and AGENTS.md, .agents/hooks.json, and scripts/session-skill-bootstrap.sh.",
+  "acceptanceCriteria": [
+    "npm audit --audit-level=moderate exits 0 with 0 vulnerabilities without breaking package.json or using --force.",
+    "GEMINI.md and AGENTS.md append compact Always-On skill bootstrap rules without deleting any existing instruction.",
+    ".agents/hooks.json and scripts/session-skill-bootstrap.sh emit strict camelCase SessionStartHookResult JSON.",
+    "node scripts/apex-guard.mjs --staged and npm run apex:skill:check both pass."
+  ],
+  "implementation": {
+    "summary": "Ran npm audit fix (0 vulnerabilities remaining across 1,116 packages), appended Always-On Mandatory Skill Bootstrap sections to GEMINI.md and AGENTS.md, and added a SessionStart hook invoking scripts/session-skill-bootstrap.sh.",
+    "files": [
+      ".agents/hooks.json",
+      "AGENTS.md",
+      "GEMINI.md",
+      "package-lock.json",
+      "scripts/session-skill-bootstrap.sh"
+    ]
+  },
+  "verification": [
+    "npm audit fix --no-fund && npm audit --audit-level=moderate -> found 0 vulnerabilities.",
+    "./scripts/session-skill-bootstrap.sh | python3 -m json.tool -> valid camelCase injectSteps JSON.",
+    "node scripts/apex-guard.mjs --staged and npm run apex:skill:check -> run before commit."
+  ],
+  "risks": "None identified in Phase 0; Phase 1 typecheck/build verification will confirm all upgraded transitive packages build cleanly under Vite/TanStack Start."
+}

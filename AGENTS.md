@@ -84,3 +84,12 @@ All AI coding assistants and agents working in this repository must operate unde
 ## APEX V3 — autonomous execution and anti-loop protocol (mandatory)
 
 Before substantial engineering work, read `APEX_AUTONOMOUS_EXECUTION_V3.md` in addition to `APEX_ENGINEERING.md` and the portable skill at `.agents/skills/apex-engineering/SKILL.md`. V3 is the execution-control layer: maintain an evidence-backed mission record and next action; track task states; detect and interrupt repetitive reasoning/tool/implementation/delegation/waiting loops; diagnose before retrying; check idempotency and partial effects; recover using a materially improved strategy; checkpoint unfinished work; and verify every acceptance criterion before claiming completion. It extends APEX V1/V2 and does not replace the APEX identity or override project safety, authorization, no-merge/no-deploy or host-capability boundaries. All host-specific skill entry points must lead to this same canonical protocol.
+
+## Mandatory Skill Bootstrap (Always-On)
+
+Before ANY code edit, design pass, architecture decision, or command execution:
+1. Load in parallel: `adrians-mind-os-master`, `antigravity-skill-enforcer-and-credit-router`, `.agents/skills/apex-engineering/SKILL.md`, `.agents/skills/adrian-free-model-routing/SKILL.md`, and (when touching `.blood` / gateway / Wasm) `blood`.
+2. Read only the targeted `references/*.md` file or line range needed for the active phase.
+3. Enforce Zero-Deletion Law, Evolved-Route Protection, exact 1:1 `.apex/records/*.json` coverage, and credit-managed model routing.
+4. Append-only skill updates: never wipe or drop existing skill instructions when appending new rules.
+
