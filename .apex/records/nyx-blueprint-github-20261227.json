@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "objective": "Port the tested Nyx loopback-only mock gateway into the current MindOS GitHub repository as an isolated Python component, add focused CI, verify the exact branch, and open a pull request without merging or deploying.",
+  "constraints": "Work only in emzylavish-art/adrians-mind-command-os on feature branch manus/nyx-blueprint-implementation-20261227 based on current origin/main. Do not merge, deploy, write to Notion, access or use provider keys, make provider calls, modify MindOS runtime/team integration, or touch Vercel. Do not copy the local-only execution handoff. Make no Windows, Freefall, live-provider, or production-readiness claims.",
+  "sourceOfTruth": "Current GitHub repository instructions and source at origin/main; the current Nyx companion blueprint fetched 2026-12-26T23:31:46.283Z; and the previously tested local prototype under /home/ubuntu/nyx-local/nyx. GitHub branch and exact-SHA Actions results are the implementation and CI evidence.",
+  "scope": "Add the standalone nyx Python package, its existing unit tests and portable README, and a dedicated GitHub Actions workflow for Python 3.12. Preserve the current loopback-only mock/authenticated observe-only session model, scoped non-executable previews/checkpoints, mock chat, explicit unavailable integrations, and source-only Gemini mapper. No product-runtime, Freefall, credential, network-provider, Notion, deployment, or production integration. Changed engineering files are exactly those listed below; this APEX record is metadata and is not an engineering source file.",
+  "acceptanceCriteria": [
+    "The feature branch is created from the verified current origin/main SHA d791c9a65aa3c76e835c3bad0fdc485ba4c37888 and contains only the Nyx package, its focused tests/docs, and its dedicated CI workflow.",
+    "All 40 existing Nyx unit tests pass without network access, external services, provider credentials, or additional runtime dependencies.",
+    "Python compileall and AST parsing succeed for all Nyx source and test files.",
+    "The portable README accurately describes the mock-only, loopback-only scope, local test/run commands, and explicit non-claims; it contains no machine-specific paths or local execution handoff.",
+    "The GitHub Actions workflow runs on feature-branch pushes and relevant pull requests, uses pinned actions, Python 3.12, read-only repository permissions, and the same offline test/compile/AST checks.",
+    "Relevant root MindOS tests and npm run apex:guard pass, and the mission record's changed-file list exactly matches the engineering-file diff.",
+    "A full diff and secret scan show no secrets, provider calls, unrelated changes, runtime integration, merge, or deployment.",
+    "The feature branch is pushed and verified at its exact remote SHA; if the branch CI check succeeds, a PR is opened and its exact-head CI is verified. No merge or deployment occurs."
+  ],
+  "implementation": {
+    "summary": "Ported the previously tested loopback-only mock gateway, provisional contracts, source-only Gemini mapper, and 40 regression tests into an isolated repository-root Python package; added portable documentation and a pinned Python 3.12 workflow. No MindOS runtime integration or provider transport was added. Local checks passed; exact-SHA remote CI remains a release gate for this task.",
+    "files": [
+      ".github/workflows/nyx-gateway.yml",
+      "nyx/.gitignore",
+      "nyx/nyx/__init__.py",
+      "nyx/nyx/contracts.py",
+      "nyx/nyx/gateway.py",
+      "nyx/nyx/gemini_adapter.py",
+      "nyx/pyproject.toml",
+      "nyx/tests/test_contracts.py",
+      "nyx/tests/test_gateway.py",
+      "nyx/tests/test_gemini_adapter.py"
+    ]
+  },
+  "verification": [
+    "From nyx/: python3 -m unittest discover -s tests -v — 40/40 tests passed; HTTP tests use loopback only and made no external calls.",
+    "From nyx/: python3 -m compileall -q nyx tests — passed; AST parsed 7 Python files; interpreter Python 3.12.3.",
+    "Root dependencies: npm ci --no-audit --no-fund installed 1,146 lockfile packages; subsequent npm test passed with 5,162 tests, 0 failures, 6 skipped, exit 0. The initial dependency-free run failed with ERR_MODULE_NOT_FOUND and was rerun after the lockfile install.",
+    "npm run apex:guard — passed; 10 engineering files covered by this record. README is documentation and intentionally excluded from the guard's engineering-file list.",
+    "Workflow YAML parse/assertions passed for push/PR paths, read-only permissions, Python 3.12 and pinned action SHAs; secret-pattern scan found no common provider/GitHub/private-key formats; README portability scan and git diff --cached --check passed.",
+    "Exact-SHA GitHub Actions checks on the pushed branch and pull-request head remain to be verified before task completion."
+  ],
+  "risks": "The component is a mock, not a production gateway or Windows desktop companion. No live Gemini/provider transport, real MindOS or Freefall protocol integration, consent UI, device behavior, deployment, or production security acceptance is established. The Python CI job provides isolated repository-level test evidence only. Merge and deployment remain explicitly out of scope and unauthorized."
+}
