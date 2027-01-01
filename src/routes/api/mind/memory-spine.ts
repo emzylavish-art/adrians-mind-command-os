@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { readBearerToken } from "@/lib/auth/bearer";
 import { sessionErrorStatus } from "@/lib/auth/session-resolution";
 import { requireUserId } from "@/lib/auth/verify.server";
-import { getSql } from "@/lib/db";
+import { withUserScope } from "@/lib/db";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { buildCrossSurfaceMemorySnapshot } from "@/lib/mind/cross-surface-memory";
 import { allowSharedMindRequest } from "@/lib/mind/rate-limit.server";
@@ -22,8 +22,7 @@ function reply(data: unknown, status = 200): Response {
 }
 
 async function loadSpine(userId: string, query: string, limit: number) {
-  const sql = await getSql();
-  const raw = await readSnapshot(sql, userId);
+  const raw = await withUserScope(userId, (tx) => readSnapshot(tx, userId));
   const ws = normalizeWorkspace(raw);
   const snapshot = buildCrossSurfaceMemorySnapshot(ws, query, limit);
   return { ok: true, ...snapshot };

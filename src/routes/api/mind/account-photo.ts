@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { readBearerToken } from "@/lib/auth/bearer";
 import { DEV_USER_ID, requireUserId } from "@/lib/auth/verify.server";
 import { sessionErrorStatus } from "@/lib/auth/session-resolution";
-import { getSql } from "@/lib/db";
+import { withUserScope } from "@/lib/db";
 import { ACCOUNT_PHOTO_MAX_CHARS, accountPhotoData } from "@/lib/mind/account-photo";
 import { readAccountPhoto, saveAccountPhoto } from "@/lib/mind/account-photo.server";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
@@ -22,7 +22,7 @@ async function handle(request: Request) {
   try {
     if (request.method === "GET") {
       if (new URL(request.url).searchParams.get("owner") !== owner) return json({ error: "The account changed. Reopen Profile." }, 409);
-      return json(await readAccountPhoto(await getSql(), owner));
+      return json(await withUserScope(owner, (tx) => readAccountPhoto(tx, owner)));
     }
     const parsed = await readJsonObjectBody(request, ACCOUNT_PHOTO_MAX_CHARS + 8192);
     if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
@@ -34,7 +34,7 @@ async function handle(request: Request) {
     }
     const photo = accountPhotoData(body.dataUrl);
     if (body.dataUrl !== null && !photo) return json({ error: "Choose a supported PNG or JPEG photo." }, 400);
-    const saved = await saveAccountPhoto(await getSql(), owner, photo, revision);
+    const saved = await withUserScope(owner, (tx) => saveAccountPhoto(tx, owner, photo, revision));
     return saved ? json(saved) : json({ error: "Your account photo changed in another session. Refresh before saving again." }, 409);
   } catch {
     return json({ error: "Profile storage could not confirm this action." }, 503);

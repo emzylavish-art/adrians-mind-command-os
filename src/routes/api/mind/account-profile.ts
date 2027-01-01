@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { DEV_USER_ID, requireUserId } from "@/lib/auth/verify.server";
 import { sessionErrorStatus } from "@/lib/auth/session-resolution";
-import { getSql } from "@/lib/db";
+import { withUserScope } from "@/lib/db";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { readJsonObjectBody } from "@/lib/mind/request-body";
 import { defaultWorkspaceProfile, readWorkspaceProfile, validateWorkspaceProfile } from "@/lib/mind/workspace-profile-data";
@@ -20,10 +20,9 @@ async function handle(request: Request) {
   catch (error) { return json({ error: "Sign in to manage your account profile." }, sessionErrorStatus(error)); }
   if (owner === DEV_USER_ID) return json({ error: "Sign in to manage your account profile." }, 401);
   try {
-    const sql = await getSql();
     if (request.method === "GET") {
       if (new URL(request.url).searchParams.get("owner") !== owner) return json({ error: "The account changed. Reopen Profile." }, 409);
-      const record = await readAccountProfile(sql, owner);
+      const record = await withUserScope(owner, (tx) => readAccountProfile(tx, owner));
       return json(record ?? { profile: null, revision: null });
     }
     const parsed = await readJsonObjectBody(request, MAX_PROFILE_CHARS + 8192);
@@ -47,7 +46,7 @@ async function handle(request: Request) {
     // The account photo is stored separately and never duplicated in profile JSON.
     const privateProfile = { ...profile };
     delete privateProfile.avatar;
-    const saved = await saveAccountProfile(sql, owner, privateProfile, revision as string | null);
+    const saved = await withUserScope(owner, (tx) => saveAccountProfile(tx, owner, privateProfile, revision as string | null));
     return saved ? json(saved) : json({ error: "Your profile changed in another session. Refresh before saving." }, 409);
   } catch {
     return json({ error: "Profile storage could not confirm this action." }, 503);

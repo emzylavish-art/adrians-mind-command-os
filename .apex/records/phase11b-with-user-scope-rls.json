@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "task": "phase11b-with-user-scope-rls",
+  "objective": "Migrate 5 core owner-scoped API routes (account-photo, account-profile, memory-spine, usage, shared-chats) from raw getSql() to transactional withUserScope(owner, tx) RLS scoping and synchronize AA060 endpoint security markers.",
+  "constraints": "Do not alter cross-owner link-hash open lookup in shared-chats.ts; preserve efc3bac untouched; keep command-app.tsx and chat-pane.tsx untouched; zero nested transactions.",
+  "sourceOfTruth": "src/lib/db.ts, src/routes/api/mind/account-photo.ts, src/routes/api/mind/account-profile.ts, src/routes/api/mind/memory-spine.ts, src/routes/api/mind/usage.ts, src/routes/api/mind/shared-chats.ts, and scripts/security/endpoint-inventory.json.",
+  "scope": "Transactional withUserScope RLS adoption across 5 production owner-scoped API routes plus AA060 endpoint inventory markers and regenerated endpoint-security.md.",
+  "acceptanceCriteria": [
+    "All 5 routes run owner-scoped reads/writes inside withUserScope(owner, tx) with parameterized set_config.",
+    "shared-chats.ts public token open lookup stays explicitly non-owner-scoped without breaking link sharing.",
+    "AA060 endpoint inventory passes with 0 problems (100 routes, 156 methods, 75 RPCs).",
+    "db-user-scope.test.ts, typecheck, css-parse-check, visual:css (0 errors), and Vite build pass."
+  ],
+  "implementation": {
+    "summary": "Replaced raw getSql() calls on owner-scoped reads/writes in account-photo, account-profile, memory-spine, usage, and shared-chats with withUserScope(owner, (tx) => ...), updated 2 AA060 evidence markers, and regenerated docs/verification/endpoint-security.md.",
+    "files": [
+      "scripts/security/endpoint-inventory.json",
+      "src/routes/api/mind/account-photo.ts",
+      "src/routes/api/mind/account-profile.ts",
+      "src/routes/api/mind/memory-spine.ts",
+      "src/routes/api/mind/shared-chats.ts",
+      "src/routes/api/mind/usage.ts"
+    ]
+  },
+  "verification": [
+    "bash scripts/fast-gate.sh --tests \"src/lib/db-user-scope.test.ts scripts/security/endpoint-inventory.test.mjs\" --build -> PASS (7/7 tests, 0 CSS errors, typecheck PASS, build 7.32s).",
+    "AA060 endpoint inventory: {\"problems\":[],\"routeCount\":100,\"methodCount\":156,\"rpcCount\":75}."
+  ],
+  "risks": "17 remaining @/lib/db callers still need withUserScope migration before enabling FORCE ROW LEVEL SECURITY in production migrations."
+}

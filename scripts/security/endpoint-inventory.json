@@ -81,7 +81,7 @@
             "requireUserId",
             "searchParams.get(\"owner\") !== owner",
             "body.owner !== owner",
-            "saveAccountPhoto(await getSql(), owner"
+            "withUserScope(owner, (tx) => saveAccountPhoto(tx, owner"
           ]
         }
       ]
@@ -103,7 +103,7 @@
             "requireUserId",
             "searchParams.get(\"owner\") !== owner",
             "body.owner !== owner",
-            "saveAccountProfile(sql, owner"
+            "withUserScope(owner, (tx) => saveAccountProfile(tx, owner"
           ]
         }
       ]
