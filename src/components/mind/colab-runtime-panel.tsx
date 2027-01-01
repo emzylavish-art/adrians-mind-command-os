@@ -218,6 +218,14 @@ export function ColabRuntimePanel({ onConnected }: { onConnected?: () => void })
           <span className="text-muted">Detected: {discoveredModels.slice(0, 4).join(", ")}</span>
         )}
       </div>
+      <ol className="list-decimal space-y-1 pl-4 text-[11px] text-muted" data-testid="colab-quickstart">
+        <li>Download the <code>.ipynb</code> notebook above and upload it to Google Colab.</li>
+        <li>Pick a GPU runtime (Runtime → Change runtime type → T4/L4/A100) and run all cells.</li>
+        <li>Copy the printed HTTPS tunnel URL and runtime bearer token above, click <strong>Verify runtime</strong>, then <strong>Connect Colab models</strong>.</li>
+      </ol>
+      <p className="text-[11px] text-muted">
+        Note: Free Cloudflare/Colab quick tunnels rotate whenever the Colab session sleeps—re-paste the new URL after restarting. Only HTTPS endpoints are accepted (SSRF-guarded).
+      </p>
       <p className="text-muted" role="status">{status}</p>
     </section>
   );

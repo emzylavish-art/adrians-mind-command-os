@@ -8,6 +8,28 @@ import {
   updateNote,
 } from "@/lib/mind/desktop-update";
 import { allowSharedMindRequest } from "@/lib/mind/rate-limit.server";
+import { PHONE_PLATFORM_CAPABILITIES, RELEASE_VERSION_CONTRACTS } from "@/lib/mind/phone-control-contract";
+
+const PACKAGE_CONTRACTS = {
+  contracts: RELEASE_VERSION_CONTRACTS,
+  packages: {
+    mindOsFull: {
+      repo: "emzylavish-art/adrians-mind-command-os",
+      version: RELEASE_VERSION_CONTRACTS.mindOs,
+      includesBuiltInNyx: true,
+    },
+    nyxStandalone: {
+      version: RELEASE_VERSION_CONTRACTS.nyxGateway,
+      protocolMajor: RELEASE_VERSION_CONTRACTS.protocolMajor,
+      standalone: true,
+    },
+    phoneControlApp: {
+      version: RELEASE_VERSION_CONTRACTS.phoneControlApp,
+      protocolMajor: RELEASE_VERSION_CONTRACTS.protocolMajor,
+      platforms: PHONE_PLATFORM_CAPABILITIES,
+    },
+  },
+} as const;
 
 const CLOUD_CACHE_TTL_MS = 5 * 60_000;
 let cloudManifestCache: { value: unknown; expiresAt: number } | null = null;
@@ -46,7 +68,7 @@ export const Route = createFileRoute("/api/mind/desktop-update")({
       GET: async ({ request }) => {
         const local = publicManifest(publishedManifest);
         const check = new URL(request.url).searchParams.get("check");
-        if (check !== "cloud") return json(local);
+        if (check !== "cloud") return json({ ...local, ...PACKAGE_CONTRACTS });
         if (!await allowSharedMindRequest("desktop_update_cloud", requestClientKey(request), 30, 60_000)) {
           return json({ ok: false, error: "Too many update checks. Try again shortly." }, 429);
         }
@@ -54,6 +76,7 @@ export const Route = createFileRoute("/api/mind/desktop-update")({
         const decision = decideUpdate(local.build, cloud);
         return json({
           ...local,
+          ...PACKAGE_CONTRACTS,
           cloud,
           decision,
           note: updateNote(local.build, cloud, decision),

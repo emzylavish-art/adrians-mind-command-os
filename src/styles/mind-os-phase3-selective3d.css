@@ -248,14 +248,14 @@ html #mind-workspace #chat-thread .chat-route-indicator {
 }
 
 .mind-silent-router__panel {
-  width: min(312px, calc(100vw - 1.5rem));
-  max-height: min(70dvh, 26rem);
+  width: min(320px, calc(100vw - 1.5rem));
+  max-height: min(84dvh, 38rem);
   overflow-y: auto;
   border-radius: 14px;
   border: 1px solid var(--mind-edge-border);
   background: var(--mind-edge-bg);
   color: var(--mind-edge-text);
-  padding: 0.85rem;
+  padding: 0.72rem 0.85rem;
   backdrop-filter: blur(20px) saturate(145%);
   -webkit-backdrop-filter: blur(20px) saturate(145%);
   box-shadow: 0 18px 42px rgba(0, 0, 0, 0.36);
@@ -827,7 +827,7 @@ html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .home-
   box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08) !important;
 }
 
-:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace nav.workspace-mode-strip button {
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace nav.workspace-mode-strip button:not([aria-pressed="true"]):not([aria-current="page"]):not(.bg-accent) {
   color: #0f172a !important;
 }
 
@@ -1119,5 +1119,96 @@ html:not([data-p8-a]):not([data-p8-b]) #mind-workspace #chat-thread form.thread-
   }
 }
 
+/* ==========================================================================
+   Phase 9 — Harness/Colab/Memory Daylight Badges & Mobile Mode-Pill Contrast
+   ========================================================================== */
 
+.mind-harness-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  padding: 2px 8px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  line-height: 1.4;
+}
 
+.mind-harness-badge--ok {
+  border-color: rgba(52, 211, 153, 0.45);
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+}
+
+.mind-harness-badge--warn {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(245, 158, 11, 0.14);
+  color: #fde68a;
+}
+
+.mind-harness-badge--info {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(14, 165, 233, 0.14);
+  color: #bae6fd;
+}
+
+.mind-harness-badge--muted {
+  border-color: rgba(148, 163, 184, 0.28);
+  background: rgba(148, 163, 184, 0.10);
+  color: #cbd5e1;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-harness-badge--ok {
+  border-color: rgba(5, 150, 105, 0.35);
+  background: rgba(16, 185, 129, 0.12);
+  color: #065f46;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-harness-badge--warn {
+  border-color: rgba(217, 119, 6, 0.35);
+  background: rgba(245, 158, 11, 0.12);
+  color: #92400e;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-harness-badge--info {
+  border-color: rgba(2, 132, 199, 0.35);
+  background: rgba(14, 165, 233, 0.12);
+  color: #075985;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-harness-badge--muted {
+  border-color: rgba(15, 23, 42, 0.16);
+  background: rgba(15, 23, 42, 0.05);
+  color: #334155;
+}
+
+/* Guarantee crisp white text on purple active Chat | Work mode pill at 390px and desktop in Daylight */
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p9-a]):not([data-p9-b]):not([data-p9-c]) #mind-workspace nav.workspace-mode-strip button:is([aria-pressed="true"], [aria-current="page"], [data-active="true"], .active, .tile-active, .bg-accent) {
+  background: #6d28d9 !important;
+  color: #ffffff !important;
+  border-color: #5b21b6 !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p9-a]):not([data-p9-b]):not([data-p9-c]) #mind-workspace nav.workspace-mode-strip button:is([aria-pressed="true"], [aria-current="page"], [data-active="true"], .active, .tile-active, .bg-accent) :is(span, svg) {
+  color: #ffffff !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) :is([data-testid="subscription-harness-panel"], [data-testid="colab-runtime-panel"], [data-testid="build-memory-spine"], [data-testid="nuance-call"]) {
+  background: rgba(255, 255, 255, 0.96);
+  border-color: rgba(15, 23, 42, 0.12);
+  color: #0f172a;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) :is([data-testid="subscription-harness-panel"], [data-testid="colab-runtime-panel"], [data-testid="build-memory-spine"], [data-testid="nuance-call"]) :is(input, select, textarea) {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.18);
+  color: #0f172a;
+}
+
+@media (max-width: 767px) {
+  :is([data-testid="subscription-harness-panel"], [data-testid="colab-runtime-panel"], [data-testid="build-memory-spine"]) button {
+    min-height: 44px;
+  }
+}

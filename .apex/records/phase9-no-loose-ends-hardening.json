@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "objective": "Phase 9 no-loose-ends hardening across guided onboarding (live Neon state mapper), SilentEdgeRouter (pairing status + GitHub update check), Build shared memory spine, Nuance AI key setup UX, SubscriptionHarnessPanel Daylight badges & copy helpers, ColabRuntimePanel quick-start steps, Android/iOS phone control safety & pairing scaffolds, desktop-update multi-package contracts, Blood CLI subcommands + fast-gate errexit fix, and Daylight Chat|Work active pill root-cause contrast fix.",
+  "constraints": "Zero edits to command-app.tsx or chat-pane.tsx (preserve 191/61/93/213 and 28 ceilings). Zero deletions, Evolved-Route Protection, strict $0 free-first routing, zero secrets/cookies/anti-bot bypass, fail-closed phone safety parity across TS/Kotlin/Swift/Blood.",
+  "sourceOfTruth": "Adrien Phase 9 completion directive, selective 3D & phone control blueprint, existing Blood 0.0.28 gateway, and live Playwright + Blood audit screenshots.",
+  "scope": "native/android/PhoneControlService/NyxPairingClient.kt, native/android/PhoneControlService/PhoneSafetyControllerTest.kt, native/android/PhoneControlService/res/values/strings.xml, native/android/PhoneControlService/res/xml/phone_control_accessibility_config.xml, native/ios/AdriansMindOSApp/AdrianMindOSApp/PhoneControlSafety.swift, scripts/check-version-contracts.mjs, scripts/fast-gate.sh, src/components/mind/build-memory-spine.tsx, src/components/mind/build-workspace.tsx, src/components/mind/colab-runtime-panel.tsx, src/components/mind/nuance-call.tsx, src/components/mind/silent-edge-router.tsx, src/components/mind/subscription-harness-panel.tsx, src/lib/mind/guided-onboarding.test.ts, src/lib/mind/guided-onboarding.ts, src/routes/api/mind/desktop-update.ts, src/styles/mind-os-phase3-selective3d.css",
+  "acceptanceCriteria": [
+    "Guided onboarding covers 7 plain-English steps including tasks, phone pairing, and Colab/CLI connections plus buildNeonLiveOnboardingManifest with unit tests.",
+    "SilentEdgeRouter exposes live pairing status (/api/mind/pairing/status) and GitHub update checks (/api/mind/desktop-update?check=cloud) without blocking chat or clipping at 1440x900.",
+    "Build workspace mounts BuildMemorySpine connected to /api/mind/memory-spine (Chat/Speak/Build/Intelligence unified).",
+    "NuanceCallCard auto-expands key setup when !configured; SubscriptionHarnessPanel adds Daylight-safe badges and copyable CLI login commands; ColabRuntimePanel adds quick-start steps and tunnel lifetime note.",
+    "Android PhoneControlService adds accessibility XML, strings XML, NyxPairingClient.kt, PhoneSafetyControllerTest.kt, and README; iOS adds PhoneControlSafety.swift; check-version-contracts.mjs enforces 19/19 checks across TS/Kotlin/Swift/API/Blood.",
+    "fast-gate.sh chains Blood commands with && so refused definitions hard-fail; Blood --route-prompt and --redact-text pass live CLI verification.",
+    "Daylight inactive mode-strip selector excludes active aria-pressed/aria-current buttons so Chat pill renders white-on-purple without mid-transition flash; Playwright 60/60 + Blood SITE_AUDIT: PASS."
+  ],
+  "implementation": {
+    "summary": "Implemented Phase 9 hardening across onboarding, SilentEdgeRouter, desktop-update multi-package contracts, BuildMemorySpine, Nuance key UX, SubscriptionHarnessPanel, ColabRuntimePanel, Android/iOS safety & pairing scaffolds, check-version-contracts.mjs, fast-gate.sh Blood error chaining, and Daylight CSS polish.",
+    "files": [
+      "native/android/PhoneControlService/NyxPairingClient.kt",
+      "native/android/PhoneControlService/PhoneSafetyControllerTest.kt",
+      "native/android/PhoneControlService/res/values/strings.xml",
+      "native/android/PhoneControlService/res/xml/phone_control_accessibility_config.xml",
+      "native/ios/AdriansMindOSApp/AdrianMindOSApp/PhoneControlSafety.swift",
+      "scripts/check-version-contracts.mjs",
+      "scripts/fast-gate.sh",
+      "src/components/mind/build-memory-spine.tsx",
+      "src/components/mind/build-workspace.tsx",
+      "src/components/mind/colab-runtime-panel.tsx",
+      "src/components/mind/nuance-call.tsx",
+      "src/components/mind/silent-edge-router.tsx",
+      "src/components/mind/subscription-harness-panel.tsx",
+      "src/lib/mind/guided-onboarding.test.ts",
+      "src/lib/mind/guided-onboarding.ts",
+      "src/routes/api/mind/desktop-update.ts",
+      "src/styles/mind-os-phase3-selective3d.css"
+    ]
+  },
+  "verification": [
+    "fast-gate.sh --tests --build --blood: 107/107 tests PASS, CSS_PARSE_CHECK_PASS, visual:css 0 errors (5425 warnings), TYPECHECK PASS, ARCH exact (191/61/93/213, chat-pane 28), BUILD PASS (7.81s), BLOOD 31/31 PASS + self-check ok + --route-prompt + --redact-text verified.",
+    "node scripts/check-version-contracts.mjs: 19/19 PASS; npm run apex:skill:check: PASS (11 entry points).",
+    "Live Playwright + Blood site_auditor (task-2338): SITE_AUDIT: PASS (60/60 matrix, 0 overflow/errors/badLocalResponses/axeCriticalSerious, 16/16 clicks, Daylight 17.06:1/17.85:1, sendSameRowAsMic=true, shadowsPresent=true, tipVisibleOnFirstRun=true, WebGL brain & rotatable 3D A logo=true, Chat & Speak mics clickable=true)."
+  ],
+  "risks": "GitHub push HTTP 403, unconnected Notion/Drive/Vercel plugins block direct VM deploy; physical Windows/iOS/Android devices (HG-06..HG-10) remain REQUIRES_HARDWARE_DEVICE; command-app-*.js remains 1752.5 KB raw; migrations 0049/0050 omit FORCE RLS pending SET LOCAL app.current_user_id; Blood 0.0.28 std.crypto is pre-alpha unaudited."
+}

@@ -16,6 +16,7 @@ import { AnswerTabs, RunActivity } from "./message-body";
 import { BrowserEnvironments } from "@/components/mind/browser-environments";
 import { OwnerFlow } from "@/components/mind/owner-flow";
 import { BuildAcceptanceCard } from "@/components/mind/build-acceptance-card";
+import { BuildMemorySpine } from "@/components/mind/build-memory-spine";
 import { ActionsButton, ActionOverlay } from "@/components/mind/conversation-menu";
 import { getBearerToken } from "@/lib/auth/client";
 import { readVoicePreferences } from "@/lib/mind/voice-preferences";
@@ -1632,6 +1633,10 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
         <p>{executionReceipt.checked ? "The paired runner checked these files before submitting the coding prompt." : "These hashes identify the submitted baseline. The coding runtime's source check is unconfirmed."}</p>
         <ul>{executionReceipt.files.map((file) => <li key={file.path}>{file.path} · {file.sha256}</li>)}</ul></details>}
       {props.composer?.browserActivity}
+      <BuildMemorySpine
+        query={prompt}
+        onInsert={(snippet) => setPrompt((cur) => (cur.trim() ? `${cur.trim()}\n\n${snippet}` : snippet))}
+      />
       <div className="build-task-and-reply">
       <form className="min-w-0 space-y-3" onSubmit={submit} data-has-dictation-control="true">
         <div className="flex items-center gap-2">

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mind OS Phone Control</string>
+    <string name="phone_control_accessibility_description">Separate voice-and-screen execution surface for Adrian\'s Mind OS. Redacts passwords and sensitive apps locally, confirms consequential actions, and supports an independent local emergency stop.</string>
+</resources>

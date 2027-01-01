@@ -25,6 +25,9 @@ export function SilentEdgeRouter() {
   const [pairing, setPairing] = useState<PhonePairingSummary>(INITIAL_PHONE_PAIRING);
   const [probing, setProbing] = useState(false);
   const [checkingPairing, setCheckingPairing] = useState(false);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updateNotice, setUpdateNotice] = useState<string | null>(null);
+  const [deviceStatus, setDeviceStatus] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const [stopNotice, setStopNotice] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -88,21 +91,70 @@ export function SilentEdgeRouter() {
   const checkPairing = async () => {
     setCheckingPairing(true);
     try {
-      const res = await fetch("/api/mind/pairing/manifest", {
+      const [manifestRes, statusRes] = await Promise.all([
+        fetch("/api/mind/pairing/manifest", {
+          method: "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+        }),
+        fetch("/api/mind/pairing/status", {
+          method: "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+        }).catch(() => null),
+      ]);
+      if (!manifestRes.ok) {
+        setPairing({ ...INITIAL_PHONE_PAIRING, state: "unavailable", label: "Pairing manifest unavailable (HTTP " + manifestRes.status + ")" });
+      } else {
+        const json = (await manifestRes.json().catch(() => null)) as unknown;
+        setPairing(normalizePairingProbe(json));
+      }
+      if (!statusRes) {
+        setDeviceStatus("Live device status unreachable.");
+      } else if (statusRes.status === 401) {
+        setDeviceStatus("Sign in to view paired phone status.");
+      } else if (!statusRes.ok) {
+        setDeviceStatus(`Device status unavailable (HTTP ${statusRes.status}).`);
+      } else {
+        const body = (await statusRes.json().catch(() => null)) as { card?: { state?: string; deviceName?: string } } | null;
+        const st = typeof body?.card?.state === "string" ? body.card.state : "unpaired";
+        const dev = typeof body?.card?.deviceName === "string" ? body.card.deviceName : "";
+        setDeviceStatus(dev ? `${dev}: ${st}` : `Device state: ${st}`);
+      }
+    } catch {
+      setPairing({ ...INITIAL_PHONE_PAIRING, state: "unavailable", label: "Pairing manifest unavailable" });
+    } finally {
+      setCheckingPairing(false);
+    }
+  };
+
+  const checkUpdates = async () => {
+    setCheckingUpdates(true);
+    try {
+      const res = await fetch("/api/mind/desktop-update?check=cloud", {
         method: "GET",
         credentials: "same-origin",
         cache: "no-store",
       });
       if (!res.ok) {
-        setPairing({ ...INITIAL_PHONE_PAIRING, state: "unavailable", label: "Pairing manifest unavailable (HTTP " + res.status + ")" });
+        setUpdateNotice(`Update check unavailable (HTTP ${res.status}).`);
         return;
       }
-      const json = (await res.json().catch(() => null)) as unknown;
-      setPairing(normalizePairingProbe(json));
+      const data = (await res.json().catch(() => null)) as {
+        build?: number;
+        decision?: { action?: string };
+        note?: string;
+        contracts?: { mindOs?: string; nyxGateway?: string; phoneControlApp?: string };
+      } | null;
+      const ver = data?.contracts
+        ? `v${data.contracts.mindOs ?? "?"} · Nyx ${data.contracts.nyxGateway ?? "?"} · Phone ${data.contracts.phoneControlApp ?? "?"}`
+        : "";
+      const summary = data?.note || (data?.decision?.action === "stay" ? "Up to date." : "Update check complete.");
+      setUpdateNotice(ver ? `${summary} (${ver})` : summary);
     } catch {
-      setPairing({ ...INITIAL_PHONE_PAIRING, state: "unavailable", label: "Pairing manifest unavailable" });
+      setUpdateNotice("Update check offline. Current copy stays active.");
     } finally {
-      setCheckingPairing(false);
+      setCheckingUpdates(false);
     }
   };
 
@@ -189,6 +241,11 @@ export function SilentEdgeRouter() {
             <p className="mind-silent-router__hint" data-testid="silent-router-contract">
               {SILENT_ROUTER_CONTRACT_LABEL}
             </p>
+            {updateNotice ? (
+              <p className="mind-silent-router__hint" role="status" data-testid="silent-router-update-notice">
+                {updateNotice}
+              </p>
+            ) : null}
           </div>
 
           <div className="mind-silent-router__section">
@@ -197,6 +254,11 @@ export function SilentEdgeRouter() {
               Phone Control App
             </p>
             <p className="mind-silent-router__value">{pairing.label}</p>
+            {deviceStatus ? (
+              <p className="mind-silent-router__hint" data-testid="silent-router-device-status">
+                {deviceStatus}
+              </p>
+            ) : null}
             <p className="mind-silent-router__hint">{pairing.platformHint}</p>
             <p className="mind-silent-router__hint">
               <ShieldCheck size={12} aria-hidden="true" className="inline-block mr-1 align-[-1px]" />
@@ -216,6 +278,15 @@ export function SilentEdgeRouter() {
               >
                 <RefreshCw size={12} aria-hidden="true" />
                 {checkingPairing ? "Checking…" : "Check pairing manifest"}
+              </button>
+              <button
+                type="button"
+                className="mind-silent-router__action"
+                data-testid="silent-router-check-updates"
+                disabled={checkingUpdates}
+                onClick={() => void checkUpdates()}
+              >
+                {checkingUpdates ? "Checking updates…" : "Check updates"}
               </button>
               <button
                 type="button"

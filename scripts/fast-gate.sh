@@ -114,12 +114,12 @@ if [[ "$DO_BLOOD" -eq 1 ]]; then
     echo "BLOOD: SKIP (missing $NYX_GW)"
   else
     (
-      cd "$NYX_GW"
-      blood check >/tmp/fast-gate-blood.log 2>&1
-      blood test >>/tmp/fast-gate-blood.log 2>&1
-      blood lint >>/tmp/fast-gate-blood.log 2>&1
-      blood build >>/tmp/fast-gate-blood.log 2>&1
-      ./nyx_gateway --self-check >>/tmp/fast-gate-blood.log 2>&1
+      cd "$NYX_GW" \
+        && blood check >/tmp/fast-gate-blood.log 2>&1 \
+        && blood test >>/tmp/fast-gate-blood.log 2>&1 \
+        && blood lint >>/tmp/fast-gate-blood.log 2>&1 \
+        && blood build >>/tmp/fast-gate-blood.log 2>&1 \
+        && ./nyx_gateway --self-check >>/tmp/fast-gate-blood.log 2>&1
     ) || {
       echo "BLOOD: FAIL"
       tail -25 /tmp/fast-gate-blood.log

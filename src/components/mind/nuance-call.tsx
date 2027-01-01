@@ -430,12 +430,17 @@ export function NuanceCallCard(props: { halted: boolean }) {
         )}
       </div>
       {!live && !openingMic && <button type="button" className="min-h-11 px-3 text-sm text-muted disabled:opacity-100" disabled={savingKey || checking || settlingSession || endingCall} onClick={() => void checkStatus()}>{endingCall ? "Disconnecting call…" : settlingSession ? "Waiting for session request…" : checking ? "Checking call status…" : "Check key and call status"}</button>}
-      <details className="mt-4 rounded-panel border border-line p-3">
-        <summary className="min-h-11 cursor-pointer text-sm">Key</summary>
+      <details className="mt-4 rounded-panel border border-line p-3" open={!configured} data-testid="nuance-key-details">
+        <summary className="min-h-11 cursor-pointer text-sm font-medium">
+          {configured ? "Nuance AI API key (saved — click to rotate)" : "Set up Nuance AI API key (not saved yet)"}
+        </summary>
+        <p className="mt-1 text-xs text-muted">
+          Paste your Nuance key to enable live face-to-face API calls with Sonia, Sam, or Mira. Keys are encrypted server-side and never shown again.
+        </p>
       <form className="mt-2" aria-label="Nuance key" onSubmit={(event) => { event.preventDefault(); void saveKey(); }}>
         <label className="text-sm" htmlFor="nuance-key">Nuance API key</label>
-        <input id="nuance-key" disabled={savingKey || live || openingMic || settlingSession || endingCall} type="password" autoComplete="off" aria-label="Nuance API key" value={keyDraft} onChange={(event) => setKeyDraft(event.target.value)} placeholder="Paste a new key" className="mt-2 min-h-11 w-full rounded-panel border border-line bg-transparent px-3 text-sm" />
-        <button type="submit" className="mt-2 min-h-11 rounded-panel border border-line px-3 text-sm" data-testid="nuance-save-key" disabled={savingKey || live || openingMic || settlingSession || endingCall || !keyDraft.trim()}>{savingKey ? "Saving…" : "Save key"}</button>
+        <input id="nuance-key" disabled={savingKey || live || openingMic || settlingSession || endingCall} type="password" autoComplete="off" aria-label="Nuance API key" value={keyDraft} onChange={(event) => setKeyDraft(event.target.value)} placeholder="Paste nk_… key" className="mt-2 min-h-11 w-full rounded-panel border border-line bg-transparent px-3 text-sm" />
+        <button type="submit" className="mt-2 min-h-11 rounded-panel border border-line px-3 text-sm font-medium" data-testid="nuance-save-key" disabled={savingKey || live || openingMic || settlingSession || endingCall || !keyDraft.trim()}>{savingKey ? "Saving…" : "Save key"}</button>
       </form>
       </details>
     </section>

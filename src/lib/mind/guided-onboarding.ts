@@ -34,8 +34,15 @@ export const DEFAULT_GUIDED_STEPS: readonly GuidedCueStep[] = [
     id: "surface-brain",
     area: "Main workspace",
     title: "Main workspace & 3D brain",
-    body: "You can drag the 3D brain to turn it. As soon as you start typing or queue a message, it steps aside so your text stays clear.",
+    body: "You can drag the 3D brain and the gold A emblem to turn them. As soon as you type or queue a message, the brain steps aside so your text stays crystal clear.",
     targetSelector: '[data-testid="empty-state-brain-3d"]',
+  },
+  {
+    id: "where-tasks-go",
+    area: "Tasks & modes",
+    title: "Where your work goes",
+    body: "Use Chat for questions, Work / Build for coding tasks and files, Speak for live voice, and Intelligence for shared memory and video calls.",
+    targetSelector: "nav.workspace-mode-strip",
   },
   {
     id: "hold-to-queue",
@@ -49,21 +56,28 @@ export const DEFAULT_GUIDED_STEPS: readonly GuidedCueStep[] = [
     id: "quiet-containers",
     area: "Conversation",
     title: "Calm conversation layout",
-    body: "Your messages appear on the right and replies on the left with minimal borders so reading stays effortless.",
+    body: "Your messages appear on the right and replies on the left with nearly invisible borders so your focus stays on the words.",
     targetSelector: '[data-testid="conversation-scroll-area"]',
   },
   {
     id: "silent-router",
     area: "Edge control",
-    title: "Quiet system router",
-    body: "The small edge button lets you check active AI routing without blocking your workspace.",
+    title: "Quiet Nyx module router",
+    body: "The small edge button lets you check active free AI routing, version contracts, and updates without blocking your chat.",
     targetSelector: '[data-testid="silent-edge-router-trigger"]',
   },
   {
     id: "phone-app",
     area: "Phone Control App",
     title: "Separate Phone Control App",
-    body: "The Phone Control App runs on your phone while you speak and confirms sensitive actions locally. Mind OS only pairs with it—it never taps your phone directly.",
+    body: "The Phone Control App runs separately on your phone while you speak. Once paired, Mind OS shows its status and lets you stop it—Mind OS never taps your phone directly, and sensitive actions always ask first.",
+    targetSelector: '[data-testid="silent-edge-router-trigger"]',
+  },
+  {
+    id: "connect-providers",
+    area: "Connections",
+    title: "Subscriptions & Google Colab",
+    body: "Open Connections to link free-first API keys, check official local CLI harnesses (Codex, Claude Code, Gemini CLI, Ollama), or download a Google Colab notebook.",
     targetSelector: '[data-testid="silent-edge-router-trigger"]',
   },
 ] as const;
@@ -73,6 +87,72 @@ export const BUILTIN_GUIDED_MANIFEST: GuidedOnboardingManifest = {
   source: "builtin",
   steps: [...DEFAULT_GUIDED_STEPS],
 };
+
+export type NeonSystemSnapshot = {
+  activeRouteLabel?: string;
+  freeProviders?: readonly string[];
+  phonePaired?: boolean;
+  phoneDeviceName?: string;
+  memoryItemCount?: number;
+  hostMode?: "local" | "cloud";
+  colabConnected?: boolean;
+};
+
+/**
+ * Generates a validated Neon-driven onboarding manifest from live system state
+ * so guidance automatically reflects what is actually connected after updates.
+ */
+export function buildNeonLiveOnboardingManifest(snapshot: NeonSystemSnapshot): GuidedOnboardingManifest {
+  const freeList = (snapshot.freeProviders ?? []).filter(Boolean).slice(0, 5);
+  const routeSummary = snapshot.activeRouteLabel?.trim()
+    || (freeList.length > 0 ? `Active free routes: ${freeList.join(", ")}.` : "No active free route detected yet—check Connections.");
+  const phoneSummary = snapshot.phonePaired
+    ? `${cleanText(snapshot.phoneDeviceName, 48) || "Your phone"} is paired. Mind OS shows status and emergency stop; all touches stay local on the phone with 3-tier safety confirmation.`
+    : "No phone is paired yet. The Phone Control App is separate from Mind OS—install it, pair once, and keep sensitive actions confirmation-gated locally.";
+  const memCount = typeof snapshot.memoryItemCount === "number" && Number.isFinite(snapshot.memoryItemCount)
+    ? Math.max(0, Math.round(snapshot.memoryItemCount))
+    : 0;
+  const hostNote = snapshot.hostMode === "local"
+    ? "Local desktop host detected: official CLIs (Codex, Claude Code, Gemini CLI, Ollama) can be checked directly."
+    : "Cloud web mode active: use free-first API keys, Google Colab notebooks, or pair your desktop host for local CLI harnesses.";
+
+  const dynamicSteps: GuidedCueStep[] = [
+    DEFAULT_GUIDED_STEPS[0]!,
+    DEFAULT_GUIDED_STEPS[1]!,
+    DEFAULT_GUIDED_STEPS[2]!,
+    DEFAULT_GUIDED_STEPS[3]!,
+    {
+      id: "neon-live-router",
+      area: "Live Nyx routing",
+      title: "Current AI route map",
+      body: cleanText(`${routeSummary} Updates and version contracts live inside the quiet edge button.`, 320),
+      targetSelector: '[data-testid="silent-edge-router-trigger"]',
+    },
+    {
+      id: "neon-phone-status",
+      area: "Phone Control App",
+      title: snapshot.phonePaired ? "Phone Control App paired" : "Pair Phone Control App",
+      body: cleanText(phoneSummary, 320),
+      targetSelector: '[data-testid="silent-edge-router-trigger"]',
+    },
+    {
+      id: "neon-memory-connections",
+      area: "Memory & compute",
+      title: "Shared memory & hosting",
+      body: cleanText(
+        `${memCount > 0 ? `${memCount} shared items are indexed across Chat, Speak, Build, and Intelligence.` : "Chat, Speak, Build, and Intelligence share one memory spine once you add chats or files."} ${hostNote}${snapshot.colabConnected ? " Google Colab runtime connected." : ""}`,
+        320,
+      ),
+      targetSelector: '[data-testid="silent-edge-router-trigger"]',
+    },
+  ];
+
+  return {
+    schemaVersion: 1,
+    source: "neon",
+    steps: dynamicSteps,
+  };
+}
 
 export function readGuidedState(raw: string | null): GuidedOnboardingState {
   if (!raw) return { step: 0, dismissed: false, tourOpen: false };
