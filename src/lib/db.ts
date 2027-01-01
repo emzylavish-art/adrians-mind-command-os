@@ -15,6 +15,16 @@ export type DbSource = "neon" | "pglite";
 const databaseUrl =
   typeof process !== "undefined" ? resolveDatabaseUrl(process.env) : undefined;
 
+if (
+  typeof process !== "undefined" &&
+  process.env.VERCEL === "1" &&
+  !databaseUrl &&
+  process.env.ALLOW_EPHEMERAL_PGLITE !== "1" &&
+  !process.env.NODE_TEST_CONTEXT
+) {
+  throw new Error("DATABASE_URL or POSTGRES_URL must be configured on Vercel production deployments.");
+}
+
 /**
  * Active backend: real **Postgres** when `DATABASE_URL` or `POSTGRES_URL` is set
  * (deployed / configured sandbox), otherwise a local embedded **PGLite**
@@ -142,7 +152,7 @@ function createNeonSql(): Promise<Sql> {
         await client.query("COMMIT");
         return result;
       } catch (error) {
-        await client.query("ROLLBACK");
+        await client.query("ROLLBACK").catch(() => undefined);
         throw error;
       }
     });

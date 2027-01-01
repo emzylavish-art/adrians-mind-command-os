@@ -31,7 +31,7 @@ export function ComposerQueue({ title, scopeToken, items, description, canQueue,
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [changeError, setChangeError] = useState<string | null>(null);
   const titleId = useId();
-  useEffect(() => { setRemovalReview(null); setChangeError(null); }, [scopeToken]);
+  useEffect(() => { setEdit(null); setRestoreError(null); setRemovalReview(null); setChangeError(null); }, [scopeToken]);
   useEffect(() => { if (removalReview && !items.some(item => item.id === removalReview)) { setRemovalReview(null); setChangeError(null); } }, [items, removalReview]);
   const editedItem = edit && items.find(item => item.id === edit.id);
   const label = `${items.filter(item => !item.claimed).length} waiting${items.some(item => item.claimed) ? ", dispatch to check" : ""}`;

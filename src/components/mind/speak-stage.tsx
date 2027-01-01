@@ -1031,7 +1031,13 @@ export function SpeakStage(props: {
                 onClick={(event) => { event.stopPropagation(); setAutoRead((v) => !v); }}
               />
             </div>
-            <div className="speak-toggle-row" onClick={() => void show("screen")}>
+            <div
+              className="speak-toggle-row"
+              onClick={() => {
+                if (props.halted || captureState.opening || captureState.shutdownUnconfirmed) return;
+                void show("screen");
+              }}
+            >
               <span>Screen Share</span>
               <button
                 type="button"

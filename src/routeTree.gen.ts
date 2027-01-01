@@ -22,6 +22,7 @@ import { Route as ResearchRouteImport } from './routes/research'
 import { Route as SharedChatRouteImport } from './routes/shared-chat'
 import { Route as SocialRouteImport } from './routes/social'
 import { Route as UnauthorizedRouteImport } from './routes/unauthorized'
+import { Route as ApiSplatRouteImport } from './routes/api/$'
 import { Route as AuthCallbackRouteImport } from './routes/auth/callback'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiMindAccountPhotoRouteImport } from './routes/api/mind/account-photo'
@@ -181,6 +182,11 @@ const SocialRoute = SocialRouteImport.update({
 const UnauthorizedRoute = UnauthorizedRouteImport.update({
   id: '/unauthorized',
   path: '/unauthorized',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSplatRoute = ApiSplatRouteImport.update({
+  id: '/api/$',
+  path: '/api/$',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthCallbackRoute = AuthCallbackRouteImport.update({
@@ -685,6 +691,7 @@ export interface FileRoutesByFullPath {
   '/shared-chat': typeof SharedChatRoute
   '/social': typeof SocialRoute
   '/unauthorized': typeof UnauthorizedRoute
+  '/api/$': typeof ApiSplatRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/mind/account-photo': typeof ApiMindAccountPhotoRoute
@@ -795,6 +802,7 @@ export interface FileRoutesByTo {
   '/shared-chat': typeof SharedChatRoute
   '/social': typeof SocialRoute
   '/unauthorized': typeof UnauthorizedRoute
+  '/api/$': typeof ApiSplatRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/mind/account-photo': typeof ApiMindAccountPhotoRoute
@@ -906,6 +914,7 @@ export interface FileRoutesById {
   '/shared-chat': typeof SharedChatRoute
   '/social': typeof SocialRoute
   '/unauthorized': typeof UnauthorizedRoute
+  '/api/$': typeof ApiSplatRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/mind/account-photo': typeof ApiMindAccountPhotoRoute
@@ -1018,6 +1027,7 @@ export interface FileRouteTypes {
     | '/shared-chat'
     | '/social'
     | '/unauthorized'
+    | '/api/$'
     | '/auth/callback'
     | '/api/auth/$'
     | '/api/mind/account-photo'
@@ -1128,6 +1138,7 @@ export interface FileRouteTypes {
     | '/shared-chat'
     | '/social'
     | '/unauthorized'
+    | '/api/$'
     | '/auth/callback'
     | '/api/auth/$'
     | '/api/mind/account-photo'
@@ -1238,6 +1249,7 @@ export interface FileRouteTypes {
     | '/shared-chat'
     | '/social'
     | '/unauthorized'
+    | '/api/$'
     | '/auth/callback'
     | '/api/auth/$'
     | '/api/mind/account-photo'
@@ -1349,6 +1361,7 @@ export interface RootRouteChildren {
   SharedChatRoute: typeof SharedChatRoute
   SocialRoute: typeof SocialRoute
   UnauthorizedRoute: typeof UnauthorizedRoute
+  ApiSplatRoute: typeof ApiSplatRoute
   AuthCallbackRoute: typeof AuthCallbackRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiMindAccountPhotoRoute: typeof ApiMindAccountPhotoRoute
@@ -1536,6 +1549,13 @@ declare module '@tanstack/react-router' {
       path: '/unauthorized'
       fullPath: '/unauthorized'
       preLoaderRoute: typeof UnauthorizedRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/$': {
+      id: '/api/$'
+      path: '/api/$'
+      fullPath: '/api/$'
+      preLoaderRoute: typeof ApiSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/auth/callback': {
@@ -2231,6 +2251,7 @@ const rootRouteChildren: RootRouteChildren = {
   SharedChatRoute: SharedChatRoute,
   SocialRoute: SocialRoute,
   UnauthorizedRoute: UnauthorizedRoute,
+  ApiSplatRoute: ApiSplatRoute,
   AuthCallbackRoute: AuthCallbackRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiMindAccountPhotoRoute: ApiMindAccountPhotoRoute,

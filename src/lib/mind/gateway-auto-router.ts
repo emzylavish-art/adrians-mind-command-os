@@ -10,6 +10,7 @@ export interface GatewayAttempt {
 
 export interface GatewayRouteRecord {
   at: string;
+  ownerId?: string;
   category: GatewayCategory;
   reasons: string[];
   provider: string | null;

@@ -9,6 +9,28 @@ describe("dictation helpers", () => {
     assert.equal(appendDictationText("Hi ", "there"), "Hi there");
     assert.equal(appendDictationText("  ", "x"), "x");
   });
+
+  it("selects iOS-compatible MIME types and falls back to empty string when unsupported", async () => {
+    const { preferredDictationMime } = await import("./dictation.ts");
+    const previous = globalThis.MediaRecorder;
+    try {
+      const probe = (supported: string[]) => {
+        globalThis.MediaRecorder = {
+          isTypeSupported: (mime: string) => supported.includes(mime),
+        } as unknown as typeof MediaRecorder;
+      };
+      probe(["audio/mp4;codecs=mp4a.40.2", "audio/mp4"]);
+      assert.equal(preferredDictationMime(), "audio/mp4;codecs=mp4a.40.2");
+      probe(["audio/mp4"]);
+      assert.equal(preferredDictationMime(), "audio/mp4");
+      probe(["audio/aac"]);
+      assert.equal(preferredDictationMime(), "audio/aac");
+      probe([]);
+      assert.equal(preferredDictationMime(), "");
+    } finally {
+      globalThis.MediaRecorder = previous;
+    }
+  });
 });
 
 describe("recorder setup cleanup", () => {

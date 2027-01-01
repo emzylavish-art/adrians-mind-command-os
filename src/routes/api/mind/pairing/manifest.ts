@@ -1,7 +1,15 @@
+import { createHash } from "node:crypto";
 import { createFileRoute } from "@tanstack/react-router";
 import { buildSignedAgentManifest } from "@/lib/mind/pairing/manifest.server";
 import { verifyAgentFiles, type AgentManifest } from "@/lib/mind/pairing/integrity.ts";
 import { readJsonObjectBody } from "@/lib/mind/request-body";
+import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
+import { allowSharedMindRequest } from "@/lib/mind/rate-limit.server";
+
+function requestClientKey(request: Request): string {
+  const raw = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+  return createHash("sha256").update(raw).digest("hex").slice(0, 24);
+}
 
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -19,9 +27,14 @@ export const Route = createFileRoute("/api/mind/pairing/manifest")({
         return json({ ok: true, manifest: signed.manifest });
       },
       POST: async ({ request }) => {
+        const origin = assertSameOrigin(request);
+        if (!origin.ok) return json({ ok: false, error: origin.error }, 403);
         const url = new URL(request.url);
         if (url.searchParams.get("op") !== "verify") {
           return json({ ok: false, error: "Use op=verify." }, 400);
+        }
+        if (!await allowSharedMindRequest("pairing_manifest_verify", requestClientKey(request), 30, 60_000)) {
+          return json({ ok: false, error: "Too many manifest verification requests. Try again shortly." }, 429);
         }
         const parsed = await readJsonObjectBody(request, 262_144);
         if (!parsed.ok) return json({ ok: false, error: parsed.error }, parsed.status);

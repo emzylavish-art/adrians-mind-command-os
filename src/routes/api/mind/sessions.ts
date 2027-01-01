@@ -11,6 +11,14 @@ import { accountMailConfiguration } from "@/lib/auth/account-mail";
 import { getSql } from "@/lib/db";
 import { accountPinEnabled, authorizeAccountPin, reservePinManagement, saveAccountPin, validAccountPin } from "@/lib/auth/account-pin.server";
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+const INTERNAL_SESSION_ERROR_RE = /(select\s+|insert\s+|update\s+|delete\s+|postgres|pglite|relation\s+"?|column\s+"?|syntax error|enoent|eacces|epipe|econn|\bat\s+\S+:\d+|\/home\/|\/var\/|\/tmp\/|stack|secret|token|bearer|api[_-]?key)/i;
+function safeSessionError(error: unknown, status: number, fallback: string): string {
+  if (status === 401) return "Sign in is required.";
+  if (!(error instanceof Error)) return fallback;
+  const msg = error.message.trim();
+  if (!msg || msg.length > 160 || INTERNAL_SESSION_ERROR_RE.test(msg)) return fallback;
+  return msg;
+}
 async function current(request: Request) {
   const owner = await requireUserId(readBearerToken(request));
   const session = await auth.api.getSession({ headers: request.headers, query: { disableCookieCache: true } });
@@ -39,7 +47,8 @@ export const Route = createFileRoute("/api/mind/sessions")({ server: { handlers:
         sessions: publicSessionRows(result.rows, result.owner, result.session.session.id),
       });
     } catch (error) {
-      return reply({ ok: false, error: error instanceof Error ? error.message : "Session verification is unavailable." }, sessionErrorStatus(error));
+      const status = sessionErrorStatus(error);
+      return reply({ ok: false, error: safeSessionError(error, status, "Session verification is unavailable.") }, status);
     }
   },
   POST: async ({ request }) => {
@@ -102,6 +111,9 @@ export const Route = createFileRoute("/api/mind/sessions")({ server: { handlers:
       const selected = sessionToRevoke(result.rows, result.owner, body.id, result.session.session.id); if (!selected.ok) return reply(selected, 409);
       await auth.api.revokeSession({ headers: request.headers, body: { token: selected.token } });
       return reply({ ok: true, revokedId: body.id });
-    } catch (error) { return reply({ ok: false, error: error instanceof Error ? error.message : "The session was not revoked." }, sessionErrorStatus(error)); }
+    } catch (error) {
+      const status = sessionErrorStatus(error);
+      return reply({ ok: false, error: safeSessionError(error, status, "The session was not revoked.") }, status);
+    }
   },
 } } });

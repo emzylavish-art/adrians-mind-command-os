@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "objective": "Execute Phase 1 Wave A (security and P0 stop-ships) and Wave B (P0 mobile microphone, mobile composer CSS, and queue scope reset) on feat/chat-work-speak-locked-os.",
+  "constraints": "Work strictly on feat/chat-work-speak-locked-os off main @ 41dffde0ad16625efea19889059bbf349ad369cc. Never commit/push to main. Preserve Zero-Deletion Law, Evolved-Route Protection (only BUG-105 public leak purge on gpt-wrapper), existing composer-queue-edit.test.mjs and csrf-origin.test.ts contracts, and existing schedule-tick.server.test.ts schedules config. Do not include .c files in implementation.files (outside apex-guard CODE_EXTENSIONS).",
+  "sourceOfTruth": "adrians-mind-os-antigravity-master-306-blueprint.pdf (BUG-01, 04, 16, 17, 47, 50, 58, 60, 87, 105, 109, 141, 142, 147, 148, 152, 156, 157, 162, 193, 198, 199, 200, 201, 203, 204, 207, 209, 238, 266, 267, 282, 298, 299) and MOBILE_MICROPHONE_FIX_BLUEPRINT.md.",
+  "scope": "Hardening gpt-wrapper APIs/HTML, Vercel headers/CSP/installCommand, catch-all /api/$ JSON 404, db.ts Vercel fail-fast and ROLLBACK guard, turn.ts CSRF and turn.server.ts redaction, gateway-router/desktop-update/pairing-manifest/skills/sessions APIs, hosted SQL MCP refusal, migration 0048 RLS/indexes (59 tables), desktop/engines/handy-cli.c WAV parser hardening (outside CODE_EXTENSIONS; verified separately with gcc), mobile mic/AudioContext/MIME fixes, speak-stage halt guard, ComposerQueue scope reset, More-menu/failure-banner/mobile tap-target/16px textarea CSS fixes, stale #root replacement, and regression tests.",
+  "acceptanceCriteria": [
+    "gpt-wrapper guard.js and telegram.js enforce timing-safe bearer auth, SSRF/path allowlisting, timeouts, redirect error mode, and sanitized JSON errors; public index.html removes owner PII, secret names, internal scripts, and CDN tarball.",
+    "vercel.json enforces HSTS, Permissions-Policy, immutable /assets caching, npm ci --include=dev, and global CSP (frame-ancestors 'none'; 'self' on social/gpt-wrapper) while preserving schedules.mind-os-hourly-worker.",
+    "src/routes/api/$.ts returns 404 JSON for unknown /api/* requests and is registered in src/routeTree.gen.ts.",
+    "migrations/0048_rls_and_indexes.sql enables RLS idempotently on all 59 remaining mind_* tables and adds composite (owner_id, expires_at) indexes on mind_mcp_call_approvals and mind_oauth_pending.",
+    "gateway-router, desktop-update, pairing/manifest, skills, sessions, turn, and MCP pglite tools enforce owner scoping, body caps, halt/rate limits, same-origin checks, error sanitization, and hosted Postgres refusal.",
+    "Mobile mic fixes (audioCtx.resume(), zero-gain GainNode, iOS-compatible preferredDictationMime(), MediaRecorder guards/onerror, 44x44px tap targets, 16px mobile textarea, safe-area-inset-bottom, speak-stage halt guard) pass automated tests.",
+    "Targeted Phase 1 tests, css-parse-check.mjs, visual:css (0 errors), typecheck, npm run build, apex-guard, and apex:skill:check pass."
+  ],
+  "implementation": {
+    "summary": "Implemented Phase 1 Wave A security stop-ships (including desktop/engines/handy-cli.c WAV validation outside apex-guard CODE_EXTENSIONS) and Wave B mobile mic/CSS/queue-scope fixes, updated signup-route.test.mjs for global CSP, added regression tests (phase1-security.test.ts, dictation.test.ts, realtime-session.test.ts), and regenerated src/routeTree.gen.ts via npm run build.",
+    "files": [
+      "migrations/0048_rls_and_indexes.sql",
+      "public/apps/gpt-wrapper/api/guard.js",
+      "public/apps/gpt-wrapper/api/telegram.js",
+      "public/apps/gpt-wrapper/index.html",
+      "scripts/signup-route.test.mjs",
+      "src/components/mind/composer-queue.tsx",
+      "src/components/mind/gpt-shell.css",
+      "src/components/mind/speak-stage.tsx",
+      "src/components/mind/visual-system.css",
+      "src/components/mind/voice-cloning-studio/voice-cloning-studio.tsx",
+      "src/lib/db.ts",
+      "src/lib/mind/gateway-auto-router.server.ts",
+      "src/lib/mind/gateway-auto-router.ts",
+      "src/lib/mind/mcp/builtin-server.ts",
+      "src/lib/mind/mcp/registry.ts",
+      "src/lib/mind/phase1-security.test.ts",
+      "src/lib/mind/turn.server.ts",
+      "src/lib/mind/voice/capture-utterance.ts",
+      "src/lib/mind/voice/dictation.test.ts",
+      "src/lib/mind/voice/dictation.ts",
+      "src/lib/mind/voice/realtime-session.test.ts",
+      "src/lib/mind/voice/realtime-session.ts",
+      "src/routeTree.gen.ts",
+      "src/routes/api/$.ts",
+      "src/routes/api/mind/desktop-update.ts",
+      "src/routes/api/mind/gateway-router.ts",
+      "src/routes/api/mind/pairing/manifest.ts",
+      "src/routes/api/mind/sessions.ts",
+      "src/routes/api/mind/skills.ts",
+      "src/routes/api/mind/turn.ts",
+      "vercel.json"
+    ]
+  },
+  "verification": [
+    "Targeted Phase 1 node --test suite (12 files): 128/128 pass, 0 fail.",
+    "node scripts/css-parse-check.mjs -> CSS_PARSE_CHECK_PASS; npm run visual:css -> 0 errors (5233 pre-existing warnings).",
+    "npm run build -> passed (regenerated src/routeTree.gen.ts with '/api/$' and copied PGlite assets).",
+    "npm run typecheck -> passed (exit 0, 0 errors).",
+    "gcc -Wall -Wextra -fsyntax-only (stub windows.h) desktop/engines/handy-cli.c -> HANDY_CLI_SYNTAX_OK.",
+    "Full 851-file suite: initial npm test covered 492/851 files (2008 suites, 0 failures) before 10-min timeout; remaining source shards passed except 2 pre-existing unrelated failures (memory-send-preparation.test.ts 8 fail / 8 cancelled from 78d7cfd command-app.tsx; workspace-shortcuts.test.ts 1 fail from 6d6aa69 interface-preferences.ts).",
+    "npm run apex:skill:check -> verified 11 discovery entry points; npm run check:auth -> exit 2 (no dev server running on :8080).",
+    "node scripts/apex-guard.mjs --staged and --base 41dffde0ad16625efea19889059bbf349ad369cc -> run at commit."
+  ],
+  "risks": "Intentional/deferred items: (1) BUG-58 keeps schedules.mind-os-hourly-worker per schedule-tick.server.test.ts to avoid duplicate cron triggers; (2) global CSP allows 'unsafe-inline' on script-src until Phase 4 Nitro nonce middleware; (3) BUG-156 keeps ComposerQueue close() unsaved-edit guard intact per composer-queue-edit.test.mjs; (4) pre-existing command-app.tsx baseline ceiling breach (10405 vs 10380 lines from 78d7cfd) and 2 pre-existing test failures (memory-send-preparation.test.ts, workspace-shortcuts.test.ts) remain untouched for Phase 2; (5) public/apps/gpt-wrapper/index.html retains the button handler path string /v1/debug/break (blocked publicly by guard.js allowlist); (6) real Windows, iOS Safari, and Android Chrome device verification plus live Vercel/Supabase/Notion/Cloudflare/Teams MCP actions remain unverified."
+}

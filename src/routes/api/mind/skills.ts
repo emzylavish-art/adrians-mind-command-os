@@ -29,6 +29,15 @@ function slug(title: string) {
   return clean || "from-chat";
 }
 
+const INTERNAL_ERROR_RE = /(select\s+|insert\s+|update\s+|delete\s+|postgres|pglite|relation\s+"?|column\s+"?|syntax error|enoent|eacces|epipe|econn|\bat\s+\S+:\d+|\/home\/|\/var\/|\/tmp\/|stack|secret|token|bearer|api[_-]?key)/i;
+
+function safeSkillError(error: unknown, fallback: string): string {
+  if (!(error instanceof Error)) return fallback;
+  const msg = error.message.trim();
+  if (!msg || msg.length > 160 || INTERNAL_ERROR_RE.test(msg)) return fallback;
+  return msg;
+}
+
 
 export const Route = createFileRoute("/api/mind/skills")({
   server: {
@@ -72,7 +81,7 @@ export const Route = createFileRoute("/api/mind/skills")({
             return json({ ok: true, ...saved });
           }
           return json({ ok: true, ...await saveInstructionPreferences(owner, body.body.preferences, body.body.expectedRevision as number, await listInstructionMetadata()) });
-        } catch (error) { return json({ ok: false, error: error instanceof Error ? error.message : "Skill preferences could not be saved." }, 409); }
+        } catch (error) { return json({ ok: false, error: safeSkillError(error, "Skill preferences could not be saved.") }, 409); }
       },
       POST: async ({ request }) => {
         const origin = assertSameOrigin(request);
@@ -100,25 +109,25 @@ export const Route = createFileRoute("/api/mind/skills")({
           try {
             const saved = await saveSkillForgeCatalog(owner, catalog, current.revision, sql, new Date().toISOString(), new Set([skill.id]));
             return json({ ok: true, ...saved });
-          } catch (error) { return json({ ok: false, error: error instanceof Error ? error.message : "MCP binding was not saved." }, 409); }
+          } catch (error) { return json({ ok: false, error: safeSkillError(error, "MCP binding was not saved.") }, 409); }
         }
         if (result.body.action === "set_forge_scope") {
           try {
             if (typeof result.body.skillId !== "string" || typeof result.body.scope !== "string" || typeof result.body.granted !== "boolean") return json({ ok: false, error: "skillId, scope, and granted are required." }, 400);
             await setSkillForgeScope(owner, result.body.skillId, result.body.scope, result.body.granted, await getSql());
             return json({ ok: true, granted: result.body.granted });
-          } catch (error) { return json({ ok: false, error: error instanceof Error ? error.message : "Permission scope was not changed." }, 409); }
+          } catch (error) { return json({ ok: false, error: safeSkillError(error, "Permission scope was not changed.") }, 409); }
         }
         if (result.body.action === "request_forge_approval") {
           if (!await allowSharedMindRequest("skill_forge_approval", owner, 30, 10 * 60_000)) return json({ ok: false, error: "Too many skill approval requests. Try again later." }, 429);
           if (typeof result.body.skillId !== "string" || !result.body.args || typeof result.body.args !== "object" || Array.isArray(result.body.args)) return json({ ok: false, error: "skillId and an args object are required." }, 400);
           try { return json({ ok: true, ...await requestSkillForgeApproval(owner, result.body.skillId, result.body.args as Record<string, unknown>, await getSql()) }); }
-          catch (error) { return json({ ok: false, error: error instanceof Error ? error.message : "Approval was not created." }, 409); }
+          catch (error) { return json({ ok: false, error: safeSkillError(error, "Approval was not created.") }, 409); }
         }
         if (result.body.action === "decide_forge_approval") {
           if (typeof result.body.approvalId !== "string" || typeof result.body.approved !== "boolean") return json({ ok: false, error: "approvalId and an owner decision are required." }, 400);
           try { return json({ ok: true, ...await decideSkillForgeApproval(owner, result.body.approvalId, result.body.approved, await getSql()) }); }
-          catch (error) { return json({ ok: false, error: error instanceof Error ? error.message : "Approval decision was not saved." }, 409); }
+          catch (error) { return json({ ok: false, error: safeSkillError(error, "Approval decision was not saved.") }, 409); }
         }
         if (result.body.action === "invoke_forge_skill") {
           if (!await allowSharedMindRequest("skill_forge_invoke", owner, 30, 60_000)) return json({ ok: false, error: "Too many Skill Forge calls. Try again shortly." }, 429);

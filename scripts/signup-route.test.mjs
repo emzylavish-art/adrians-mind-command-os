@@ -25,14 +25,14 @@ test("deployment config only permits the two same-origin workspace frames", () =
     assert.equal(headers["X-Content-Type-Options"], "nosniff");
     assert.equal(headers["X-Frame-Options"], "DENY");
     assert.equal(headers["Referrer-Policy"], "strict-origin-when-cross-origin");
-    assert.equal(headers["Content-Security-Policy"], undefined);
+    assert.match(headers["Content-Security-Policy"] ?? "", /frame-ancestors 'none'/);
   }
   for (const path of ["/apps/social/index.html", "/apps/gpt-wrapper/index.html"]) {
     const policies = vercel.headers
       .filter(({ source }) => new RegExp(`^${source}$`).test(path))
       .flatMap(({ headers }) => headers.filter(({ key }) => key === "X-Frame-Options"));
     assert.deepEqual(policies.map(({ value }) => value), ["SAMEORIGIN"]);
-    assert.equal(headersFor(path)["Content-Security-Policy"], "frame-ancestors 'self'");
+    assert.match(headersFor(path)["Content-Security-Policy"] ?? "", /frame-ancestors 'self'/);
   }
 });
 

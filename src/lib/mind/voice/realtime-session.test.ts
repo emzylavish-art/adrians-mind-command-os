@@ -236,3 +236,64 @@ it("overlapping read-alouds keep capture paused and preserve the owner's latest 
   session.setMuted(false);
   assert.equal(session.isMuted, false);
 });
+
+it("resumes a suspended AudioContext and routes ScriptProcessor through a zero-gain node (BUG-141)", async () => {
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  let resumed = 0;
+  let gainValue = -1;
+  const connections: string[] = [];
+  let gainDisconnected = false;
+  let closed = false;
+  const destination = { label: "dest" };
+  class FakeAudioContext {
+    state = "suspended";
+    sampleRate = 24000;
+    destination = destination;
+    async resume() { resumed += 1; this.state = "running"; }
+    createMediaStreamSource() { return { connect: () => connections.push("source"), disconnect: () => {} }; }
+    createAnalyser() { return { fftSize: 2048, connect: () => {}, disconnect: () => {}, getByteTimeDomainData: () => {} }; }
+    createScriptProcessor() {
+      return {
+        onaudioprocess: null,
+        connect: (target: unknown) => connections.push(target === destination ? "direct-dest" : "gain"),
+        disconnect: () => {},
+      };
+    }
+    createGain() {
+      return {
+        gain: { set value(v: number) { gainValue = v; }, get value() { return gainValue; } },
+        connect: (target: unknown) => connections.push(target === destination ? "gain-to-dest" : "gain-other"),
+        disconnect: () => { gainDisconnected = true; },
+      };
+    }
+    async close() { closed = true; }
+  }
+  (globalThis as { window?: unknown }).window = { AudioContext: FakeAudioContext };
+  try {
+    const socket = new FakeSocket();
+    const session = new RealtimeVoiceSession(
+      {},
+      new SharedAudioOutput(),
+      () => { queueMicrotask(() => socket.openNow()); return socket; },
+      {},
+      async () => {
+        const tracks = [{ enabled: true, stop: () => {} }];
+        return { getTracks: () => tracks, getAudioTracks: () => tracks } as unknown as MediaStream;
+      },
+    );
+    await session.connect("ephemeral-test");
+    await session.startCapture();
+    assert.equal(resumed, 1);
+    assert.equal(gainValue, 0);
+    assert.equal(connections.includes("direct-dest"), false);
+    assert.equal(connections.includes("gain"), true);
+    assert.equal(connections.includes("gain-to-dest"), true);
+    session.stopCapture();
+    assert.equal(gainDisconnected, true);
+    assert.equal(closed, true);
+    session.close();
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window;
+    else (globalThis as { window?: unknown }).window = prevWindow;
+  }
+});

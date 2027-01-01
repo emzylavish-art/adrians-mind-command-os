@@ -13,8 +13,9 @@ export function recordGatewayRoute(r: GatewayRouteRecord) {
   if (routeHistory.length > 50) routeHistory.pop();
 }
 
-export function recentGatewayRoutes(): GatewayRouteRecord[] {
-  return routeHistory;
+export function recentGatewayRoutes(ownerId?: string): GatewayRouteRecord[] {
+  if (!ownerId) return routeHistory;
+  return routeHistory.filter((record) => record.ownerId === ownerId);
 }
 
 export function badgeFromRouteRecord(r: GatewayRouteRecord) {
@@ -42,7 +43,7 @@ function redact(text: string, env: Record<string, string | undefined>): string {
 }
 
 export async function routeGatewayRequest(
-  input: { text: string; images?: string[]; forced?: GatewayCategory | null; classificationText?: string; timeoutMs?: number; maxAttempts?: number; signal?: AbortSignal },
+  input: { ownerId?: string; text: string; images?: string[]; forced?: GatewayCategory | null; classificationText?: string; timeoutMs?: number; maxAttempts?: number; signal?: AbortSignal },
   deps: { fetchImpl?: typeof fetch; env?: Record<string, string | undefined>; now?: () => number } = {}
 ): Promise<{ record: GatewayRouteRecord; text: string | null }> {
   const fetcher = deps.fetchImpl || fetch;
@@ -156,6 +157,7 @@ export async function routeGatewayRequest(
 
   const record: GatewayRouteRecord = {
     at: new Date(now()).toISOString(),
+    ...(input.ownerId ? { ownerId: input.ownerId } : {}),
     category,
     reasons,
     provider: winnerProvider,

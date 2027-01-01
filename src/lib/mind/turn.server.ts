@@ -308,7 +308,11 @@ function logicSse(input: {
 function warnOptionalRead(label: string, error: unknown): void {
   const name = error instanceof Error && error.name ? error.name : "Error";
   const raw = error instanceof Error ? error.message : "";
-  const safe = raw.replace(/\b(?:Bearer|sk-|xai-|AIza|ghp_|gho_)\S+/gi, "[redacted]").replace(/[\r\n]+/g, " ").slice(0, 160);
+  const safe = raw
+    .replace(/\bBearer\s+\S+/gi, "Bearer [redacted]")
+    .replace(/\b(?:sk-|gsk_|xai-|AIza|ghp_|gho_|hf_|r8_|nvapi-|csk-|pplx-|tvly-|eyJ)[A-Za-z0-9._-]+/gi, "[redacted]")
+    .replace(/[\r\n]+/g, " ")
+    .slice(0, 160);
   console.warn(`[chat-turn] optional read failed (${label}): ${name}${safe ? `: ${safe}` : ""}`);
 }
 

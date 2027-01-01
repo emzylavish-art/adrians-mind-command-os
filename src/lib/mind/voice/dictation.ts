@@ -29,11 +29,18 @@ function stopAcquiredTracks(stream: MediaStream): void {
 }
 
 export function preferredDictationMime(): string {
-  if (typeof MediaRecorder === "undefined") return "audio/webm";
-  if (MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) return "audio/webm;codecs=opus";
-  if (MediaRecorder.isTypeSupported("audio/webm")) return "audio/webm";
-  if (MediaRecorder.isTypeSupported("audio/mp4")) return "audio/mp4";
-  return "audio/webm";
+  if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") return "";
+  const candidates = [
+    "audio/webm;codecs=opus",
+    "audio/webm",
+    "audio/mp4;codecs=mp4a.40.2",
+    "audio/mp4",
+    "audio/aac",
+  ];
+  for (const candidate of candidates) {
+    if (MediaRecorder.isTypeSupported(candidate)) return candidate;
+  }
+  return "";
 }
 
 export function appendDictationText(current: string, transcript: string): string {
@@ -120,8 +127,9 @@ export async function createDictationRecorder(options?: {
 
   let stopResolve: ((value: { blob: Blob; mime: string }) => void) | null = null;
   recorder.onstop = () => {
-    const mime = recorder.mimeType || mimeType || "audio/webm";
-    const blob = new Blob(chunks, { type: mime });
+    const detected = recorder.mimeType || mimeType;
+    const blob = new Blob(chunks, detected ? { type: detected } : undefined);
+    const mime = detected || blob.type || "audio/webm";
     stopResolve?.({ blob, mime });
     stopResolve = null;
   };

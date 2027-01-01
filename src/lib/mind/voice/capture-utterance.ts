@@ -76,7 +76,7 @@ export async function captureSpeakUtterance(options?: {
   const mimeType = options?.mimeType || preferredDictationMime();
   let recorder: RecorderLike;
   try {
-    recorder = new Recorder(stream, { mimeType }) as unknown as RecorderLike;
+    recorder = new Recorder(stream, mimeType ? { mimeType } : undefined) as unknown as RecorderLike;
   } catch {
     try {
       recorder = new Recorder(stream) as unknown as RecorderLike;
