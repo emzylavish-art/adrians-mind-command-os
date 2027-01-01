@@ -3263,8 +3263,8 @@ html[data-theme="light"] .shell :where(input, textarea)::placeholder {
   -webkit-text-fill-color: #222 !important;
   opacity: 1;
 }
-html[data-theme="light"] .shell :where(.bg-accent, .gpt-voice, .composer-send),
-html[data-theme="light"] .shell :where(.bg-accent, .gpt-voice, .composer-send) :where(*) {
+html[data-theme="light"] .shell :where(.bg-accent, .gpt-voice, .composer-send, nav.workspace-mode-strip button[aria-pressed="true"], nav.workspace-mode-strip button[aria-current="page"]),
+html[data-theme="light"] .shell :where(.bg-accent, .gpt-voice, .composer-send, nav.workspace-mode-strip button[aria-pressed="true"], nav.workspace-mode-strip button[aria-current="page"]) :where(*) {
   color: #fff !important;
   -webkit-text-fill-color: #fff !important;
 }

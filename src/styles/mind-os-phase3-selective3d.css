@@ -11,8 +11,8 @@ html[data-adrian-theme="obsidian"] {
   --mind-gold-glow: rgba(245, 201, 106, 0.34);
   --mind-turn-user-bg: rgba(255, 255, 255, 0.025);
   --mind-turn-user-border: rgba(255, 255, 255, 0.055);
-  --mind-edge-bg: rgba(10, 14, 26, 0.84);
-  --mind-edge-border: rgba(255, 255, 255, 0.14);
+  --mind-edge-bg: rgba(14, 18, 30, 0.98);
+  --mind-edge-border: rgba(255, 255, 255, 0.16);
   --mind-edge-text: #f8fafc;
   --mind-edge-muted: #cbd5e1;
 }
@@ -24,7 +24,7 @@ html[data-adrian-theme="daylight"] {
   --mind-gold-glow: rgba(161, 98, 7, 0.22);
   --mind-turn-user-bg: rgba(15, 23, 42, 0.03);
   --mind-turn-user-border: rgba(15, 23, 42, 0.07);
-  --mind-edge-bg: rgba(255, 255, 255, 0.96);
+  --mind-edge-bg: rgba(255, 255, 255, 0.99);
   --mind-edge-border: rgba(15, 23, 42, 0.18);
   --mind-edge-text: #0f172a;
   --mind-edge-muted: #334155;
@@ -446,7 +446,8 @@ html #mind-workspace #chat-thread .chat-route-indicator {
 }
 
 @media (min-width: 768px) {
-  .mind-guided-card {
+  .mind-guided-card,
+  .mind-guided-tip {
     left: auto;
     right: 1rem;
     bottom: 3.75rem;
