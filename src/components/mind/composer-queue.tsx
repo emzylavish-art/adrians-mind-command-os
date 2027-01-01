@@ -3,6 +3,8 @@ import { ArrowDown, ArrowUp, ListEnd, ListOrdered, X } from "lucide-react";
 import { CUE_LIMIT, CUE_TEXT_LIMIT, hasCueAttachments, type CuedMessage } from "@/lib/mind/message-cue";
 import { QueueRemovalReview } from "./queue-removal-review";
 export { queueRemovalMatches } from "./queue-removal-review";
+export { ComposerHoldToQueueButton } from "./composer-hold-to-queue-button";
+export { isQueueChordKey } from "./composer-hold-to-queue";
 import { QueueTransferPanel } from "./queue-transfer-panel";
 import type { QueueTransferBinding } from "@/lib/mind/queue-transfer";
 import { ModalOverlay } from "./modal-overlay";

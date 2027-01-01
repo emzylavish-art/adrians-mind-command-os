@@ -5,6 +5,7 @@ import {
   classifyGatewayRequest, 
   gatewayCandidates 
 } from "./gateway-auto-router.ts";
+import { collectEnvSecrets, redactSecretsText } from "./sse-redact.ts";
 
 let routeHistory: GatewayRouteRecord[] = [];
 
@@ -32,14 +33,8 @@ export function badgeFromRouteRecord(r: GatewayRouteRecord) {
 }
 
 function redact(text: string, env: Record<string, string | undefined>): string {
-  let result = text;
-  for (const key in env) {
-    const val = env[key];
-    if (val && val.length > 5) {
-      result = result.split(val).join("[redacted]");
-    }
-  }
-  return result;
+  const extra = Object.values(env).filter((v): v is string => typeof v === "string" && v.length > 5);
+  return redactSecretsText(text, [...collectEnvSecrets(env), ...extra]);
 }
 
 export async function routeGatewayRequest(

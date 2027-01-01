@@ -3,9 +3,9 @@ import type { CustomStyleDraft } from "@/lib/mind/personalities/custom-style";
 import type { PersonalityId } from "@/lib/mind/personalities";
 import { type ModuleSuggestion } from "@/lib/intent/module-suggestions";
 import type { QueueTransferBinding } from "@/lib/mind/queue-transfer";
-import { type CuedMessage } from "@/lib/mind/message-cue";
-import { ComposerQueue } from "./composer-queue";
-export { ComposerQueue, queueRemovalMatches } from "./composer-queue";
+import { CUE_LIMIT, type CuedMessage } from "@/lib/mind/message-cue";
+import { ComposerQueue, ComposerHoldToQueueButton, isQueueChordKey } from "./composer-queue";
+export { ComposerQueue, ComposerHoldToQueueButton, isQueueChordKey, queueRemovalMatches } from "./composer-queue";
 import { type ConversationAction } from "@/lib/mind/conversation-actions";
 import { type DictationMachineState } from "@/lib/mind/voice/dictation-machine";
 import { type Autonomy } from "@/lib/mind/policy";
@@ -882,6 +882,11 @@ export function ChatPane({
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
+              if (isQueueChordKey(event.nativeEvent)) {
+                event.preventDefault();
+                if (canQueue && cue.length < CUE_LIMIT) onQueue();
+                return;
+              }
               if (shouldSubmit(event.nativeEvent)) {
                 event.preventDefault();
                 if (!busy && !halted) event.currentTarget.form?.requestSubmit();
@@ -1003,7 +1008,16 @@ export function ChatPane({
               description="Waiting messages follow a successful reply in this conversation. Held messages return to the composer for review."
               canRestore={!draft.length && pendingImages.length === 0 && !stagedName}
               onQueue={onQueue} onRemove={onDropCue} onMove={onMoveCue} onEdit={onEditCue} onPause={onHoldCue} onRestore={onRestoreCue} />
-            <button type={busy ? "button" : "submit"} onClick={busy ? onStop : undefined} disabled={halted || (!busy && !draft.trim() && pendingImages.length === 0 && !stagedName)} className="composer-send min-h-11 min-w-16 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink disabled:opacity-50">{busy ? "Stop" : "Send"}</button>
+            <ComposerHoldToQueueButton
+              type={busy ? "button" : "submit"}
+              canHoldQueue={!busy && !halted && canQueue && cue.length < CUE_LIMIT}
+              onHoldQueue={onQueue}
+              holdLabel="Queued"
+              onClick={busy ? onStop : undefined}
+              disabled={halted || (!busy && !draft.trim() && pendingImages.length === 0 && !stagedName)}
+              title={!busy && !halted && canQueue && cue.length < CUE_LIMIT ? "Send now, or hold to queue (Alt+Enter)" : undefined}
+              className="composer-send min-h-11 min-w-16 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink disabled:opacity-50"
+            >{busy ? "Stop" : "Send"}</ComposerHoldToQueueButton>
             <button type="button" className="composer-mic-dictate inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-3 text-sm" data-testid="composer-mic-dictate" aria-label="Dictate into message field" title="Mic types into the field. It does not open Speak." onClick={onDictationMic}>
               <Mic className="size-4" aria-hidden="true" /> Mic
             </button>

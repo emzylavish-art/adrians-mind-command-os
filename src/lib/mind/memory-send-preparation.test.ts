@@ -106,6 +106,8 @@ function harness(options: { pause?: "prepare" | "fingerprint" | "validate"; unce
     currentFreeOnly: { current: false }, researchReferencesInText: () => [], researchHistory: [], preferenceStorage: null, enabledSkills: [],
     collectAccountSkillApplications: () => [], loadModelControls: () => ({}), projectInstructionsForChat: () => "",
     requestAnimationFrame: (callback: () => void) => { callback(); return 1; }, cancelAnimationFrame: noop,
+    includeOpenFilesInContext: false, openFileId: null,
+    includeOpenFilePassage: async (_source: unknown, _chat: unknown, _id: unknown, ctx: unknown) => ctx,
     consumeMindTurn: (input: Parameters<typeof consumeMindTurn>[0]) => consumeMindTurn({ ...input, fetchImpl }),
   });
   vm.runInContext(code, context);

@@ -101,13 +101,15 @@ export function readInterface(storage: Pick<PreferenceStorage, "getItem">): Inte
     const prefs: InterfacePrefs = { appearance, bindings: {}, sendKey: value.sendKey === "modified" ? "modified" : "enter", defaultLandingPage: DEFAULT_LANDING_PAGES.some(page => page.value === value.defaultLandingPage) ? value.defaultLandingPage : "command" };
     for (const [id] of KEY_ACTIONS) {
       const stored = value.bindings?.[id];
-      if (stored === "") { prefs.bindings[id] = ""; continue; }
-      if (typeof stored === "string" && stored && isValidShortcutBinding(stored) && !bindingConflict(id, stored, prefs)) {
-        prefs.bindings[id] = stored;
+      if (stored === undefined) {
+        const fallback = defaultPrefs.bindings[id];
+        if (fallback && isValidShortcutBinding(fallback) && !bindingConflict(id, fallback, prefs)) prefs.bindings[id] = fallback;
         continue;
       }
-      const fallback = defaultPrefs.bindings[id];
-      if (fallback && isValidShortcutBinding(fallback) && !bindingConflict(id, fallback, prefs)) prefs.bindings[id] = fallback;
+      if (stored === "") { prefs.bindings[id] = ""; continue; }
+      if (typeof stored === "string" && isValidShortcutBinding(stored) && !bindingConflict(id, stored, prefs)) {
+        prefs.bindings[id] = stored;
+      }
     }
     return prefs;
   } catch { return defaultPrefs; }

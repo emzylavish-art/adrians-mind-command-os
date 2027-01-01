@@ -37,13 +37,30 @@ function ScopedQueueTransferPanel({ binding, local }: { binding: QueueTransferBi
   async function request(action: string, body: object, signal: AbortSignal) {
     const bearer = getBearerToken();
     const prefix = previewPathPrefix(location.hostname, location.pathname) ?? "";
+    const reqSignal = typeof AbortSignal !== "undefined" && typeof AbortSignal.any === "function" && typeof AbortSignal.timeout === "function"
+      ? AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+      : signal;
     const response = await fetch(prefix + "/api/mind/queue-transfer", {
-      method: "POST", credentials: "same-origin", cache: "no-store", signal,
+      method: "POST", credentials: "same-origin", cache: "no-store", signal: reqSignal,
       headers: { "content-type": "application/json", ...(bearer ? { authorization: "Bearer " + bearer } : {}) },
       body: JSON.stringify({ owner: binding.owner, scope: binding.scope, action, ...body }),
     });
-    const result: Reply = await response.json();
+    const raw = await response.text();
+    let result: Reply = {};
+    let parsedJson = false;
+    if (raw.trim()) {
+      try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          result = parsed as Reply;
+          parsedJson = true;
+        }
+      } catch {
+        parsedJson = false;
+      }
+    }
     if (!response.ok) throw new Error(result.error || "The device queue could not confirm this action.");
+    if (!parsedJson) throw new Error("The device queue returned an unreadable response.");
     return result;
   }
 

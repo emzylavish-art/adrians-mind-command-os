@@ -23,8 +23,8 @@ import { readSavedSpeechPace } from "@/lib/mind/voice/stage-routing";
 import type { ModelTier, ModelTierCatalogRow } from "@/lib/mind/model-tiers";
 import type { ImageAttachment } from "@/lib/mind/media";
 import { ComposerMore, MenuCluster, menuChip } from "@/components/mind/menu-material";
-import { ComposerQueue, queueRemovalMatches } from "@/components/mind/composer-queue";
-import { cueMessage, dropCued, EMPTY_CUE, hasCueAttachments, moveCued, readCue, receiveTransferredCue, type CuedMessage, type CueAttachments, type CuedFile } from "@/lib/mind/message-cue";
+import { ComposerQueue, ComposerHoldToQueueButton, isQueueChordKey, queueRemovalMatches } from "@/components/mind/composer-queue";
+import { CUE_LIMIT, cueMessage, dropCued, EMPTY_CUE, hasCueAttachments, moveCued, readCue, receiveTransferredCue, type CuedMessage, type CueAttachments, type CuedFile } from "@/lib/mind/message-cue";
 import { approvedPlan, canQueuePlan, type QueuedPlanApproval } from "@/lib/mind/kimi/queued-plan";
 import { useComposerDraft } from "@/lib/mind/use-composer-draft";
 import { chatTurnBody, loadModeInstructions } from "@/lib/mind/logic-routes";
@@ -1638,7 +1638,22 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
           <FolderOpen className="size-4 text-accent" aria-hidden="true" />
           <p className="font-semibold">Adrian Build</p>
         </div>
-        <textarea ref={taskField} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Describe the change you want to build…" className="min-h-24 w-full rounded-panel border border-line bg-transparent p-3 text-sm outline-none focus:border-accent" aria-label="Coding task" />
+        <textarea
+          ref={taskField}
+          value={prompt}
+          onChange={(event) => setPrompt(event.target.value)}
+          onKeyDown={(event) => {
+            if (isQueueChordKey(event.nativeEvent)) {
+              event.preventDefault();
+              if (!loading && !active && !props.halted && prompt.trim() && queuedTaskRows.length < CUE_LIMIT) {
+                queueTask();
+              }
+            }
+          }}
+          placeholder="Describe the change you want to build…"
+          className="min-h-24 w-full rounded-panel border border-line bg-transparent p-3 text-sm outline-none focus:border-accent"
+          aria-label="Coding task"
+        />
         {sourceChatId && props.onOpenSourceChat && <button type="button" className="min-h-11 underline" onClick={() => props.onOpenSourceChat?.(sourceChatId)}>Open source conversation</button>}
         {incomingTask && <details className="rounded-panel border border-line p-3">
           <summary className="min-h-11 cursor-pointer">Review task from {incomingTask.threadId ? "Intelligence" : "Chat"}</summary>
@@ -1761,9 +1776,17 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
           ] as const).map(([item, label, sentence]) => (
             <button key={item} type="button" title={sentence} onClick={() => setMode(item)} className={`min-h-11 rounded-panel border px-3 text-sm ${mode === item ? "border-accent" : "border-line"}`} aria-pressed={mode === item}>{label}</button>
           ))}
-          <button type="submit" disabled={loading || Boolean(active) || !prompt.trim()} className="inline-flex min-h-11 items-center gap-2 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink disabled:cursor-not-allowed disabled:opacity-50">
+          <ComposerHoldToQueueButton
+            type="submit"
+            canHoldQueue={Boolean(!loading && !active && !props.halted && prompt.trim() && queuedTaskRows.length < CUE_LIMIT)}
+            onHoldQueue={queueTask}
+            holdLabel="Held for review"
+            disabled={loading || Boolean(active) || !prompt.trim()}
+            title={!loading && !active && !props.halted && prompt.trim() && queuedTaskRows.length < CUE_LIMIT ? "Submit task, or hold to save for review (Alt+Enter)" : undefined}
+            className="inline-flex min-h-11 items-center gap-2 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink disabled:cursor-not-allowed disabled:opacity-50"
+          >
             <Send className="size-4" aria-hidden="true" /> {loading ? "Queueing…" : active ? "Task running…" : mode === "plan" ? "Ask Build" : mode === "default" ? "Review build" : "Run build"}
-          </button>
+          </ComposerHoldToQueueButton>
           {band === "message" && taskQueue}
           <span className="text-xs text-muted">{mode === "plan" ? "Ask explains only. No file is changed." : mode === "default" ? "Review reads the workspace. Writes require Run mode." : "Run can change files and use tools in this workspace."}</span>
         </div>
