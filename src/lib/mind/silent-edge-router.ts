@@ -4,6 +4,8 @@
  * Strictly honest: zero fabricated telemetry, zero secret/keyEnv disclosure.
  */
 
+import { RELEASE_VERSION_CONTRACTS } from "./phone-control-contract.ts";
+
 export const SILENT_ROUTER_EVENTS = {
   OPEN_GUIDE: "amcos:open-guide",
 } as const;
@@ -120,4 +122,4 @@ export function normalizePairingProbe(payload: unknown): PhonePairingSummary {
   };
 }
 
-export const SILENT_ROUTER_CONTRACT_LABEL = "v2027.1.0 · Nyx 0.14.0 · Phone 0.1.0";
+export const SILENT_ROUTER_CONTRACT_LABEL = `v${RELEASE_VERSION_CONTRACTS.mindOs} · Nyx ${RELEASE_VERSION_CONTRACTS.nyxGateway} · Phone ${RELEASE_VERSION_CONTRACTS.phoneControlApp}`;

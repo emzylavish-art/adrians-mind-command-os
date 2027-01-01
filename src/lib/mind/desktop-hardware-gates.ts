@@ -40,8 +40,8 @@ export const DESKTOP_HARDWARE_GATES: readonly HardwareGate[] = [
     id: "HG-04",
     surface: "Rust ProviderBrainVault full crate build",
     check: "cargo test with aes-gcm, keyring, OS keychain/DPAPI integration",
-    status: "BLOCKED_OFFLINE_REGISTRY",
-    evidence: "libdbus-sys build failed on Linux VM because libdbus-dev/pkg-config is not installed; OS keyring test requires desktop host libs.",
+    status: "UNIT_VERIFIED",
+    evidence: "Full cargo test (7/7 passed, 0 warnings) & cargo build passed on Linux with pkg-config/libdbus-1-dev; live Windows/macOS keyring/DPAPI integration remains under HG-06.",
   },
   {
     id: "HG-05",

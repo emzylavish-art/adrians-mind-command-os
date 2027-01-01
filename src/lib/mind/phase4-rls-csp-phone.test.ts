@@ -62,7 +62,7 @@ describe("Phase 4 CSP nonces & restrictive RLS migration 0049", () => {
     assert.equal(shouldApplyDocumentNonceCsp("/assets/app.js", "application/javascript"), false);
   });
 
-  it("applies all migrations including 0049 in PGlite and creates 59 tenant-isolation policies idempotently (BUG-207)", async () => {
+  it("applies all migrations including 0049 and 0050 in PGlite and creates 84 tenant-isolation policies idempotently (BUG-207)", async () => {
     const migrationsDir = join(root, "migrations");
     const sources: Record<string, string> = {};
     for (const file of readdirSync(migrationsDir).filter((f) => f.endsWith(".sql")).sort()) {
@@ -74,17 +74,33 @@ describe("Phase 4 CSP nonces & restrictive RLS migration 0049", () => {
       const res = await db.query<{ tablename: string; policyname: string; qual: string }>(
         "SELECT tablename, policyname, qual FROM pg_policies WHERE schemaname = 'public' AND policyname LIKE '%_tenant_isolation' ORDER BY tablename",
       );
-      assert.equal(res.rows.length, 59, `expected 59 tenant policies, got ${res.rows.length}`);
+      assert.equal(res.rows.length, 84, `expected 84 tenant policies, got ${res.rows.length}`);
       for (const row of res.rows) {
         assert.match(row.qual ?? "", /mind_rls_actor_id\(\)/);
       }
 
-      // Re-executing 0049 SQL directly must be 100% idempotent.
+      // Confirm the 5 global/service-only tables keep RLS enabled with zero public policy (default-deny).
+      const serviceTables = [
+        "mind_skill_forge_catalog_backfill_checkpoint",
+        "mind_skill_forge_harvest_history",
+        "mind_skill_forge_harvest_state",
+        "mind_skill_forge_shared_record",
+        "mind_worker_heartbeat",
+      ];
+      const rlsRows = await db.query<{ relname: string; relrowsecurity: boolean }>(
+        "SELECT relname, relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = ANY($1::text[])",
+        [serviceTables],
+      );
+      assert.equal(rlsRows.rows.length, 5);
+      for (const r of rlsRows.rows) assert.equal(r.relrowsecurity, true, `${r.relname} must keep RLS enabled`);
+
+      // Re-executing 0049 and 0050 SQL directly must be 100% idempotent.
       await db.exec(sources["0049_restrictive_rls_policies.sql"]!);
+      await db.exec(sources["0050_complete_rls_policies.sql"]!);
       const after = await db.query<{ count: string }>(
         "SELECT count(*)::text AS count FROM pg_policies WHERE schemaname = 'public' AND policyname LIKE '%_tenant_isolation'",
       );
-      assert.equal(after.rows[0]?.count, "59");
+      assert.equal(after.rows[0]?.count, "84");
     } finally {
       await db.close();
     }

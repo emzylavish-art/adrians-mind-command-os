@@ -130,7 +130,17 @@ export function SilentEdgeRouter() {
         body: JSON.stringify({ reason: "operator_silent_router_stop" }),
       });
       if (!res.ok) {
-        setStopNotice(res.status === 401 ? "Sign in required to send remote stop." : `Stop failed (HTTP ${res.status}). Local phone stop always works.`);
+        if (res.status === 401) {
+          setStopNotice("Sign in required to send remote stop.");
+          return;
+        }
+        const errBody = (await res.json().catch(() => null)) as { error?: unknown } | null;
+        const serverMsg = typeof errBody?.error === "string" ? errBody.error : "";
+        if (res.status === 400 && /device not found/i.test(serverMsg)) {
+          setStopNotice("No paired phone device is currently active. Local phone stop always works.");
+          return;
+        }
+        setStopNotice(`Stop failed (HTTP ${res.status}). Local phone stop always works.`);
         return;
       }
       setStopNotice("Emergency stop dispatched.");

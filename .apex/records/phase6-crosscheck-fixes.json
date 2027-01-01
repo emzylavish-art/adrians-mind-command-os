@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "objective": "Post-Phase-6 cross-check audit fixes: close remaining 25 tenant/child RLS policies (89/89 mind_* tables covered), enforce fast-gate.sh architecture ceilings against data.metrics, remove hardcoded router version drift, improve unpaired emergency-stop UX, and verify full Rust ProviderBrainVault cargo test (HG-04).",
+  "constraints": "Branch feat/chat-work-speak-locked-os off 2d882ad (base 41dffde0ad16625efea19889059bbf349ad369cc). Never commit/push to main. Zero edits to command-app.tsx or chat-pane.tsx. Do not enable FORCE ROW LEVEL SECURITY until per-query SET LOCAL app.current_user_id lands.",
+  "sourceOfTruth": "Live repository cross-check audit across migrations/*.sql, scripts/frontend-architecture.mjs, src/lib/mind/pairing/emergency-stop.ts, and native/desktop/ProviderBrainVault.",
+  "scope": "migrations/0050_complete_rls_policies.sql, src/lib/mind/phase4-rls-csp-phone.test.ts, scripts/fast-gate.sh, src/lib/mind/silent-edge-router.ts, src/components/mind/silent-edge-router.tsx, src/lib/mind/desktop-hardware-gates.{ts,test.ts}.",
+  "acceptanceCriteria": [
+    "All 89 mind_* tables have RLS enabled; 84 tenant/child tables carry *_tenant_isolation policies referencing public.mind_rls_actor_id() and 5 global/service-only tables remain default-deny (verified idempotently in PGlite).",
+    "scripts/fast-gate.sh reads data.metrics and exits 1 if command-app.tsx or chat-pane.tsx ceilings regress.",
+    "SILENT_ROUTER_CONTRACT_LABEL is derived dynamically from RELEASE_VERSION_CONTRACTS with zero hardcoded drift.",
+    "SilentEdgeRouter parses POST /api/mind/pairing/stop error JSON and reports a clear message when no paired device is active.",
+    "Full Rust ProviderBrainVault cargo test (7/7) and cargo build pass cleanly with pkg-config and libdbus-1-dev; HG-04 updated to UNIT_VERIFIED.",
+    "154/154 targeted tests, css-parse-check, visual:css (0 errors), typecheck, build, Blood 29/29, version contracts 14/14, ESLint, and apex-guard pass."
+  ],
+  "implementation": {
+    "summary": "Added migration 0050 covering remaining 25 tenant/child tables (5 service-only default-deny documented), updated PGlite RLS test to assert 84 policies + 5 default-deny tables, fixed fast-gate.sh data.metrics ceiling enforcement, derived router contract label from RELEASE_VERSION_CONTRACTS, parsed unpaired emergency-stop HTTP 400 errors cleanly, and updated HG-04 after full cargo test/build passed.",
+    "files": [
+      "migrations/0050_complete_rls_policies.sql",
+      "scripts/fast-gate.sh",
+      "src/components/mind/silent-edge-router.tsx",
+      "src/lib/mind/desktop-hardware-gates.test.ts",
+      "src/lib/mind/desktop-hardware-gates.ts",
+      "src/lib/mind/phase4-rls-csp-phone.test.ts",
+      "src/lib/mind/silent-edge-router.ts"
+    ]
+  },
+  "verification": [
+    "cargo test --manifest-path native/desktop/ProviderBrainVault/Cargo.toml -> 7/7 passed (0 warnings); cargo build -> Finished dev in 1.51s; Cargo.lock/target cleaned.",
+    "fast-gate.sh (task-1774): 154/154 tests PASS, CSS_PARSE_CHECK_PASS, visual:css 0 errors (5275 warnings), typecheck PASS, ARCH command-app(hooks=191,eff=61,refs=93,deps=213) chat-pane(deps=28), build PASS (7.64s), Blood 29/29 PASS & self-check ok.",
+    "node scripts/check-version-contracts.mjs -> 14/14 PASS; npx eslint on touched files -> PASS."
+  ],
+  "risks": "5 global/service-only tables remain default-deny (no public policy); migration 0049/0050 omit FORCE ROW LEVEL SECURITY until per-query SET LOCAL app.current_user_id is rolled out; direct push/merge to GitHub main and Vercel deploy are blocked from this VM (scoped GitHub proxy token lacks push permission, HTTP 403; Vercel plugin/CLI not connected); physical devices HG-06..HG-10 remain pending."
+}

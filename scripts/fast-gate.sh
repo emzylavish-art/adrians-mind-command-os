@@ -79,17 +79,21 @@ node -e '
 const fs = require("node:fs");
 const raw = fs.readFileSync("/tmp/fast-gate-arch.log", "utf8");
 const start = raw.indexOf("{");
-if (start === -1) { console.log("ARCH: parse-skip"); process.exit(0); }
+if (start === -1) { console.error("ARCH: FAIL (no JSON output)"); process.exit(1); }
 const data = JSON.parse(raw.slice(start));
-const c = data.files?.["src/components/mind/command-app.tsx"];
-const p = data.files?.["src/components/mind/chat-pane.tsx"];
-if (c && p) {
-  console.log(`ARCH: command-app(hooks=${c.stateHooks},eff=${c.effects},refs=${c.refs},deps=${c.runtimeDependencyCount}) chat-pane(deps=${p.runtimeDependencyCount})`);
-} else {
-  const keys = Object.keys(data.files || {});
-  console.log("ARCH: checked", keys.length, "files");
+const metrics = data.metrics || data.files || {};
+const c = metrics["src/components/mind/command-app.tsx"];
+const p = metrics["src/components/mind/chat-pane.tsx"];
+if (!c || !p) {
+  console.error("ARCH: FAIL (missing command-app.tsx or chat-pane.tsx metrics)");
+  process.exit(1);
 }
-' 2>/dev/null || echo "ARCH: $(grep -E 'stateHooks|runtimeDependencyCount' /tmp/fast-gate-arch.log | head -4 | tr '\n' ' ')"
+console.log(`ARCH: command-app(hooks=${c.stateHooks},eff=${c.effects},refs=${c.refs},deps=${c.runtimeDependencyCount}) chat-pane(deps=${p.runtimeDependencyCount})`);
+if (c.stateHooks > 191 || c.effects > 61 || c.refs > 93 || c.runtimeDependencyCount > 213 || p.runtimeDependencyCount > 28) {
+  console.error("ARCH: FAIL (ceiling exceeded)");
+  process.exit(1);
+}
+'
 
 if [[ "$DO_BUILD" -eq 1 ]]; then
   if ! npm run build >/tmp/fast-gate-build.log 2>&1; then

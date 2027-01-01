@@ -11,8 +11,8 @@ describe("desktop hardware gates matrix (HG-01..HG-10)", () => {
     ]);
     const summary = summarizeHardwareGates();
     assert.equal(summary.total, 10);
-    assert.equal(summary.unitVerified, 4);
-    assert.equal(summary.blockedOffline, 1);
+    assert.equal(summary.unitVerified, 5);
+    assert.equal(summary.blockedOffline, 0);
     assert.equal(summary.requiresHardware, 5);
     for (const gate of DESKTOP_HARDWARE_GATES) {
       assert.ok(gate.evidence.trim().length > 10, gate.id);
