@@ -5,6 +5,7 @@ import { verifyAgentFiles, type AgentManifest } from "@/lib/mind/pairing/integri
 import { readJsonObjectBody } from "@/lib/mind/request-body";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { allowSharedMindRequest } from "@/lib/mind/rate-limit.server";
+import { PHONE_PLATFORM_CAPABILITIES, RELEASE_VERSION_CONTRACTS } from "@/lib/mind/phone-control-contract";
 
 function requestClientKey(request: Request): string {
   const raw = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
@@ -24,7 +25,16 @@ export const Route = createFileRoute("/api/mind/pairing/manifest")({
       GET: () => {
         const signed = buildSignedAgentManifest();
         if (!signed.ok) return json(signed, 503);
-        return json({ ok: true, manifest: signed.manifest });
+        return json({
+          ok: true,
+          manifest: signed.manifest,
+          contracts: RELEASE_VERSION_CONTRACTS,
+          phoneControl: {
+            safetyTiers: 3,
+            directTouchInjection: false,
+            platforms: PHONE_PLATFORM_CAPABILITIES,
+          },
+        });
       },
       POST: async ({ request }) => {
         const origin = assertSameOrigin(request);

@@ -16,4 +16,5 @@ Before ANY code edit, design pass, architecture decision, or command execution:
 2. Read only the targeted `references/*.md` file or line range needed for the current phase (never bulk-read unrelated docs).
 3. Enforce Zero-Deletion Law, Evolved-Route Protection, 1:1 `.apex/records/*.json` coverage, and 5-hour credit routing (mechanical checks on Hydrogen/Helium, deep security/architecture on Carbon/Opus 5.5).
 4. Append-only skill updates: when updating any skill, always append new findings without dropping prior rules.
-
+5. Credit-max execution: run `bash scripts/fast-gate.sh` (quiet `/tmp/*.log` output, <=20 lines), batch reads/edits, one build per phase, never poll in loops, and keep hot-path safety/routing/pairing in compiled Blood (`adrian-nyx-app/blood-gateway/nyx_gateway`).
+6. Generate `.apex/records/<task>.json` `implementation.files` programmatically via `isEngineeringFile` (`scripts/apex-guard.mjs`) over staged files so `apex-guard` passes on the first try.

@@ -119,3 +119,5 @@ export function normalizePairingProbe(payload: unknown): PhonePairingSummary {
     label: "Unpaired · Pairing contract ready",
   };
 }
+
+export const SILENT_ROUTER_CONTRACT_LABEL = "v2027.1.0 · Nyx 0.14.0 · Phone 0.1.0";

@@ -371,7 +371,19 @@ html #mind-workspace #chat-thread .chat-route-indicator {
 }
 
 @media (max-width: 767px) {
-  .mind-guided-tip,
+  .mind-guided-tip {
+    left: max(0.75rem, env(safe-area-inset-left, 0px));
+    right: max(0.75rem, env(safe-area-inset-right, 0px));
+    top: calc(56px + env(safe-area-inset-top, 0px) + 0.5rem);
+    bottom: auto;
+    max-width: none;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.45rem 0.65rem;
+    gap: 0.5rem;
+  }
+
   .mind-guided-card {
     left: max(0.75rem, env(safe-area-inset-left, 0px));
     right: max(0.75rem, env(safe-area-inset-right, 0px));

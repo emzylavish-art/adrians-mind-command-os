@@ -7,6 +7,7 @@ import {
   normalizeGatewayProbe,
   normalizePairingProbe,
   shouldRenderSilentRouter,
+  SILENT_ROUTER_CONTRACT_LABEL,
   SILENT_ROUTER_EVENTS,
   type GatewayProbeSummary,
   type PhonePairingSummary,
@@ -24,6 +25,8 @@ export function SilentEdgeRouter() {
   const [pairing, setPairing] = useState<PhonePairingSummary>(INITIAL_PHONE_PAIRING);
   const [probing, setProbing] = useState(false);
   const [checkingPairing, setCheckingPairing] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [stopNotice, setStopNotice] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelId = useId();
@@ -115,6 +118,29 @@ export function SilentEdgeRouter() {
         ? "mind-silent-router__dot mind-silent-router__dot--degraded"
         : "mind-silent-router__dot";
 
+  const sendEmergencyStop = async () => {
+    setStopping(true);
+    setStopNotice(null);
+    try {
+      const res = await fetch("/api/mind/pairing/stop", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ reason: "operator_silent_router_stop" }),
+      });
+      if (!res.ok) {
+        setStopNotice(res.status === 401 ? "Sign in required to send remote stop." : `Stop failed (HTTP ${res.status}). Local phone stop always works.`);
+        return;
+      }
+      setStopNotice("Emergency stop dispatched.");
+    } catch {
+      setStopNotice("Network unavailable. Use the local stop on your phone.");
+    } finally {
+      setStopping(false);
+    }
+  };
+
   return (
     <div ref={rootRef} className="mind-silent-router" data-testid="silent-edge-router">
       {open ? (
@@ -150,6 +176,9 @@ export function SilentEdgeRouter() {
             ) : (
               <p className="mind-silent-router__hint">Free-first policy · zero paid fallback.</p>
             )}
+            <p className="mind-silent-router__hint" data-testid="silent-router-contract">
+              {SILENT_ROUTER_CONTRACT_LABEL}
+            </p>
           </div>
 
           <div className="mind-silent-router__section">
@@ -163,6 +192,11 @@ export function SilentEdgeRouter() {
               <ShieldCheck size={12} aria-hidden="true" className="inline-block mr-1 align-[-1px]" />
               3 safety tiers + local emergency stop. Mind OS never taps your phone directly.
             </p>
+            {stopNotice ? (
+              <p className="mind-silent-router__hint" role="status" data-testid="silent-router-stop-notice">
+                {stopNotice}
+              </p>
+            ) : null}
             <div className="mind-silent-router__actions">
               <button
                 type="button"
@@ -172,6 +206,15 @@ export function SilentEdgeRouter() {
               >
                 <RefreshCw size={12} aria-hidden="true" />
                 {checkingPairing ? "Checking…" : "Check pairing manifest"}
+              </button>
+              <button
+                type="button"
+                className="mind-silent-router__action"
+                data-testid="silent-router-emergency-stop"
+                disabled={stopping}
+                onClick={() => void sendEmergencyStop()}
+              >
+                {stopping ? "Stopping…" : "Emergency stop"}
               </button>
               <a
                 href="/?section=connected"
