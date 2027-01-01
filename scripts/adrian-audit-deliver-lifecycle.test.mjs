@@ -69,7 +69,7 @@ function fixture(overrides = {}) {
     turnInFlight: { current: false }, turnAbort: { current: null }, turnGen: { current: 0 }, deliverStoredUser: { current: false },
     wsRef: { current: ws }, providerChoice: "gemini", modelTier: "Fast", grokConfigured: false, grokModel: null,
     liveProviders: { gemini: true }, providerModels: { gemini: "selected-gemini-model" }, discovered: [], logicRoute: null, logicRoutes: [],
-    composerEffort: "normal", consultModel: "grok", consultModules: [], failoverPolicy: "none", routingMode: "single", ADRIAN_MIND_IDENTITY: "fixture identity",
+    composerEffort: "normal", consultModel: "grok", consultModules: [], consultHelpers: [], approvedHelperDraft: "", helperDraftKey: "", draft: "", routeFailureAction: () => "setup", planModelConsult: () => ({ ok: true, plan: null }), setApprovedHelperDraft: () => {}, includeOpenFilesInContext: false, openFileId: null, includeOpenFilePassage: async (_s, _c, _id, ctx) => ctx, failoverPolicy: "none", routingMode: "single", ADRIAN_MIND_IDENTITY: "fixture identity",
     memorySendRevision, checkMemorySendRevision, memoryPolicyRevision, validateMemoryDispatch, effectiveContextPolicy, retrieveProjectPassages,
     captureWorkflow, learningEnabled, replyWorkflow, projectInstructionsForChat, collectAccountSkillApplications, preferenceStorage: { getItem: () => null }, enabledSkills: {}, loadModelControls,
     currentFreeOnly: { current: false }, researchHistory: [], researchReferencesInText, memoriesForChat, withReplyVersion, failureKindForAction,

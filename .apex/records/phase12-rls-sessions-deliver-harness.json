@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "task": "phase12-rls-sessions-deliver-harness",
+  "objective": "Migrate account PIN DB operations in sessions.ts to transactional withUserScope RLS, fix missing fixture stubs in scripts/adrian-audit-deliver-lifecycle.test.mjs (11/11 PASS without touching command-app.tsx), and reconcile cleanly with live origin/main @ 8fa1819 (nyx/, #348 chunk recovery, package-lock sync).",
+  "constraints": "Keep command-app.tsx (191/61/93/213) and chat-pane.tsx (28) untouched. Keep Better Auth HTTP/password checks outside the DB transaction. Zero live secrets, strict $0 free-first routing, honest status labels.",
+  "sourceOfTruth": "src/routes/api/mind/sessions.ts, scripts/adrian-audit-deliver-lifecycle.test.mjs, and origin/main @ 8fa18199ff64e8c53db41e7c84d96619299c9ccf.",
+  "scope": "Transactional withUserScope RLS scoping for sessions.ts PIN reads/writes and deliver-lifecycle test fixture parity on top of the clean merge with origin/main @ 8fa1819.",
+  "acceptanceCriteria": [
+    "scripts/adrian-audit-deliver-lifecycle.test.mjs passes 11/11 without modifying command-app.tsx.",
+    "sessions.ts wraps accountPinEnabled, reservePinManagement, saveAccountPin, and authorizeAccountPin inside withUserScope(result.owner, tx).",
+    "All 75/75 fast-gate tests, CSS parse, visual:css (0 errors), typecheck, Vite build, Blood 31/31 + self-check, nyx Python 40/40, and Playwright 7/7 pass.",
+    "command-app.tsx and chat-pane.tsx remain untouched at exact ceilings."
+  ],
+  "implementation": {
+    "summary": "Replaced raw getSql() account PIN calls in sessions.ts with transactional withUserScope(result.owner, (tx) => ...) calls and added missing deliver() fixture stubs (consultHelpers, approvedHelperDraft, helperDraftKey, draft, routeFailureAction, planModelConsult, setApprovedHelperDraft, includeOpenFilesInContext, openFileId, includeOpenFilePassage) to scripts/adrian-audit-deliver-lifecycle.test.mjs after merging origin/main @ 8fa1819.",
+    "files": [
+      "scripts/adrian-audit-deliver-lifecycle.test.mjs",
+      "src/routes/api/mind/sessions.ts"
+    ]
+  },
+  "verification": [
+    "bash scripts/fast-gate.sh --tests \"...12 suites...\" --build --blood -> PASS (75/75 tests, 0 CSS errors, typecheck PASS, build 7.68s, Blood 31/31 + self-check ok).",
+    "nyx Python unittest suite -> Ran 40 tests in 9.141s, OK.",
+    "node scratch/verify-phase11.mjs (http://127.0.0.1:4227) -> PHASE11_PLAYWRIGHT_PASS (7/7 scenarios, 0 overflow, 0 pageErrors, 0 badResponses)."
+  ],
+  "risks": "16 remaining @/lib/db callers still require withUserScope migration before enabling FORCE ROW LEVEL SECURITY in production. Physical device checks (HG-06..HG-10), Supabase 30-day research audit, Notion sync, and private adrian-nyx-app repo creation remain external."
+}
