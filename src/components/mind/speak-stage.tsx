@@ -23,6 +23,8 @@ import {
   writeStoredVoiceChoice,
   type XaiBuiltinVoice,
 } from "@/lib/mind/voice/voices";
+import { getBearerToken } from "@/lib/auth/client";
+import { BUILTIN_PROVIDER_VOICES, type DiscoveredVoice, type VoiceProviderId } from "@/lib/mind/voice/voice-router";
 
 const VOICES: { id: XaiBuiltinVoice; line: string }[] = [
   { id: "ara", line: "Upbeat and bright." },
@@ -240,6 +242,106 @@ export function SpeakStage(props: {
   const cutSpeechRef = useRef<(reason: "owner" | "tab") => void>(() => undefined);
   const [localListening, setLocalListening] = useState(false);
   const localRecRef = useRef<{ stop?: () => void; abort?: () => void } | null>(null);
+  const [selectedVoiceProvider, setSelectedVoiceProvider] = useState<VoiceProviderId | "auto">("auto");
+  const [selectedVoiceId, setSelectedVoiceId] = useState<string>("eve");
+  const [availableVoiceProviders, setAvailableVoiceProviders] = useState<VoiceProviderId[]>(["xai", "browser"]);
+  const [discoveredVoices, setDiscoveredVoices] = useState<DiscoveredVoice[]>([
+    ...BUILTIN_PROVIDER_VOICES.xai,
+    ...BUILTIN_PROVIDER_VOICES.browser,
+  ]);
+  const [refreshingVoices, setRefreshingVoices] = useState(false);
+  const [voiceRouteNote, setVoiceRouteNote] = useState<string>("Auto failover ready (switches to any alive voice API or browser speech).");
+  const [memorySummary, setMemorySummary] = useState<string>("");
+
+  async function refreshVoices(forceLive = false) {
+    setRefreshingVoices(true);
+    const browserVoices: DiscoveredVoice[] = [];
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        for (const bv of window.speechSynthesis.getVoices().slice(0, 40)) {
+          browserVoices.push({
+            id: bv.voiceURI || bv.name,
+            name: `${bv.name} (${bv.lang})`,
+            provider: "browser",
+            lang: bv.lang,
+            dynamic: true,
+          });
+        }
+      } catch { /* ignore */ }
+    }
+    const merged: DiscoveredVoice[] = [
+      ...BUILTIN_PROVIDER_VOICES.xai,
+      ...(browserVoices.length ? browserVoices : BUILTIN_PROVIDER_VOICES.browser),
+    ];
+    let providers: VoiceProviderId[] = ["xai", "browser"];
+    let note = `Loaded ${browserVoices.length || 1} local browser voice(s). Sign in to discover API key voices.`;
+    if (props.signedIn) {
+      try {
+        const token = getBearerToken();
+        const res = await fetch("/api/mind/voice/voices", {
+          method: forceLive ? "POST" : "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: token ? { authorization: `Bearer ${token}` } : {},
+        });
+        if (res.ok) {
+          const data = await res.json() as {
+            ok?: boolean;
+            providers?: VoiceProviderId[];
+            voices?: DiscoveredVoice[];
+            failoverChain?: { tts?: string[]; stt?: string[] };
+          };
+          if (data.ok) {
+            const remoteVoices = (Array.isArray(data.voices) ? data.voices : []).filter((v) => v.provider !== "browser");
+            const combined = [...remoteVoices, ...(browserVoices.length ? browserVoices : BUILTIN_PROVIDER_VOICES.browser)];
+            merged.splice(0, merged.length, ...combined);
+            providers = Array.isArray(data.providers) && data.providers.length ? data.providers : providers;
+            const ttsChain = data.failoverChain?.tts?.join(" → ") || providers.join(" → ");
+            note = `Voice failover: ${ttsChain} (${combined.length} voices ready).`;
+          }
+        }
+      } catch {
+        note = "Remote voice refresh unavailable; browser voice fallback stays ready.";
+      }
+    }
+    setAvailableVoiceProviders(providers);
+    setDiscoveredVoices(merged);
+    setVoiceRouteNote(note);
+    setRefreshingVoices(false);
+  }
+
+  async function pullSharedMemory() {
+    if (!props.signedIn) {
+      setNotice("Sign in to pull shared memory from your other chats, files, and Build runs.");
+      return;
+    }
+    try {
+      const token = getBearerToken();
+      const res = await fetch(`/api/mind/memory-spine?limit=5&q=${encodeURIComponent(line.trim().slice(0, 120))}`, {
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: token ? { authorization: `Bearer ${token}` } : {},
+      });
+      const data = await res.json() as { ok?: boolean; counts?: { chats: number; files: number; runs: number }; promptContext?: string; error?: string };
+      if (!res.ok || !data.ok) {
+        setNotice(data.error || "Shared memory could not be loaded.");
+        return;
+      }
+      const counts = data.counts;
+      setMemorySummary(data.promptContext || "");
+      setNotice(counts ? `Shared memory linked (${counts.chats} chats · ${counts.files} files · ${counts.runs} runs).` : "Shared memory checked.");
+      if (data.promptContext && !line.trim()) {
+        setLine(`Using context:\n${data.promptContext.slice(0, 500)}\n\n`);
+      }
+    } catch {
+      setNotice("Shared memory service is temporarily unavailable.");
+    }
+  }
+
+  useEffect(() => {
+    if (props.open) void refreshVoices(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.open, props.signedIn]);
 
   function stopLocalMic() {
     const rec = localRecRef.current;
@@ -1125,6 +1227,75 @@ export function SpeakStage(props: {
                 </select>
               </label>
             ) : null}
+
+            <label className="speak-select-label">
+              <span>Voice provider</span>
+              <select
+                aria-label="Speak voice provider"
+                className="speak-select"
+                value={selectedVoiceProvider}
+                onChange={(event) => {
+                  const next = event.target.value as VoiceProviderId | "auto";
+                  setSelectedVoiceProvider(next);
+                  const firstForProvider = discoveredVoices.find((v) => next === "auto" || v.provider === next);
+                  if (firstForProvider) setSelectedVoiceId(firstForProvider.id);
+                }}
+                data-testid="speak-voice-provider"
+              >
+                <option value="auto">Auto failover (alive APIs)</option>
+                {availableVoiceProviders.map((prov) => (
+                  <option key={prov} value={prov}>{prov}</option>
+                ))}
+              </select>
+            </label>
+
+            <label className="speak-select-label">
+              <span>Voice</span>
+              <select
+                aria-label="Speak individual voice"
+                className="speak-select"
+                value={selectedVoiceId}
+                onChange={(event) => {
+                  const nextId = event.target.value;
+                  setSelectedVoiceId(nextId);
+                  if (VOICES.some((item) => item.id === nextId)) {
+                    chooseVoice(nextId as XaiBuiltinVoice);
+                  } else {
+                    setNotice(`Selected voice: ${discoveredVoices.find((v) => v.id === nextId)?.name || nextId}.`);
+                  }
+                }}
+                data-testid="speak-voice-select"
+              >
+                {discoveredVoices
+                  .filter((v) => selectedVoiceProvider === "auto" || v.provider === selectedVoiceProvider)
+                  .map((v) => (
+                    <option key={`${v.provider}:${v.id}`} value={v.id}>
+                      {v.provider} · {v.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="speak-pill-btn min-h-9 rounded-panel border border-line px-2.5 text-xs"
+                disabled={refreshingVoices}
+                onClick={() => void refreshVoices(true)}
+                data-testid="speak-refresh-voices"
+              >
+                {refreshingVoices ? "Refreshing…" : "Refresh voices"}
+              </button>
+              <button
+                type="button"
+                className="speak-pill-btn min-h-9 rounded-panel border border-line px-2.5 text-xs"
+                onClick={() => void pullSharedMemory()}
+                data-testid="speak-memory-spine"
+              >
+                {memorySummary ? "Memory linked" : "Shared memory"}
+              </button>
+            </div>
+            <p className="text-[11px] text-muted" role="status">{voiceRouteNote}</p>
 
             <label className="speak-select-label">
               <span>Read-aloud speed</span>

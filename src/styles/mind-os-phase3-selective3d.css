@@ -917,4 +917,207 @@ html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .home-
   color: #475569 !important;
 }
 
+/* ==========================================================================
+   Phase 8 — Active Chat Thread Finish (camera-photo-1.jpg), Mobile Daylight
+   Mode Pill, Intelligence Workbench Polish & Dashboard Hierarchy
+   ========================================================================== */
+
+/* 8A. Ensure active Chat | Work pill text is crisp white on purple at ALL widths in Daylight */
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p8-a]):not([data-p8-b]) #mind-workspace nav.workspace-mode-strip button:is([aria-pressed="true"], [aria-current="page"], .bg-accent),
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p8-a]):not([data-p8-b]) #mind-workspace nav.workspace-mode-strip button:is([aria-pressed="true"], [aria-current="page"], .bg-accent) span {
+  background: #6d28d9 !important;
+  color: #ffffff !important;
+}
+
+/* 8A. Remove harsh full-width horizontal divider bars inside active #chat-thread */
+html:not([data-p8-a]):not([data-p8-b]) #mind-workspace #chat-thread :is(.transcript-pane, form.thread-composer, .next-guesses, .chat-thread-search) {
+  border-top: 0 !important;
+  border-bottom: 0 !important;
+}
+
+/* 8A. Compact whisper-quiet Execution status pill */
+html:not([data-p8-a]):not([data-p8-b]) #mind-workspace #chat-thread .chat-route-indicator {
+  width: fit-content !important;
+  max-width: calc(100% - 24px) !important;
+  margin: 8px auto 2px !important;
+  padding: 4px 12px !important;
+  border-radius: 999px !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  border: 1px solid rgba(148, 163, 184, 0.14) !important;
+  font-size: 11px !important;
+  line-height: 1.25 !important;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p8-a]):not([data-p8-b]) #mind-workspace #chat-thread .chat-route-indicator {
+  background: rgba(15, 23, 42, 0.04) !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+  color: #334155 !important;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+}
+
+/* 8A. Quiet relocated Find-in-conversation trigger & glass popover body */
+html #mind-workspace #chat-thread .chat-thread-search {
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  margin: 2px 16px 0 auto;
+  padding: 0;
+  border: 0 !important;
+  background: transparent;
+}
+
+html #mind-workspace #chat-thread .chat-thread-search[open] {
+  width: min(440px, calc(100% - 24px));
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(148, 163, 184, 0.18) !important;
+  background: rgba(14, 20, 34, 0.92);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace #chat-thread .chat-thread-search[open] {
+  background: rgba(255, 255, 255, 0.96);
+  border-color: rgba(15, 23, 42, 0.14) !important;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12);
+}
+
+html #mind-workspace #chat-thread .chat-thread-search__trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: rgba(203, 213, 225, 0.78);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  list-style: none;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace #chat-thread .chat-thread-search__trigger {
+  color: #334155;
+  background: rgba(15, 23, 42, 0.04);
+  border-color: rgba(15, 23, 42, 0.14);
+}
+
+/* 8A. Near-invisible right user bubble + sleek compact ghost reply actions */
+html:not([data-p8-a]):not([data-p8-b]) #mind-workspace #chat-thread .chat-reading-column > article.turn.turn-user {
+  background: rgba(255, 255, 255, 0.035) !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  box-shadow: none !important;
+  border-radius: 16px 16px 4px 16px !important;
+  padding: 10px 14px !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p8-a]):not([data-p8-b]) #mind-workspace #chat-thread .chat-reading-column > article.turn.turn-user {
+  background: rgba(15, 23, 42, 0.04) !important;
+  border: 1px solid rgba(15, 23, 42, 0.09) !important;
+  color: #0f172a !important;
+}
+
+html #mind-workspace #chat-thread .turn-actions button {
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  opacity: 0.72;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 999px;
+  transition: opacity 140ms ease, background-color 140ms ease, border-color 140ms ease;
+}
+
+html #mind-workspace #chat-thread .turn-actions button:is(:hover, :focus-visible) {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.08) !important;
+  border-color: rgba(148, 163, 184, 0.22) !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace #chat-thread .turn-actions button:is(:hover, :focus-visible) {
+  background: rgba(15, 23, 42, 0.06) !important;
+  border-color: rgba(15, 23, 42, 0.16) !important;
+}
+
+@media (max-width: 767px) {
+  html #mind-workspace #chat-thread .turn-actions button,
+  html #mind-workspace #chat-thread .chat-thread-search__trigger {
+    min-height: 44px;
+  }
+}
+
+/* 8A. Grounded centered active-thread composer */
+html:not([data-p8-a]):not([data-p8-b]) #mind-workspace #chat-thread form.thread-composer {
+  max-width: min(760px, calc(100% - 24px)) !important;
+  margin: 0 auto 12px !important;
+  padding: 10px 12px !important;
+  border-radius: 16px !important;
+  border: 1px solid rgba(148, 163, 184, 0.18) !important;
+  background: rgba(16, 23, 38, 0.88) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 6px 18px rgba(0, 0, 0, 0.36),
+    0 18px 40px rgba(0, 0, 0, 0.45) !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p8-a]):not([data-p8-b]) #mind-workspace #chat-thread form.thread-composer {
+  background: rgba(255, 255, 255, 0.96) !important;
+  border: 1px solid rgba(15, 23, 42, 0.14) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 4px 12px rgba(15, 23, 42, 0.07),
+    0 18px 36px rgba(15, 23, 42, 0.12) !important;
+}
+
+/* 8D. Intelligence Workbench (EVE / Emma · Nuance AI) grounded finish */
+[data-testid="eve-workbench"] section,
+[data-testid="eve-workbench"] header.page-hero {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 4px 12px rgba(0, 0, 0, 0.24),
+    0 14px 30px rgba(0, 0, 0, 0.32);
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) [data-testid="eve-workbench"] :is(section, header.page-hero) {
+  background: rgba(255, 255, 255, 0.96);
+  color: #0f172a;
+  border-color: rgba(15, 23, 42, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 3px 10px rgba(15, 23, 42, 0.06),
+    0 14px 28px rgba(15, 23, 42, 0.09);
+}
+
+/* 8E. Dashboard hierarchy polish (Evolved-Route Protection — zero deletions) */
+@media (min-width: 1024px) {
+  .nexus-root {
+    gap: 10px;
+  }
+
+  .nexus-root :is(.nexus-metric-card, .nexus-panel, [class*="nexus-card"]) {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.07),
+      0 4px 12px rgba(0, 0, 0, 0.28),
+      0 14px 32px rgba(0, 0, 0, 0.36);
+  }
+}
+
+@media (max-width: 767px) {
+  .nexus-root :is(.nexus-toolbar, .nexus-actions, .dash3d-mobile-nav, nav[aria-label="Dashboard sections"]) {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+    gap: 6px !important;
+    padding-bottom: 4px;
+    max-width: 100%;
+  }
+
+  .nexus-root :is(.nexus-toolbar, .nexus-actions, .dash3d-mobile-nav, nav[aria-label="Dashboard sections"]) > :is(button, a) {
+    flex: 0 0 auto !important;
+    min-height: 44px;
+    white-space: nowrap;
+  }
+}
+
+
 

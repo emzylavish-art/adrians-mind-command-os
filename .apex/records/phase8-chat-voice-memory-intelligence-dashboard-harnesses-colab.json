@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "objective": "Phase 8 complete delivery (8A-8G): active chat thread finish (camera-photo-1.jpg), universal multi-provider Speak voice failover router & dynamic per-key voice discovery, unified cross-surface memory spine (Chat/Files/Runs), Intelligence/Nuance AI polish, Dashboard desktop/mobile hierarchy polish, official local CLI subscription harnesses (Codex, Claude Code, Gemini CLI, Ollama + Grok/DeepSeek presets), and SSRF-safe Google Colab runtime connector.",
+  "constraints": "Branch feat/chat-work-speak-locked-os off 391dcee (base 41dffde0ad16625efea19889059bbf349ad369cc). Zero edits to command-app.tsx or chat-pane.tsx (preserve 191/61/93/213 and 28 ceilings). Zero deletions, Evolved-Route Protection, zero cookie/session scraping or anti-bot bypass, strict SSRF & HTTPS guards, same-origin CSRF + owner auth on new routes, zero hardcoded secrets.",
+  "sourceOfTruth": "Owner live review camera-photo-1.jpg, voice/memory/Intelligence/Dashboard/Colab/subscription-harness directives, adrian-nyx ChatGPTPlan.swift & AgentAccounts.swift, existing ClaudeCodeCliAdapter, and Blood 0.0.28 site_auditor.blood.",
+  "scope": "src/components/mind/ai-provider-connections.tsx, src/components/mind/chat-message-search.tsx, src/components/mind/colab-runtime-panel.tsx, src/components/mind/eve-workbench.tsx, src/components/mind/speak-stage.tsx, src/components/mind/subscription-harness-panel.tsx, src/lib/mind/colab-runtime.test.ts, src/lib/mind/colab-runtime.ts, src/lib/mind/cross-surface-memory.test.ts, src/lib/mind/cross-surface-memory.ts, src/lib/mind/provider-brain-adapters.ts, src/lib/mind/subscription-harnesses.test.ts, src/lib/mind/subscription-harnesses.ts, src/lib/mind/voice/http.server.ts, src/lib/mind/voice/voice-router.test.ts, src/lib/mind/voice/voice-router.ts, src/routeTree.gen.ts, src/routes/api/mind/colab.ts, src/routes/api/mind/harnesses.ts, src/routes/api/mind/memory-spine.ts, src/routes/api/mind/voice/voices.ts, src/styles/mind-os-phase3-selective3d.css",
+  "acceptanceCriteria": [
+    "Active #chat-thread removes full-width divider lines, relocates Find in conversation into a quiet toggleable pill, renders Execution/Direct as a whisper-quiet pill, tones down user bubble & reply actions, grounds the active composer, and fixes mobile Daylight active Chat pill contrast.",
+    "Speak gains VoiceFailoverRouter (429/401/500 cooldown + browser fallback), dynamic per-key voice discovery (/api/mind/voice/voices), auto failover TTS in http.server.ts, Voice provider/voice pickers, Refresh voices, and Shared memory recall.",
+    "Cross-surface memory spine aggregates non-temporary chats, LocalFile.text files, and Build/agent runs via /api/mind/memory-spine, wired into Intelligence and Speak.",
+    "Intelligence adds 1-click Live Video Nuance AI access and Shared Memory Spine card; Dashboard tightens desktop gaps/shadows and converts mobile button strips into scrollable single rows with zero deletions.",
+    "Official local CLI harnesses (Codex, Claude Code, Gemini CLI, Ollama) and xAI/DeepSeek official API presets ship via /api/mind/harnesses + SubscriptionHarnessPanel inside ai-provider-connections.tsx.",
+    "Google Colab connector generates nbformat-4 .ipynb notebooks (runtime secrets.token_urlsafe(32)), enforces SSRF HTTPS validation, probes /health & /v1/models, and registers encrypted custom providers via /api/mind/colab + ColabRuntimePanel.",
+    "fast-gate.sh (96/96 tests, 0 CSS errors, typecheck, exact ceilings, build 261.3 KB index, Blood 31/31) and live Playwright + Blood SITE_AUDIT: PASS (60/60, 0 overflow/errors/bad responses/Axe, 16/16 clicks, tipVisibleOnFirstRun=true)."
+  ],
+  "implementation": {
+    "summary": "Implemented Phase 8A-8G across new voice-router, cross-surface-memory, subscription-harnesses, and colab-runtime libraries + unit tests, 4 authenticated API routes (/api/mind/voice/voices, /api/mind/memory-spine, /api/mind/harnesses, /api/mind/colab) + regenerated routeTree.gen.ts, TTS auto failover in voice/http.server.ts, SubscriptionHarnessPanel & ColabRuntimePanel mounted in ai-provider-connections.tsx, DeepSeek & xAI presets, Shared Memory Spine + Nuance quick button in eve-workbench.tsx, dynamic voice & memory UI in speak-stage.tsx, compact ChatMessageSearch pill, and Phase 8A/8D/8E CSS polish.",
+    "files": [
+      "src/components/mind/ai-provider-connections.tsx",
+      "src/components/mind/chat-message-search.tsx",
+      "src/components/mind/colab-runtime-panel.tsx",
+      "src/components/mind/eve-workbench.tsx",
+      "src/components/mind/speak-stage.tsx",
+      "src/components/mind/subscription-harness-panel.tsx",
+      "src/lib/mind/colab-runtime.test.ts",
+      "src/lib/mind/colab-runtime.ts",
+      "src/lib/mind/cross-surface-memory.test.ts",
+      "src/lib/mind/cross-surface-memory.ts",
+      "src/lib/mind/provider-brain-adapters.ts",
+      "src/lib/mind/subscription-harnesses.test.ts",
+      "src/lib/mind/subscription-harnesses.ts",
+      "src/lib/mind/voice/http.server.ts",
+      "src/lib/mind/voice/voice-router.test.ts",
+      "src/lib/mind/voice/voice-router.ts",
+      "src/routeTree.gen.ts",
+      "src/routes/api/mind/colab.ts",
+      "src/routes/api/mind/harnesses.ts",
+      "src/routes/api/mind/memory-spine.ts",
+      "src/routes/api/mind/voice/voices.ts",
+      "src/styles/mind-os-phase3-selective3d.css"
+    ]
+  },
+  "verification": [
+    "fast-gate.sh --build --blood (task-2136): TESTS 96/96 PASS, CSS_PARSE_CHECK_PASS, visual:css 0 errors (5421 warnings), TYPECHECK PASS, ARCH command-app(hooks=191,eff=61,refs=93,deps=213) chat-pane(deps=28), BUILD PASS (8.16s, index-B7rKOggW.js 261.3 KB, command-app-CBojMXRp.js 1750.6 KB), BLOOD 31/31 PASS & self-check ok.",
+    "Live Playwright + Blood site auditor (task-2136, 127.0.0.1:4184): SITE_AUDIT: PASS, matrixTotal=60, overflowFailures=0, pageErrors=0, badLocalResponses=0, axeCriticalSerious=0, buttonClicksTotal=16, buttonClicksFailed=0, daylightContrastOk=true (railRatio=17.06, compRatio=17.85, sendSameRowAsMic=true), shadowsPresent=true, tipVisibleOnFirstRun=true, brain/logo3d WebGL & rotatable=true, chatMicClickable=true, speakMicClickable=true."
+  ],
+  "risks": "Live Notion todo pages and private gpt-bridge repo were inaccessible in this VM (unconnected Notion plugin, HTTP 403); Nuance documents Emma as app-reserved while Sonia/Sam/Mira work on API calls; GitHub push HTTP 403 and unconnected Vercel plugin block direct VM production deployment; physical Windows/iOS/Android devices (HG-06..HG-10) remain REQUIRES_HARDWARE_DEVICE; command-app-*.js remains 1750.6 KB raw; migrations 0049/0050 omit FORCE RLS pending SET LOCAL app.current_user_id."
+}
