@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "objective": "Phase 6: client-only Vite vendor chunk splitting (BUG-302), package.json Node engines & @types/three devDep hygiene (BUG-203), cross-package version contract verifier, compact mobile guided-tip cascade fix, live CSP nonce verification, and Draft PR preparation.",
+  "constraints": "Branch feat/chat-work-speak-locked-os off 4c67181 (base 41dffde0ad16625efea19889059bbf349ad369cc). Never commit/push/merge to main. Preserve vite.config.ts resolve.dedupe and optimizeDeps. Zero edits to command-app.tsx or chat-pane.tsx.",
+  "sourceOfTruth": "adrians-mind-os-antigravity-master-306-blueprint.pdf (BUG-203, BUG-302) and MIND_OS_SELECTIVE_3D_NYX_PHONE_ONBOARDING_BLUEPRINT.md.",
+  "scope": "vite.config.ts, package.json, scripts/check-version-contracts.mjs, src/styles/mind-os-phase3-selective3d.css.",
+  "acceptanceCriteria": [
+    "vite.config.ts splits heavy node_modules strictly on environment.name === \"client\" without affecting SSR/Nitro output or dedupe/optimizeDeps.",
+    "package.json declares engines.node (>=22 <25), moves @types/three to devDependencies, and exposes gate:fast and contracts:check scripts.",
+    "scripts/check-version-contracts.mjs passes 14/14 checks across Mind OS TS, Android Kotlin, pairing manifest API, and Blood phone_pairing.blood.",
+    "Live preview / emits strict Content-Security-Policy with per-request nonce (no unsafe-inline in script-src), cache-control: private, no-store, and 4/4 nonce-tagged <script> tags.",
+    "60-check Playwright matrix passes with 0 overflow, 0 page errors, 0 bad local responses, 0 Axe violations, brain visible/hidden-on-type/restored.",
+    "Mobile guided-tip cascade fix leaves 3D brain, Chat/Work, composer, and greeting completely clear at 390x844."
+  ],
+  "implementation": {
+    "summary": "Added amcos:client-vendor-chunks plugin in vite.config.ts, updated package.json engines/scripts and moved @types/three to devDependencies, added scripts/check-version-contracts.mjs, and ordered the mobile .mind-guided-tip media query after the base rule so it renders as a compact single-row bottom strip.",
+    "files": [
+      "package.json",
+      "scripts/check-version-contracts.mjs",
+      "src/styles/mind-os-phase3-selective3d.css",
+      "vite.config.ts"
+    ]
+  },
+  "verification": [
+    "fast-gate.sh (task-1709): 59/59 tests PASS, CSS_PARSE_CHECK_PASS, visual:css 0 errors (5275 warnings), typecheck PASS, build PASS (7.74s), Blood 29/29 PASS & self-check ok, VERSION_CONTRACTS 14/14 PASS.",
+    "Bundle sizes before -> after: index-*.js 421.8 KB (130.6 KB gz) -> 261.0 KB (82.9 KB gz); build-workspace-*.js 655.7 KB (222.2 KB gz) -> 141.6 KB (39.5 KB gz); command-app-*.js 1909.6 KB (537.5 KB gz) -> 1729.8 KB (476.4 KB gz).",
+    "Live preview / CSP check: HTTP 200, cache-control: private, no-store, x-csp-nonce-applied: 1, strict script-src nonce without unsafe-inline, 4/4 <script> tags stamped with nonce.",
+    "phase3-visual-audit.mjs (task-1713): 60 matrix checks, 0 overflow, 0 page errors, 0 bad local responses, 0 Axe violations across all 7 audited keys, interactive checks all true.",
+    "Post-cascade-fix rebuild (task-1723): CSS_PARSE_CHECK_PASS, visual:css 0 errors (5275 warnings), build PASS (9.02s), 390x844 screenshot verified visually.",
+    "Architecture ceilings unchanged: command-app.tsx (stateHooks=191, effects=61, refs=93, runtimeDependencyCount=213), chat-pane.tsx (runtimeDependencyCount=28)."
+  ],
+  "risks": "command-app-*.js app code remains 1729.8 KB raw (476.4 KB gz) above the long-term <350 KB target; compact mobile guided tip partially overlaps Step 1 of 4 / lower suggestion card rims at 390x844 until dismissed; physical Windows/iOS/Android verification remains pending (HG-06..HG-10)."
+}

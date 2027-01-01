@@ -143,6 +143,44 @@ function authPopupPlugin(): Plugin {
   };
 }
 
+/**
+ * Client-only vendor chunk splitting (BUG-302). Scoped strictly to
+ * `environment.name === "client"` so SSR/Nitro externalized modules are untouched.
+ */
+function clientVendorChunksPlugin(): Plugin {
+  return {
+    name: "amcos:client-vendor-chunks",
+    apply: "build",
+    configEnvironment(name) {
+      if (name !== "client") return;
+      return {
+        build: {
+          rollupOptions: {
+            output: {
+              manualChunks(id: string) {
+                if (!id.includes("node_modules")) return;
+                if (/[/\\]node_modules[/\\](react|react-dom|scheduler)[/\\]/.test(id)) return "vendor-react";
+                if (id.includes("/@tanstack/")) return "vendor-tanstack";
+                if (id.includes("/@radix-ui/")) return "vendor-radix";
+                if (/[/\\]node_modules[/\\](motion|framer-motion)[/\\]/.test(id)) return "vendor-motion";
+                if (id.includes("/@codemirror/") || id.includes("/@lezer/")) return "vendor-codemirror";
+                if (/[/\\]node_modules[/\\](recharts|d3-[^/\\]+|victory-[^/\\]+)[/\\]/.test(id)) return "vendor-charts";
+                if (/[/\\]node_modules[/\\](lucide-react|simple-icons)[/\\]/.test(id)) return "vendor-icons";
+                if (/[/\\]node_modules[/\\](three|3d-force-graph)[/\\]/.test(id)) return "vendor-three";
+                if (
+                  /[/\\]node_modules[/\\](better-auth|@better-auth|@supabase|jose|@noble)[/\\]/.test(id)
+                ) {
+                  return "vendor-auth";
+                }
+              },
+            },
+          },
+        },
+      };
+    },
+  };
+}
+
 // `0.0.0.0:8080` is the live-preview contract — don't change host/port.
 // The dev server starts once `src/router.tsx` and `src/routes/` exist — see
 // AGENTS.md § "First scaffold".
@@ -180,6 +218,7 @@ export default defineConfig(({ command, isPreview }) => ({
     appEnvPlugin(),
     // PWA head + ?install=1 tutorial page; runs before Start/Nitro.
     grokPwaPlugin(),
+    clientVendorChunksPlugin(),
     tailwindcss(),
     tanstackStart(),
     ...(command === "build" || isPreview
