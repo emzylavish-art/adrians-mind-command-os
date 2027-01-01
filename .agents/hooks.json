@@ -1,0 +1,11 @@
+{
+  "mind-os-skill-bootstrap": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "../scripts/session-skill-bootstrap.sh",
+        "timeout": 5
+      }
+    ]
+  }
+}

@@ -9,6 +9,28 @@ describe("dictation helpers", () => {
     assert.equal(appendDictationText("Hi ", "there"), "Hi there");
     assert.equal(appendDictationText("  ", "x"), "x");
   });
+
+  it("selects iOS-compatible MIME types and falls back to empty string when unsupported", async () => {
+    const { preferredDictationMime } = await import("./dictation.ts");
+    const previous = globalThis.MediaRecorder;
+    try {
+      const probe = (supported: string[]) => {
+        globalThis.MediaRecorder = {
+          isTypeSupported: (mime: string) => supported.includes(mime),
+        } as unknown as typeof MediaRecorder;
+      };
+      probe(["audio/mp4;codecs=mp4a.40.2", "audio/mp4"]);
+      assert.equal(preferredDictationMime(), "audio/mp4;codecs=mp4a.40.2");
+      probe(["audio/mp4"]);
+      assert.equal(preferredDictationMime(), "audio/mp4");
+      probe(["audio/aac"]);
+      assert.equal(preferredDictationMime(), "audio/aac");
+      probe([]);
+      assert.equal(preferredDictationMime(), "");
+    } finally {
+      globalThis.MediaRecorder = previous;
+    }
+  });
 });
 
 describe("recorder setup cleanup", () => {
@@ -77,5 +99,13 @@ describe("recorder track cleanup", () => {
     const calls: string[] = []; const stream = { getTracks: () => [{ stop: () => calls.push("first") }, { stop: () => calls.push("second") }] } as unknown as MediaStream;
     try { const recorder = await createDictationRecorder({ getUserMedia: async () => stream, mimeType: "audio/webm" }); await assert.rejects(recorder.stop(), /recorder stop failed/); assert.deepEqual(calls, ["first", "second"]); }
     finally { globalThis.MediaRecorder = previous; }
+  });
+
+  it("rejects 0-byte and truncated audio blobs via isUsableAudioBlob", async () => {
+    const { isUsableAudioBlob } = await import("./dictation.ts");
+    assert.equal(isUsableAudioBlob(null), false);
+    assert.equal(isUsableAudioBlob(new Blob([], { type: "audio/aac" })), false);
+    assert.equal(isUsableAudioBlob(new Blob([new Uint8Array(12)], { type: "audio/aac" })), false);
+    assert.equal(isUsableAudioBlob(new Blob([new Uint8Array(64)], { type: "audio/aac" })), true);
   });
 });

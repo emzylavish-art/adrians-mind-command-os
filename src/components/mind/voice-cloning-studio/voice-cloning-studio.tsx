@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { sharedAudioOutput } from "@/lib/mind/voice/audio-output";
+import { preferredDictationMime } from "@/lib/mind/voice/dictation";
 import {
   vcsCreateChallenge,
   vcsCreateProfile,
@@ -180,6 +181,10 @@ export function VoiceCloningStudioPage({ onBack }: { onBack?: () => void }) {
 
   async function startRecording(target: "consent" | "sample") {
     if (recordingRequest.current) return;
+    if (typeof MediaRecorder === "undefined") {
+      setError("Audio recording is not supported in this browser.");
+      return;
+    }
     const request = Symbol();
     recordingRequest.current = request;
     setRecordingTarget(target);
@@ -192,16 +197,30 @@ export function VoiceCloningStudioPage({ onBack }: { onBack?: () => void }) {
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
-      const mime = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "audio/mp4";
-      const recorder = new MediaRecorder(stream, { mimeType: mime });
+      const preferredMime = preferredDictationMime();
+      let recorder: MediaRecorder;
+      try {
+        recorder = new MediaRecorder(stream, preferredMime ? { mimeType: preferredMime } : undefined);
+      } catch {
+        recorder = new MediaRecorder(stream);
+      }
       const chunks: Blob[] = [];
       recorder.ondataavailable = (ev) => {
         if (ev.data.size) chunks.push(ev.data);
       };
+      recorder.onerror = () => {
+        stream?.getTracks().forEach((track) => track.stop());
+        if (recordingRequest.current !== request) return;
+        recordingRequest.current = null;
+        mediaRef.current = null;
+        setRecordingTarget(null);
+        setError("Microphone recording failed in this browser.");
+      };
       recorder.onstop = () => {
         recorder.stream.getTracks().forEach((track) => track.stop());
         if (recordingRequest.current !== request) return;
-        const blob = new Blob(chunks, { type: mime });
+        const detected = recorder.mimeType || preferredMime;
+        const blob = new Blob(chunks, detected ? { type: detected } : undefined);
         if (target === "consent") setConsentBlob(blob);
         else setSampleBlob(blob);
         recordingRequest.current = null;
@@ -210,13 +229,20 @@ export function VoiceCloningStudioPage({ onBack }: { onBack?: () => void }) {
       };
       mediaRef.current = recorder;
       recorder.start();
-    } catch {
+    } catch (err) {
       stream?.getTracks().forEach((track) => track.stop());
       if (recordingRequest.current !== request) return;
       recordingRequest.current = null;
       mediaRef.current = null;
       setRecordingTarget(null);
-      setError("Microphone permission was denied or unavailable.");
+      const name = err instanceof Error ? err.name : "";
+      if (name === "NotSupportedError") {
+        setError("This browser does not support the requested audio recording format.");
+      } else if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+        setError("Microphone permission was denied. Allow microphone access and try again.");
+      } else {
+        setError("Microphone permission was denied or unavailable.");
+      }
     }
   }
 

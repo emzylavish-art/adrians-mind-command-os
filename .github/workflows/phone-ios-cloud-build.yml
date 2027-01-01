@@ -1,0 +1,62 @@
+name: Phone Control App — iOS Cloud Build (Manual)
+
+# No physical Mac required: uses GitHub Actions macOS runners (or Expo EAS / Codemagic).
+# Early distribution uses Developer Mode sideloading; App Store / TestFlight export
+# requires an Apple Developer account and signing secrets configured in repository settings.
+
+on:
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: Xcode build configuration
+        required: true
+        default: Debug
+        type: choice
+        options:
+          - Debug
+          - Release
+
+jobs:
+  ios-dry-build:
+    name: Build iOS companion (unsigned dry-build)
+    runs-on: macos-15
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify project spec exists
+        run: |
+          test -f native/ios/AdriansMindOSApp/project.yml
+          echo "iOS cloud-build spec verified (unsigned dry-build; signing secrets required for IPA export)."
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: native/ios/AdriansMindOSApp
+        run: xcodegen generate
+
+      - name: Build unsigned simulator binary
+        working-directory: native/ios/AdriansMindOSApp
+        run: |
+          xcodebuild \
+            -scheme AdrianMindOS \
+            -configuration "${{ inputs.configuration }}" \
+            -sdk iphonesimulator \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Run iOS safety unit tests
+        working-directory: native/ios/AdriansMindOSApp
+        run: |
+          xcodebuild \
+            -scheme AdrianMindOS \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'platform=iOS Simulator,name=iPhone 16' \
+            CODE_SIGNING_ALLOWED=NO \
+            test
+

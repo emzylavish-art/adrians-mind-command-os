@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAccountPreferences } from "@/components/mind/account-preferences-context";
 import { useCurrentUser } from "@/lib/auth/use-current-user";
 import { Activity, ArrowUpRight, Bot, CircleAlert, Clock3, FileText, Globe2, ShieldCheck } from "lucide-react";
@@ -18,6 +18,7 @@ import { eveComputerDecision, evePairingStatus, type EvePairingStatus } from "./
 import { OwnerFlow } from "@/components/mind/owner-flow";
 import { NuanceCallCard } from "@/components/mind/nuance-call";
 import { IntelligenceArtifacts } from "./intelligence-artifacts";
+import { buildCrossSurfaceMemorySnapshot } from "@/lib/mind/cross-surface-memory";
 
 function stamp(value: string): string {
   const parsed = Date.parse(value);
@@ -166,6 +167,11 @@ export function EveWorkbench({
     return () => { serverMounted.current = false; };
   }, [ownerId]);
   const [ask, setAsk] = useState("");
+  const [memoryQuery, setMemoryQuery] = useState("");
+  const memorySpine = useMemo(
+    () => buildCrossSurfaceMemorySnapshot(workspace, memoryQuery, 6),
+    [workspace, memoryQuery],
+  );
   const [eveBand, setEveBand] = useState<"talk" | "video" | "status" | "pairing" | "tasks" | "figure" | "records" | "skills">("talk");
   const [skillEvents, setSkillEvents] = useState<Array<{ eventId: string; taskId: string; skillId: string; source: string; status: string; at: string; detail: Record<string, unknown> }>>([]);
   const [skillEventsStatus, setSkillEventsStatus] = useState("Skill events have not been loaded.");
@@ -441,9 +447,14 @@ export function EveWorkbench({
               <h2 className="text-lg font-semibold">Talk with EVE</h2>
               <p className="mt-1 text-sm text-muted">Ask a question here or open Speak for a live voice conversation. EVE follows the current chat’s memory settings.</p>
             </div>
-            <button type="button" className="inline-flex min-h-11 items-center rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink" onClick={() => onTalk?.()} data-testid="eve-talk-open">
-              Open Speak
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="inline-flex min-h-11 items-center rounded-panel border border-line px-3 text-sm font-medium" onClick={() => setEveBand("video")} data-testid="eve-nuance-quick">
+                Live Video · Nuance AI
+              </button>
+              <button type="button" className="inline-flex min-h-11 items-center rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink" onClick={() => onTalk?.()} data-testid="eve-talk-open">
+                Open Speak
+              </button>
+            </div>
           </div>
           <form className="mt-3 flex flex-col gap-2 sm:flex-row" onSubmit={(event) => void askEve(event)}>
             <input value={ask} onChange={(event) => setAsk(event.target.value)} maxLength={2000} aria-label="Ask EVE" placeholder="Type a question for EVE" className="min-h-11 min-w-0 flex-1 rounded-panel border border-line bg-bg px-3 text-sm" disabled={askBusy || !onAsk} />
@@ -452,6 +463,27 @@ export function EveWorkbench({
             </button>
           </form>
           {askReply ? <p className="mt-3 whitespace-pre-wrap text-sm" role="status" data-testid="eve-reply">{askReply}</p> : null}
+          <div className="mt-3 rounded-panel border border-line p-3" data-testid="intelligence-memory-spine">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-semibold">Shared Memory Spine</p>
+              <span className="text-xs text-muted">{memorySpine.counts.chats} chats · {memorySpine.counts.files} files · {memorySpine.counts.runs} runs</span>
+            </div>
+            <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+              <input value={memoryQuery} onChange={(event) => setMemoryQuery(event.target.value)} placeholder="Search shared chats, attachments, and Build runs…" aria-label="Search shared memory spine" className="min-h-9 min-w-0 flex-1 rounded-panel border border-line bg-bg px-3 text-xs" />
+              <button type="button" className="min-h-9 rounded-panel border border-line px-3 text-xs font-medium disabled:opacity-50" disabled={!memorySpine.promptContext} onClick={() => setAsk((prev) => `${memorySpine.promptContext.slice(0, 600)}\n\n${prev}`)}>
+                Use in Ask
+              </button>
+            </div>
+            {memorySpine.items.length > 0 ? (
+              <ul className="mt-2 grid gap-1.5 text-xs text-muted sm:grid-cols-2">
+                {memorySpine.items.slice(0, 4).map((item) => (
+                  <li key={item.id} className="truncate rounded-panel border border-line px-2.5 py-1.5">
+                    <span className="font-semibold uppercase">{item.source}</span> · {item.title}
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="mt-2 text-xs text-muted">No matching cross-surface items yet.</p>}
+          </div>
           <div className="mt-3 rounded-panel border border-line p-3" data-testid="eve-projection">
             <p className="text-sm font-semibold">EVE's computer</p>
             <p className="mt-1 text-xs text-muted">{heard.note}</p>

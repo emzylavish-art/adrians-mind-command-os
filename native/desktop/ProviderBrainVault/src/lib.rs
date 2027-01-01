@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, path::PathBuf};
 use thiserror::Error;
 
+pub mod scrub;
+use scrub::{restrict_dir_0700, restrict_file_0600, volatile_zero, ZeroizingBytes, ZeroizingKey};
+
 const SERVICE: &str = "com.adriansmindos.provider-vault";
 const MAX_PAYLOAD_BYTES: usize = 10 * 1024 * 1024;
 
@@ -48,7 +51,17 @@ impl VaultKeyProvider for OsKeyringKeyProvider {
         validate_provider(provider_id)?;
         let entry = Entry::new(SERVICE, provider_id).map_err(keyring_error)?;
         match entry.get_secret() {
-            Ok(bytes) => bytes.try_into().map_err(|_| VaultError::Credential("stored provider key is not 256 bits".into())),
+            Ok(mut bytes) => {
+                let result = if bytes.len() == 32 {
+                    let mut key = [0_u8; 32];
+                    key.copy_from_slice(&bytes);
+                    Ok(key)
+                } else {
+                    Err(VaultError::Credential("stored provider key is not 256 bits".into()))
+                };
+                volatile_zero(&mut bytes);
+                result
+            }
             Err(KeyringError::NoEntry) => Err(VaultError::KeyMissing),
             Err(error) => Err(keyring_error(error)),
         }
@@ -63,7 +76,11 @@ impl VaultKeyProvider for OsKeyringKeyProvider {
         let entry = Entry::new(SERVICE, provider_id).map_err(keyring_error)?;
         let mut key = [0_u8; 32];
         getrandom::getrandom(&mut key).map_err(|error| VaultError::Credential(error.to_string()))?;
-        entry.set_secret(&key).map_err(keyring_error)?;
+        let set_result = entry.set_secret(&key).map_err(keyring_error);
+        if let Err(error) = set_result {
+            volatile_zero(&mut key);
+            return Err(error);
+        }
         Ok(key)
     }
 
@@ -94,6 +111,7 @@ impl<K: VaultKeyProvider> ProviderVaultStore<K> {
     pub fn new(root: impl Into<PathBuf>, keys: K) -> Result<Self, VaultError> {
         let root = root.into();
         fs::create_dir_all(&root)?;
+        restrict_dir_0700(&root)?;
         Ok(Self { root, keys })
     }
 
@@ -101,8 +119,8 @@ impl<K: VaultKeyProvider> ProviderVaultStore<K> {
         validate_provider(provider_id)?;
         if plaintext.len() > MAX_PAYLOAD_BYTES { return Err(VaultError::TooLarge); }
         let target = self.path(provider_id);
-        let key = if target.exists() { self.keys.get_key(provider_id)? } else { self.keys.get_or_create_key(provider_id)? };
-        let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| VaultError::Cryptography)?;
+        let key = ZeroizingKey::new(if target.exists() { self.keys.get_key(provider_id)? } else { self.keys.get_or_create_key(provider_id)? });
+        let cipher = Aes256Gcm::new_from_slice(key.as_bytes()).map_err(|_| VaultError::Cryptography)?;
         let mut nonce_bytes = [0_u8; 12];
         getrandom::getrandom(&mut nonce_bytes).map_err(|_| VaultError::Cryptography)?;
         let aad = associated_data(provider_id);
@@ -117,8 +135,10 @@ impl<K: VaultKeyProvider> ProviderVaultStore<K> {
         };
         let bytes = serde_json::to_vec(&document)?;
         let mut temporary = tempfile::NamedTempFile::new_in(&self.root)?;
+        restrict_file_0600(temporary.path())?;
         temporary.write_all(&bytes)?;
         temporary.persist(&target).map_err(|error| VaultError::Io(error.error))?;
+        restrict_file_0600(&target)?;
         Ok(())
     }
 
@@ -135,12 +155,14 @@ impl<K: VaultKeyProvider> ProviderVaultStore<K> {
         let nonce = STANDARD_NO_PAD.decode(document.nonce).map_err(|_| VaultError::Corrupt)?;
         let ciphertext = STANDARD_NO_PAD.decode(document.ciphertext).map_err(|_| VaultError::Corrupt)?;
         if nonce.len() != 12 || ciphertext.is_empty() { return Err(VaultError::Corrupt); }
-        let key = self.keys.get_key(provider_id)?;
-        let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| VaultError::Cryptography)?;
-        let plaintext = cipher.decrypt(Nonce::from_slice(&nonce), Payload { msg: &ciphertext, aad: &associated_data(provider_id) })
-            .map_err(|_| VaultError::Corrupt)?;
+        let key = ZeroizingKey::new(self.keys.get_key(provider_id)?);
+        let cipher = Aes256Gcm::new_from_slice(key.as_bytes()).map_err(|_| VaultError::Cryptography)?;
+        let plaintext = ZeroizingBytes::new(
+            cipher.decrypt(Nonce::from_slice(&nonce), Payload { msg: &ciphertext, aad: &associated_data(provider_id) })
+                .map_err(|_| VaultError::Corrupt)?,
+        );
         if plaintext.len() > MAX_PAYLOAD_BYTES { return Err(VaultError::TooLarge); }
-        Ok(plaintext)
+        Ok(plaintext.as_slice().to_vec())
     }
 
     pub fn remove(&self, provider_id: &str) -> Result<(), VaultError> {

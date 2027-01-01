@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "task": "phase10c-visual-polish",
+  "objective": "Dock desktop guided tour card cleanly in the open bottom-right space above Nyx · Phone, make mobile guided tip opaque with zero bleed-through, and prevent Daylight active Chat/Work pill color transition flash.",
+  "constraints": "Zero edits to command-app.tsx or chat-pane.tsx; preserve architecture ceilings (191/61/93/213 and 28); keep CSS valid under postcss and lightningcss.",
+  "sourceOfTruth": "src/styles/mind-os-phase3-selective3d.css, phase3-audit screenshots",
+  "scope": "Visual polish CSS refinements in src/styles/mind-os-phase3-selective3d.css.",
+  "acceptanceCriteria": [
+    "CSS parse check and visual:css (0 errors) pass.",
+    "Desktop guided tour card sits cleanly bottom-right above Nyx · Phone without covering Create an image or Start here.",
+    "Mobile guided tip uses 98% opaque background with zero Start here bleed-through.",
+    "Daylight active Chat pill displays crisp white #ffffff text with zero transition flash from html[data-theme='light'] .shell rule."
+  ],
+  "implementation": {
+    "summary": "Updated .mind-guided-tip to opaque 98% Dark/Daylight surface, moved desktop .mind-guided-card to right: 1rem bottom: 3.75rem above Nyx · Phone, and strengthened active Daylight nav.workspace-mode-strip button white text rule with transition-property override and -webkit-text-fill-color.",
+    "files": [
+      "src/styles/mind-os-phase3-selective3d.css"
+    ]
+  },
+  "verification": [
+    "fast-gate.sh --build --staged --base + check-version-contracts.mjs (22/22).",
+    "Live Playwright screenshot verification of home_light_1440x900, home_light_390x844, home_dark_390x844, and home_guided_tour_open_1440x900."
+  ],
+  "risks": "Minor visual CSS change only; no logic or API changes."
+}

@@ -29,11 +29,18 @@ function stopAcquiredTracks(stream: MediaStream): void {
 }
 
 export function preferredDictationMime(): string {
-  if (typeof MediaRecorder === "undefined") return "audio/webm";
-  if (MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) return "audio/webm;codecs=opus";
-  if (MediaRecorder.isTypeSupported("audio/webm")) return "audio/webm";
-  if (MediaRecorder.isTypeSupported("audio/mp4")) return "audio/mp4";
-  return "audio/webm";
+  if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") return "";
+  const candidates = [
+    "audio/webm;codecs=opus",
+    "audio/webm",
+    "audio/mp4;codecs=mp4a.40.2",
+    "audio/mp4",
+    "audio/aac",
+  ];
+  for (const candidate of candidates) {
+    if (MediaRecorder.isTypeSupported(candidate)) return candidate;
+  }
+  return "";
 }
 
 export function appendDictationText(current: string, transcript: string): string {
@@ -54,6 +61,11 @@ export async function blobToBase64(blob: Blob): Promise<string> {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
   return btoa(binary);
+}
+
+/** Guards 0-byte or truncated recordings before uploading to STT. */
+export function isUsableAudioBlob(blob: Blob | null | undefined, minBytes = 32): boolean {
+  return Boolean(blob && blob.size >= minBytes);
 }
 
 /**
@@ -120,20 +132,40 @@ export async function createDictationRecorder(options?: {
 
   let stopResolve: ((value: { blob: Blob; mime: string }) => void) | null = null;
   recorder.onstop = () => {
-    const mime = recorder.mimeType || mimeType || "audio/webm";
-    const blob = new Blob(chunks, { type: mime });
+    const detected = recorder.mimeType || mimeType;
+    const blob = new Blob(chunks, detected ? { type: detected } : undefined);
+    const mime = detected || blob.type || "audio/webm";
     stopResolve?.({ blob, mime });
     stopResolve = null;
+  };
+
+  const detachLifecycleCleanup = () => {
+    if (typeof window !== "undefined") window.removeEventListener("pagehide", onLifecycleHide);
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibilityChange);
+  };
+  const onLifecycleHide = () => {
+    try {
+      if (recorder.state !== "inactive") recorder.stop();
+    } catch { /* ignore */ }
+    try { stopAcquiredTracks(stream); } catch { /* ignore */ }
+    try { void audioCtx?.close().catch(() => undefined); } catch { /* ignore */ }
+    detachLifecycleCleanup();
+  };
+  const onVisibilityChange = () => {
+    if (typeof document !== "undefined" && document.hidden) onLifecycleHide();
   };
 
   return {
     stream,
     start: async () => {
       chunks.length = 0;
+      if (typeof window !== "undefined") window.addEventListener("pagehide", onLifecycleHide);
+      if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibilityChange);
       recorder.start(250);
     },
     stop: () =>
       new Promise((resolve, reject) => {
+        detachLifecycleCleanup();
         const inactive = recorder.state === "inactive";
         if (!inactive) stopResolve = resolve;
         let failure: unknown;
@@ -144,6 +176,7 @@ export async function createDictationRecorder(options?: {
         if (inactive) resolve({ blob: new Blob([], { type: mimeType }), mime: mimeType });
       }),
     cancel: () => {
+      detachLifecycleCleanup();
       try {
         if (recorder.state !== "inactive") recorder.stop();
       } catch {

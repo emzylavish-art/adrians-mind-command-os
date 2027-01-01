@@ -23,6 +23,8 @@ import {
   writeStoredVoiceChoice,
   type XaiBuiltinVoice,
 } from "@/lib/mind/voice/voices";
+import { getBearerToken } from "@/lib/auth/client";
+import { BUILTIN_PROVIDER_VOICES, type DiscoveredVoice, type VoiceProviderId } from "@/lib/mind/voice/voice-router";
 
 const VOICES: { id: XaiBuiltinVoice; line: string }[] = [
   { id: "ara", line: "Upbeat and bright." },
@@ -66,6 +68,9 @@ type ActivationId = (typeof ACTIVATION)[number]["id"];
 function SpeakMicrophone(props: {
   push: boolean; live: boolean; muted: boolean; paused: boolean; compact?: boolean;
   selected?: boolean; selectedBusy?: boolean;
+  halted?: boolean;
+  localListening?: boolean;
+  onLocalSpeak?: () => Promise<void>;
   onSelectedSpeak?: () => Promise<void>;
   onStopSelected?: () => void;
   onMute: (muted: boolean) => void;
@@ -97,15 +102,25 @@ function SpeakMicrophone(props: {
   const active = props.live && !props.muted && !props.paused;
   const selectedReady = Boolean(props.selected && props.onSelectedSpeak);
   const selectedActive = selectedReady && Boolean(props.selectedBusy);
+  const localReady = !props.live && !selectedReady && !props.halted && Boolean(props.onLocalSpeak);
+  const localActive = localReady && Boolean(props.localListening);
   const label = props.live
     ? props.push ? "Hold to talk" : props.muted ? "Unmute microphone" : "Mute microphone"
-    : props.selectedBusy ? "Stop selected voice turn" : selectedReady ? "Start voice input" : "Microphone unavailable";
-  return <button ref={button} type="button" disabled={!props.live && !selectedReady} aria-label={label} aria-pressed={active || selectedActive}
-    className={active || selectedActive ? "speak-mic-active" : undefined} style={props.push && props.live ? { touchAction: "none" } : undefined}
+    : props.selectedBusy ? "Stop selected voice turn"
+    : selectedReady ? "Start voice input"
+    : localActive ? "Stop listening"
+    : localReady ? "Speak with microphone"
+    : "Microphone unavailable";
+  return <button ref={button} type="button" data-testid="speak-mic-button" disabled={!props.live && !selectedReady && !localReady} aria-label={label} aria-pressed={active || selectedActive || localActive}
+    className={active || selectedActive || localActive ? "speak-mic-active" : undefined} style={props.push && props.live ? { touchAction: "none" } : undefined}
     onClick={() => {
       if (props.live) { if (!props.push) onMute.current(!props.muted); return; }
-      if (props.selectedBusy) props.onStopSelected?.();
-      else void props.onSelectedSpeak?.();
+      if (selectedReady) {
+        if (props.selectedBusy) props.onStopSelected?.();
+        else void props.onSelectedSpeak?.();
+        return;
+      }
+      if (localReady) void props.onLocalSpeak?.();
     }}
     onPointerDown={event => {
       if (!props.push || !props.live || !event.isPrimary || event.button !== 0 || held.current !== null) return;
@@ -125,7 +140,7 @@ function SpeakMicrophone(props: {
     }}
     onKeyUp={event => { if (held.current === event.key) { event.preventDefault(); release(); } }}
     onBlur={release}
-  >{props.compact ? label : active || selectedReady ? <Mic /> : <MicOff />}</button>;
+  >{props.compact ? label : active || selectedReady || localReady ? <Mic /> : <MicOff />}</button>;
 }
 
 export function SpeakStage(props: {
@@ -225,6 +240,215 @@ export function SpeakStage(props: {
   haltedRef.current = Boolean(props.halted);
   const previousHalted = useRef(Boolean(props.halted));
   const cutSpeechRef = useRef<(reason: "owner" | "tab") => void>(() => undefined);
+  const [localListening, setLocalListening] = useState(false);
+  const localRecRef = useRef<{ stop?: () => void; abort?: () => void } | null>(null);
+  const [selectedVoiceProvider, setSelectedVoiceProvider] = useState<VoiceProviderId | "auto">("auto");
+  const [selectedVoiceId, setSelectedVoiceId] = useState<string>("eve");
+  const [availableVoiceProviders, setAvailableVoiceProviders] = useState<VoiceProviderId[]>(["xai", "browser"]);
+  const [discoveredVoices, setDiscoveredVoices] = useState<DiscoveredVoice[]>([
+    ...BUILTIN_PROVIDER_VOICES.xai,
+    ...BUILTIN_PROVIDER_VOICES.browser,
+  ]);
+  const [refreshingVoices, setRefreshingVoices] = useState(false);
+  const [voiceRouteNote, setVoiceRouteNote] = useState<string>("Auto failover ready (switches to any alive voice API or browser speech).");
+  const [memorySummary, setMemorySummary] = useState<string>("");
+
+  async function refreshVoices(forceLive = false) {
+    setRefreshingVoices(true);
+    const browserVoices: DiscoveredVoice[] = [];
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        for (const bv of window.speechSynthesis.getVoices().slice(0, 40)) {
+          browserVoices.push({
+            id: bv.voiceURI || bv.name,
+            name: `${bv.name} (${bv.lang})`,
+            provider: "browser",
+            lang: bv.lang,
+            dynamic: true,
+          });
+        }
+      } catch { /* ignore */ }
+    }
+    const merged: DiscoveredVoice[] = [
+      ...BUILTIN_PROVIDER_VOICES.xai,
+      ...(browserVoices.length ? browserVoices : BUILTIN_PROVIDER_VOICES.browser),
+    ];
+    let providers: VoiceProviderId[] = ["xai", "browser"];
+    let note = `Loaded ${browserVoices.length || 1} local browser voice(s). Sign in to discover API key voices.`;
+    if (props.signedIn) {
+      try {
+        const token = getBearerToken();
+        const res = await fetch("/api/mind/voice/voices", {
+          method: forceLive ? "POST" : "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: token ? { authorization: `Bearer ${token}` } : {},
+        });
+        if (res.ok) {
+          const data = await res.json() as {
+            ok?: boolean;
+            providers?: VoiceProviderId[];
+            voices?: DiscoveredVoice[];
+            failoverChain?: { tts?: string[]; stt?: string[] };
+          };
+          if (data.ok) {
+            const remoteVoices = (Array.isArray(data.voices) ? data.voices : []).filter((v) => v.provider !== "browser");
+            const combined = [...remoteVoices, ...(browserVoices.length ? browserVoices : BUILTIN_PROVIDER_VOICES.browser)];
+            merged.splice(0, merged.length, ...combined);
+            providers = Array.isArray(data.providers) && data.providers.length ? data.providers : providers;
+            const ttsChain = data.failoverChain?.tts?.join(" → ") || providers.join(" → ");
+            note = `Voice failover: ${ttsChain} (${combined.length} voices ready).`;
+          }
+        }
+      } catch {
+        note = "Remote voice refresh unavailable; browser voice fallback stays ready.";
+      }
+    }
+    setAvailableVoiceProviders(providers);
+    setDiscoveredVoices(merged);
+    setVoiceRouteNote(note);
+    setRefreshingVoices(false);
+  }
+
+  async function pullSharedMemory() {
+    if (!props.signedIn) {
+      setNotice("Sign in to pull shared memory from your other chats, files, and Build runs.");
+      return;
+    }
+    try {
+      const token = getBearerToken();
+      const res = await fetch(`/api/mind/memory-spine?limit=5&q=${encodeURIComponent(line.trim().slice(0, 120))}`, {
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: token ? { authorization: `Bearer ${token}` } : {},
+      });
+      const data = await res.json() as { ok?: boolean; counts?: { chats: number; files: number; runs: number }; promptContext?: string; error?: string };
+      if (!res.ok || !data.ok) {
+        setNotice(data.error || "Shared memory could not be loaded.");
+        return;
+      }
+      const counts = data.counts;
+      setMemorySummary(data.promptContext || "");
+      setNotice(counts ? `Shared memory linked (${counts.chats} chats · ${counts.files} files · ${counts.runs} runs).` : "Shared memory checked.");
+      if (data.promptContext && !line.trim()) {
+        setLine(`Using context:\n${data.promptContext.slice(0, 500)}\n\n`);
+      }
+    } catch {
+      setNotice("Shared memory service is temporarily unavailable.");
+    }
+  }
+
+  useEffect(() => {
+    if (props.open) void refreshVoices(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.open, props.signedIn]);
+
+  function stopLocalMic() {
+    const rec = localRecRef.current;
+    localRecRef.current = null;
+    if (rec) {
+      try { rec.abort ? rec.abort() : rec.stop?.(); } catch { /* ignore */ }
+    }
+    setLocalListening(false);
+  }
+
+  async function toggleLocalMic() {
+    if (haltedRef.current) {
+      setNotice("Emergency stop is on. Microphone was not started.");
+      return;
+    }
+    if (localRecRef.current) {
+      stopLocalMic();
+      setNotice("Stopped listening.");
+      return;
+    }
+    const win = typeof window !== "undefined" ? (window as unknown as Record<string, unknown>) : null;
+    const SpeechRecCtor = (win?.SpeechRecognition ?? win?.webkitSpeechRecognition) as (new () => {
+      lang: string;
+      interimResults: boolean;
+      continuous: boolean;
+      onresult: ((ev: { results: ArrayLike<{ 0: { transcript: string }; isFinal?: boolean }> }) => void) | null;
+      onerror: ((ev: { error?: string }) => void) | null;
+      onend: (() => void) | null;
+      start: () => void;
+      stop: () => void;
+      abort: () => void;
+    }) | undefined;
+    if (!SpeechRecCtor) {
+      // Probe getUserMedia inside tap gesture so mobile/desktop permission UI still fires honestly.
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          setNotice("Microphone access is not available in this browser.");
+          return;
+        }
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        for (const t of stream.getTracks()) { try { t.stop(); } catch { /* ignore */ } }
+        setNotice("Microphone works, but live browser speech recognition is unavailable here. Use Chrome/Safari or sign in with a voice provider.");
+      } catch (err) {
+        const name = err instanceof Error ? err.name : "";
+        setNotice(name === "NotAllowedError" ? "Microphone permission was denied. Enable it in browser settings." : "Could not access microphone on this device.");
+      }
+      return;
+    }
+    try {
+      const rec = new SpeechRecCtor();
+      rec.lang = "en-US";
+      rec.interimResults = true;
+      rec.continuous = false;
+      let latest = "";
+      rec.onresult = (ev) => {
+        const parts: string[] = [];
+        for (let i = 0; i < ev.results.length; i += 1) {
+          const item = ev.results[i];
+          if (item?.[0]?.transcript) parts.push(item[0].transcript);
+        }
+        latest = parts.join(" ").trim();
+        if (latest) {
+          setLine(latest);
+          setShowTranscript(true);
+        }
+      };
+      rec.onerror = (ev) => {
+        stopLocalMic();
+        const code = ev.error ?? "";
+        setNotice(code === "not-allowed" ? "Microphone permission was denied." : code === "no-speech" ? "No speech detected. Tap the mic to try again." : `Microphone stopped (${code || "error"}).`);
+      };
+      rec.onend = () => {
+        localRecRef.current = null;
+        setLocalListening(false);
+        const captured = latest.trim();
+        if (captured) {
+          if (props.onAsk) {
+            setNotice(`Heard: "${captured}"`);
+          } else {
+            setNotice(`Captured: "${captured}". Sign in to send it to Speak.`);
+          }
+        }
+      };
+      localRecRef.current = rec;
+      setLocalListening(true);
+      setNotice("Listening with browser microphone…");
+      rec.start();
+    } catch {
+      stopLocalMic();
+      setNotice("Could not start browser speech recognition.");
+    }
+  }
+
+  useEffect(() => {
+    const onHide = () => { if (document.hidden) stopLocalMic(); };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", stopLocalMic);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", stopLocalMic);
+      stopLocalMic();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!props.open || props.halted) stopLocalMic();
+  }, [props.open, props.halted]);
 
   function cutSpeech(reason: "owner" | "tab") {
     speechCutRef.current = true;
@@ -684,6 +908,9 @@ export function SpeakStage(props: {
     paused: Boolean(props.playbackPaused),
     selected: !props.live && Boolean(props.onSelectedSpeak) && props.signedIn && !props.freeOnly && !props.halted,
     selectedBusy: Boolean(props.selectedBusy),
+    halted: Boolean(props.halted),
+    localListening,
+    onLocalSpeak: toggleLocalMic,
     onSelectedSpeak: props.onSelectedSpeak,
     onStopSelected: props.onStopSelected,
     onMute: (muted: boolean) => { if (!muted && speechCutRef.current) return; props.onMicMute(muted); },
@@ -1002,6 +1229,75 @@ export function SpeakStage(props: {
             ) : null}
 
             <label className="speak-select-label">
+              <span>Voice provider</span>
+              <select
+                aria-label="Speak voice provider"
+                className="speak-select"
+                value={selectedVoiceProvider}
+                onChange={(event) => {
+                  const next = event.target.value as VoiceProviderId | "auto";
+                  setSelectedVoiceProvider(next);
+                  const firstForProvider = discoveredVoices.find((v) => next === "auto" || v.provider === next);
+                  if (firstForProvider) setSelectedVoiceId(firstForProvider.id);
+                }}
+                data-testid="speak-voice-provider"
+              >
+                <option value="auto">Auto failover (alive APIs)</option>
+                {availableVoiceProviders.map((prov) => (
+                  <option key={prov} value={prov}>{prov}</option>
+                ))}
+              </select>
+            </label>
+
+            <label className="speak-select-label">
+              <span>Voice</span>
+              <select
+                aria-label="Speak individual voice"
+                className="speak-select"
+                value={selectedVoiceId}
+                onChange={(event) => {
+                  const nextId = event.target.value;
+                  setSelectedVoiceId(nextId);
+                  if (VOICES.some((item) => item.id === nextId)) {
+                    chooseVoice(nextId as XaiBuiltinVoice);
+                  } else {
+                    setNotice(`Selected voice: ${discoveredVoices.find((v) => v.id === nextId)?.name || nextId}.`);
+                  }
+                }}
+                data-testid="speak-voice-select"
+              >
+                {discoveredVoices
+                  .filter((v) => selectedVoiceProvider === "auto" || v.provider === selectedVoiceProvider)
+                  .map((v) => (
+                    <option key={`${v.provider}:${v.id}`} value={v.id}>
+                      {v.provider} · {v.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="speak-pill-btn min-h-9 rounded-panel border border-line px-2.5 text-xs"
+                disabled={refreshingVoices}
+                onClick={() => void refreshVoices(true)}
+                data-testid="speak-refresh-voices"
+              >
+                {refreshingVoices ? "Refreshing…" : "Refresh voices"}
+              </button>
+              <button
+                type="button"
+                className="speak-pill-btn min-h-9 rounded-panel border border-line px-2.5 text-xs"
+                onClick={() => void pullSharedMemory()}
+                data-testid="speak-memory-spine"
+              >
+                {memorySummary ? "Memory linked" : "Shared memory"}
+              </button>
+            </div>
+            <p className="text-[11px] text-muted" role="status">{voiceRouteNote}</p>
+
+            <label className="speak-select-label">
               <span>Read-aloud speed</span>
               <select
                 aria-label="Read-aloud speed"
@@ -1031,7 +1327,13 @@ export function SpeakStage(props: {
                 onClick={(event) => { event.stopPropagation(); setAutoRead((v) => !v); }}
               />
             </div>
-            <div className="speak-toggle-row" onClick={() => void show("screen")}>
+            <div
+              className="speak-toggle-row"
+              onClick={() => {
+                if (props.halted || captureState.opening || captureState.shutdownUnconfirmed) return;
+                void show("screen");
+              }}
+            >
               <span>Screen Share</span>
               <button
                 type="button"

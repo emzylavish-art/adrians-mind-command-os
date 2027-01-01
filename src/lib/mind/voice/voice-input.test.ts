@@ -76,4 +76,17 @@ describe("voice-input H11", () => {
     const r = decodeAudioBase64(Buffer.from("hi").toString("base64"));
     assert.equal(r.ok, false);
   });
+
+  it("allows iOS Safari audio/aac MIME and preserves .aac filename", () => {
+    const ok = validateTranscribeAudioInput({
+      audioBase64: Buffer.from("0123456789abcdef0123456789abcdef").toString("base64"),
+      mime: "audio/aac",
+      filename: "voice-note",
+    });
+    assert.equal(ok.ok, true);
+    if (ok.ok) {
+      assert.equal(ok.mime, "audio/aac");
+      assert.match(ok.filename, /\.aac$/);
+    }
+  });
 });

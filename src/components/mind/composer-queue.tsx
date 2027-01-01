@@ -3,6 +3,8 @@ import { ArrowDown, ArrowUp, ListEnd, ListOrdered, X } from "lucide-react";
 import { CUE_LIMIT, CUE_TEXT_LIMIT, hasCueAttachments, type CuedMessage } from "@/lib/mind/message-cue";
 import { QueueRemovalReview } from "./queue-removal-review";
 export { queueRemovalMatches } from "./queue-removal-review";
+export { ComposerHoldToQueueButton } from "./composer-hold-to-queue-button";
+export { isQueueChordKey } from "./composer-hold-to-queue";
 import { QueueTransferPanel } from "./queue-transfer-panel";
 import type { QueueTransferBinding } from "@/lib/mind/queue-transfer";
 import { ModalOverlay } from "./modal-overlay";
@@ -31,7 +33,7 @@ export function ComposerQueue({ title, scopeToken, items, description, canQueue,
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [changeError, setChangeError] = useState<string | null>(null);
   const titleId = useId();
-  useEffect(() => { setRemovalReview(null); setChangeError(null); }, [scopeToken]);
+  useEffect(() => { setEdit(null); setRestoreError(null); setRemovalReview(null); setChangeError(null); }, [scopeToken]);
   useEffect(() => { if (removalReview && !items.some(item => item.id === removalReview)) { setRemovalReview(null); setChangeError(null); } }, [items, removalReview]);
   const editedItem = edit && items.find(item => item.id === edit.id);
   const label = `${items.filter(item => !item.claimed).length} waiting${items.some(item => item.claimed) ? ", dispatch to check" : ""}`;

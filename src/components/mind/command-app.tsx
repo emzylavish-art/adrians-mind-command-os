@@ -19,7 +19,7 @@ import { readInterface } from "@/lib/mind/interface-preferences";
 import { ArchiveSettings, StorageSettings, SharedChatLinks } from "./storage-settings";
 import { chord, submitOnKey, KEY_ACTIONS, type Action as ShortcutAction } from "@/lib/mind/interface-preferences";
 import type { SettingsPane } from "@/lib/mind/app-location";
-import { ChatPane, ChatEmptyHero, ComposerQueue, queueRemovalMatches, StagedTextActions, NotionPreviewPanel } from "./chat-pane";
+import { ChatPane, ChatEmptyHero, ComposerQueue, ComposerHoldToQueueButton, isQueueChordKey, queueRemovalMatches, StagedTextActions, NotionPreviewPanel } from "./chat-pane";
 import type { ChatReadingPositions } from "./chat-pane";
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ProviderPicker } from "./chat-controls";
 import { stamp, PRODUCT_LOGO, savedMcpPresentation, retryTargetMatches, chatTranscriptText, requestTranscriptDownload } from "./chat-presentation";
@@ -315,7 +315,7 @@ import { COMPOSER_MODES, effortForModelTier, effortModelTier, loadComposerEffort
 import { ADRIAN_MIND_IDENTITY, CONSULT_MODEL_KEY, builtinModules, customModules, loadConsultModel, planModelConsult, resolveActiveModelDisplay, saveConsultModel, type ConsultModule } from "@/lib/mind/model-consult";
 import { planRouting, readRatings, readRoutingMode, readRoutingPanel, ROUTING_MODE_LABEL, saveRating, writeRoutingMode, writeRoutingPanel, type ResponseRating, type RoutingMode } from "@/lib/mind/routing-modes";
 import { canSend } from "@/lib/mind/send-gate";
-import { cueMessage, dropCued, EMPTY_CUE, hasCueAttachments, moveCued, readCue, receiveTransferredCue, type CuedFile, type CuedMessage } from "@/lib/mind/message-cue";
+import { CUE_LIMIT, cueMessage, dropCued, EMPTY_CUE, hasCueAttachments, moveCued, readCue, receiveTransferredCue, type CuedFile, type CuedMessage } from "@/lib/mind/message-cue";
 import { saveFailureMessage } from "@/lib/mind/save-error";
 import { resetVoice } from "@/lib/mind/settings-reset";
 import { FirstSteps, HeaderContextControls } from "@/components/mind/first-steps";
@@ -7780,7 +7780,7 @@ const controlsPopoverAnchor = useCallback(() => {
               <div className="masthead flex w-full items-center gap-3">
                 <div className="flex w-full flex-wrap items-end justify-between gap-3">
                   <div className="w-full min-w-0">
-                    <ChatEmptyHero title="Adrian’s Mind OS" subtitle={`${greet}, Adrian`} />
+                    <ChatEmptyHero title="Adrian’s Mind OS" subtitle={`${greet}, Adrian`} hideBrain={Boolean(draft.trim() || staged || pendingImages.length > 0 || queuedRows.length > 0 || busy)} />
                     <ModuleSuggestions draft={draft} onPick={pickModule} />
                     {ws.chats.length > 0 ? (
                       <div className="mt-3 w-full" aria-label="Recent">
@@ -7865,6 +7865,13 @@ const controlsPopoverAnchor = useCallback(() => {
                       if (pasted.length > LONG_TEXT_PASTE_THRESHOLD && captureAndStageLongTextPaste(pasted, staged, (file) => setStaged(file), setError, setNotice)) event.preventDefault();
                     }}
                     onKeyDown={(event) => {
+                      if (isQueueChordKey(event.nativeEvent)) {
+                        event.preventDefault();
+                        if (draftOwner && !accountPending && !ws.halted && (draft.trim() || staged || pendingImages.length) && queuedRows.length < CUE_LIMIT) {
+                          addChatQueue(false);
+                        }
+                        return;
+                      }
                       if (submitOnKey(event.nativeEvent, interfaceSettings.prefs.sendKey)) {
                         event.preventDefault();
                         event.currentTarget.form?.requestSubmit();
@@ -8004,9 +8011,17 @@ const controlsPopoverAnchor = useCallback(() => {
                       onMove={(id, offset) => setQueuedDrafts(previous => moveCued(readCue(previous), id, offset))}
                       onEdit={(id, text) => setQueuedDrafts(previous => readCue(previous).map(row => row.id === id ? { ...row, text: text.trim() } : row))}
                       onRestore={restoreChatQueue} />
-                    <button type="submit" disabled={busy || ws.halted || (!draft.trim() && pendingImages.length === 0 && !staged)} className="composer-send inline-flex min-h-11 items-center gap-2 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink disabled:opacity-50">
+                    <ComposerHoldToQueueButton
+                      type="submit"
+                      canHoldQueue={Boolean(!busy && draftOwner && !accountPending && !ws.halted && (draft.trim() || staged || pendingImages.length) && queuedRows.length < CUE_LIMIT)}
+                      onHoldQueue={() => addChatQueue(false)}
+                      holdLabel="Queued"
+                      disabled={busy || ws.halted || (!draft.trim() && pendingImages.length === 0 && !staged)}
+                      title={!busy && draftOwner && !accountPending && !ws.halted && (draft.trim() || staged || pendingImages.length) && queuedRows.length < CUE_LIMIT ? "Send now, or hold to queue (Alt+Enter)" : undefined}
+                      className="composer-send inline-flex min-h-11 items-center gap-2 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink disabled:opacity-50"
+                    >
                       <Send size={20} strokeWidth={1.75} aria-hidden="true" /> {busy ? "Sending" : "Send"}
-                    </button>
+                    </ComposerHoldToQueueButton>
                     <button type="button" className="composer-mic-dictate inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-3 text-sm" data-testid="composer-mic-dictate" aria-label="Dictate into message field" title="Mic types into the field. It does not open Speak." onClick={onDictationMic}>
                       <Mic className="size-4" aria-hidden="true" /> Mic
                     </button>

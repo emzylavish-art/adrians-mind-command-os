@@ -1,0 +1,1537 @@
+/* Phase 3 — Selective 3D Brain, Gold Accents, Near-Invisible Chat Containers,
+ * Silent Edge Module Router & Non-Developer Guided Onboarding (Dark + Daylight).
+ * Never prefix Mind OS selectors with #root (div#mind-workspace is a direct child of body).
+ */
+
+:root,
+html[data-theme="dark"],
+html[data-adrian-theme="obsidian"] {
+  --mind-gold: #f5c96a;
+  --mind-gold-deep: #d4a017;
+  --mind-gold-glow: rgba(245, 201, 106, 0.34);
+  --mind-turn-user-bg: rgba(255, 255, 255, 0.025);
+  --mind-turn-user-border: rgba(255, 255, 255, 0.055);
+  --mind-edge-bg: rgba(14, 18, 30, 0.98);
+  --mind-edge-border: rgba(255, 255, 255, 0.16);
+  --mind-edge-text: #f8fafc;
+  --mind-edge-muted: #cbd5e1;
+}
+
+html[data-theme="light"],
+html[data-adrian-theme="daylight"] {
+  --mind-gold: #a16207;
+  --mind-gold-deep: #854d0e;
+  --mind-gold-glow: rgba(161, 98, 7, 0.22);
+  --mind-turn-user-bg: rgba(15, 23, 42, 0.03);
+  --mind-turn-user-border: rgba(15, 23, 42, 0.07);
+  --mind-edge-bg: rgba(255, 255, 255, 0.99);
+  --mind-edge-border: rgba(15, 23, 42, 0.18);
+  --mind-edge-text: #0f172a;
+  --mind-edge-muted: #334155;
+}
+
+/* --- Selective 3D Empty-State Brain Stage (interactive, gold-accented) --- */
+html #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero,
+html #mind-workspace .chat-locked-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.375rem;
+}
+
+html:not([data-p3-a]):not([data-p3-b]):not([data-p3-c]):not([data-p3-d]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__brain.chat-locked-hero__brain--3d,
+html #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__brain.chat-locked-hero__brain--3d,
+html #mind-workspace .chat-locked-hero__brain.chat-locked-hero__brain--3d {
+  position: relative !important;
+  top: auto !important;
+  left: auto !important;
+  transform: none !important;
+  width: min(260px, 72vw) !important;
+  height: 152px !important;
+  aspect-ratio: auto !important;
+  margin: 0 auto 0.25rem !important;
+  z-index: 3 !important;
+  pointer-events: auto !important;
+  display: grid;
+  place-items: center;
+}
+
+@media (max-width: 767px) {
+  html:not([data-p3-a]):not([data-p3-b]):not([data-p3-c]):not([data-p3-d]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__brain.chat-locked-hero__brain--3d,
+  html #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__brain.chat-locked-hero__brain--3d,
+  html #mind-workspace .chat-locked-hero__brain.chat-locked-hero__brain--3d {
+    width: min(220px, 68vw) !important;
+    height: 124px !important;
+  }
+}
+
+.mind-brain-3d-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  background: radial-gradient(ellipse 46% 42% at 50% 48%, rgba(245, 201, 106, 0.22) 0%, rgba(245, 158, 11, 0.07) 44%, transparent 72%);
+  outline: none;
+}
+
+html[data-theme="light"] .mind-brain-3d-stage,
+html[data-adrian-theme="daylight"] .mind-brain-3d-stage {
+  background: radial-gradient(ellipse 46% 42% at 50% 48%, rgba(217, 119, 6, 0.14) 0%, transparent 70%);
+}
+
+.mind-brain-3d-stage:active,
+.mind-brain-3d-stage[data-dragging="true"] {
+  cursor: grabbing;
+}
+
+.mind-brain-3d-stage:focus-visible {
+  outline: 2px solid var(--mind-gold);
+  outline-offset: 4px;
+}
+
+.mind-brain-3d-placeholder {
+  opacity: 0.55;
+}
+
+.mind-brain-3d-fallback {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  transition: transform 80ms linear;
+}
+
+.mind-brain-3d-fallback-svg {
+  width: 100%;
+  max-width: 210px;
+  height: auto;
+  filter: drop-shadow(0 0 14px var(--mind-gold-glow));
+}
+
+/* Subtle gold specular rim exclusively on the hero 3D crystal tile */
+html #mind-workspace .chat-locked-hero__tile {
+  border-color: color-mix(in srgb, var(--mind-gold) 36%, transparent) !important;
+}
+
+/* --- Near-Invisible Right/Left Chat Containers (Dark + Daylight) --- */
+html #mind-workspace #chat-thread .chat-reading-column {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+html #mind-workspace #chat-thread .chat-reading-column > article.turn.turn-user {
+  align-self: flex-end !important;
+  margin-inline-start: auto !important;
+  margin-inline-end: 0 !important;
+  width: fit-content !important;
+  max-width: min(76%, 44rem) !important;
+  padding: 0.55rem 0.9rem !important;
+  border-radius: 14px 14px 4px 14px !important;
+  background: var(--mind-turn-user-bg) !important;
+  border: 1px solid var(--mind-turn-user-border) !important;
+  box-shadow: none !important;
+  color: var(--mind-text-primary, #f8fafc) !important;
+}
+
+@media (max-width: 767px) {
+  html #mind-workspace #chat-thread .chat-reading-column > article.turn.turn-user {
+    max-width: 88% !important;
+  }
+}
+
+html[data-theme="light"] #mind-workspace #chat-thread .chat-reading-column > article.turn.turn-user,
+html[data-adrian-theme="daylight"] #mind-workspace #chat-thread .chat-reading-column > article.turn.turn-user {
+  background: rgba(15, 23, 42, 0.03) !important;
+  border: 1px solid rgba(15, 23, 42, 0.07) !important;
+  box-shadow: none !important;
+  color: #0f172a !important;
+}
+
+html #mind-workspace #chat-thread .chat-reading-column > article.turn.turn-assistant {
+  align-self: flex-start !important;
+  margin-inline-start: 0 !important;
+  margin-inline-end: auto !important;
+  max-width: min(90%, 50rem) !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+/* Quiet whisper styling on in-thread route bar */
+html #mind-workspace #chat-thread .chat-route-indicator {
+  background: transparent;
+  border-color: transparent;
+  opacity: 0.78;
+  padding-block: 0.25rem;
+}
+
+/* --- Silent Edge Module Router (bottom-right, collapsed whisper pill) --- */
+.mind-silent-router {
+  position: fixed;
+  right: max(0.75rem, env(safe-area-inset-right, 0px));
+  bottom: max(0.65rem, env(safe-area-inset-bottom, 0px));
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.5rem;
+  pointer-events: none;
+}
+
+.mind-silent-router > * {
+  pointer-events: auto;
+}
+
+.mind-silent-router__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--mind-edge-border);
+  background: var(--mind-edge-bg);
+  color: var(--mind-edge-text);
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1;
+  backdrop-filter: blur(14px) saturate(135%);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+  opacity: 0.88;
+  cursor: pointer;
+  transition: opacity 150ms ease, border-color 150ms ease;
+}
+
+.mind-silent-router__pill:hover,
+.mind-silent-router__pill:focus-visible,
+.mind-silent-router__pill[aria-expanded="true"] {
+  opacity: 1;
+  border-color: var(--mind-gold);
+}
+
+.mind-silent-router__pill:focus-visible {
+  outline: 2px solid var(--mind-gold);
+  outline-offset: 2px;
+}
+
+@media (max-width: 767px) {
+  .mind-silent-router__pill {
+    height: 44px;
+    min-height: 44px;
+    padding: 0 0.85rem;
+    font-size: 0.78rem;
+  }
+}
+
+.mind-silent-router__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--mind-gold);
+  flex: 0 0 7px;
+}
+
+.mind-silent-router__dot--ready {
+  background: #22c55e;
+}
+
+.mind-silent-router__dot--degraded {
+  background: #f59e0b;
+}
+
+.mind-silent-router__panel {
+  width: min(320px, calc(100vw - 1.5rem));
+  max-height: min(84dvh, 38rem);
+  overflow-y: auto;
+  border-radius: 14px;
+  border: 1px solid var(--mind-edge-border);
+  background: var(--mind-edge-bg);
+  color: var(--mind-edge-text);
+  padding: 0.72rem 0.85rem;
+  backdrop-filter: blur(20px) saturate(145%);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.36);
+}
+
+.mind-silent-router__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--mind-edge-border);
+}
+
+.mind-silent-router__title {
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.mind-silent-router__close {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--mind-edge-text);
+  cursor: pointer;
+}
+
+.mind-silent-router__close:hover,
+.mind-silent-router__close:focus-visible {
+  border-color: var(--mind-edge-border);
+}
+
+.mind-silent-router__section {
+  padding: 0.65rem 0;
+  border-bottom: 1px solid var(--mind-edge-border);
+}
+
+.mind-silent-router__label {
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mind-edge-muted);
+  margin: 0 0 0.25rem;
+}
+
+.mind-silent-router__value {
+  font-size: 0.82rem;
+  font-weight: 600;
+  margin: 0;
+  color: var(--mind-edge-text);
+}
+
+.mind-silent-router__hint {
+  font-size: 0.74rem;
+  line-height: 1.4;
+  color: var(--mind-edge-muted);
+  margin: 0.25rem 0 0;
+}
+
+.mind-silent-router__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.55rem;
+}
+
+.mind-silent-router__action,
+.mind-silent-router__help {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 34px;
+  padding: 0 0.65rem;
+  border-radius: 8px;
+  border: 1px solid var(--mind-edge-border);
+  background: transparent;
+  color: var(--mind-edge-text);
+  font-size: 0.75rem;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.mind-silent-router__action:hover,
+.mind-silent-router__help:hover {
+  border-color: var(--mind-gold);
+}
+
+.mind-silent-router__footer {
+  padding-top: 0.6rem;
+}
+
+.mind-silent-router__help {
+  width: 100%;
+  justify-content: center;
+}
+
+/* --- Non-Developer Guided Onboarding (bottom-left, non-blocking) --- */
+.mind-guided-tip,
+.mind-guided-card {
+  position: fixed;
+  left: calc(var(--adrian-sidebar-width, 236px) + 1rem);
+  bottom: max(5.5rem, env(safe-area-inset-bottom, 0px));
+  z-index: 44;
+  max-width: min(330px, calc(100vw - 8.5rem));
+  border-radius: 14px;
+  border: 1px solid var(--mind-edge-border);
+  background: var(--mind-edge-bg);
+  color: var(--mind-edge-text);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.32);
+}
+
+@media (max-width: 767px) {
+  .mind-guided-card {
+    left: max(0.75rem, env(safe-area-inset-left, 0px));
+    right: max(0.75rem, env(safe-area-inset-right, 0px));
+    max-width: none;
+    bottom: calc(max(0.65rem, env(safe-area-inset-bottom, 0px)) + 52px);
+  }
+}
+
+.mind-guided-tip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.7rem 0.85rem;
+}
+
+.mind-guided-tip__text {
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: var(--mind-edge-text);
+}
+
+.mind-guided-tip__actions,
+.mind-guided-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+@media (max-width: 767px) {
+  .mind-guided-tip {
+    left: max(0.6rem, env(safe-area-inset-left, 0px));
+    right: max(0.6rem, env(safe-area-inset-right, 0px));
+    top: auto;
+    bottom: calc(max(0.5rem, env(safe-area-inset-bottom, 0px)) + 48px);
+    max-width: none;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.42rem 0.62rem;
+    gap: 0.45rem;
+    background: rgba(15, 18, 28, 0.98);
+    border-color: rgba(148, 163, 184, 0.28);
+  }
+
+  :is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-guided-tip {
+    background: rgba(255, 255, 255, 0.98);
+    border-color: rgba(15, 23, 42, 0.16);
+  }
+
+  .mind-guided-tip__text {
+    font-size: 0.68rem;
+    line-height: 1.25;
+  }
+
+  .mind-guided-tip__actions {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
+}
+
+.mind-guided-card {
+  padding: 0.85rem;
+  background: rgba(15, 18, 28, 0.98);
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-guided-card {
+  background: rgba(255, 255, 255, 0.98);
+}
+
+@media (min-width: 768px) {
+  .mind-guided-card,
+  .mind-guided-tip {
+    left: auto;
+    right: 1rem;
+    bottom: 3.75rem;
+    width: min(320px, calc(100vw - 2rem));
+    max-width: 320px;
+  }
+}
+
+.mind-guided-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.mind-guided-card__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--mind-edge-muted);
+}
+
+.mind-guided-card__close {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--mind-edge-text);
+  cursor: pointer;
+}
+
+.mind-guided-card__title {
+  margin: 0.4rem 0 0.25rem;
+  font-size: 0.9rem;
+  font-weight: 650;
+  color: var(--mind-edge-text);
+}
+
+.mind-guided-card__body {
+  margin: 0 0 0.65rem;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--mind-edge-muted);
+}
+
+.mind-guided-btn {
+  min-height: 34px;
+  padding: 0 0.7rem;
+  border-radius: 8px;
+  border: 1px solid var(--mind-edge-border);
+  background: transparent;
+  color: var(--mind-edge-text);
+  font-size: 0.76rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.mind-guided-btn--primary {
+  background: #6d28d9;
+  border-color: #7c3aed;
+  color: #ffffff;
+}
+
+@media (max-width: 767px) {
+  .mind-silent-router__close,
+  .mind-silent-router__action,
+  .mind-silent-router__help,
+  .mind-guided-card__close,
+  .mind-guided-btn {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+/* Reduced-motion safety */
+@media (prefers-reduced-motion: reduce) {
+  .mind-brain-3d-fallback,
+  .mind-silent-router__pill {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+html[data-motion="reduced"] .mind-brain-3d-fallback,
+html[data-motion="reduced"] .mind-silent-router__pill,
+html[data-adrian-motion="reduce"] .mind-brain-3d-fallback,
+html[data-adrian-motion="reduce"] .mind-silent-router__pill {
+  transition: none !important;
+  animation: none !important;
+}
+
+/* The locked-home progress strip has a fixed 100px height; the tour entry lives in the
+   bottom guided tip there, so the extra button must not squeeze the step copy. */
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .home-guide.home-guide--strip [data-testid="first-steps-show-me"] {
+  display: none !important;
+}
+
+/* The hero sits inside `.masthead`, whose legacy rule hides every canvas. The selective-3D
+   brain and rotatable 3D logo are intentional canvases, so re-enable both. */
+html .masthead .mind-brain-3d-stage canvas,
+html #mind-workspace .masthead .mind-brain-3d-stage > canvas,
+html .masthead .mind-logo-3d-stage canvas,
+html #mind-workspace .masthead .mind-logo-3d-stage > canvas {
+  display: block !important;
+}
+
+/* ==========================================================================
+   Phase 7 — Pixel-Perfect Selective 3D Depth, Rotatable Gold Logo,
+   Grounded Multi-Layer Cast Shadows & Complete Daylight Polarity Overhaul
+   ========================================================================== */
+
+/* Frameless floating 3D metallic-gold Mind OS `A` logo (photo-2.jpg) */
+html:not([data-p7-a]):not([data-p7-b]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__tile.chat-locked-hero__tile--3d,
+html #mind-workspace .chat-locked-hero__tile.chat-locked-hero__tile--3d {
+  position: relative !important;
+  width: 78px !important;
+  height: 78px !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  overflow: visible !important;
+  pointer-events: auto !important;
+  display: grid !important;
+  place-items: center !important;
+}
+
+@media (max-width: 767px) {
+  html:not([data-p7-a]):not([data-p7-b]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__tile.chat-locked-hero__tile--3d,
+  html #mind-workspace .chat-locked-hero__tile.chat-locked-hero__tile--3d {
+    width: 62px !important;
+    height: 62px !important;
+  }
+}
+
+.mind-logo-3d-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  outline: none;
+}
+
+.mind-logo-3d-stage:active,
+.mind-logo-3d-stage[data-dragging="true"] {
+  cursor: grabbing;
+}
+
+.mind-logo-3d-stage:focus-visible {
+  outline: 2px solid var(--mind-gold);
+  outline-offset: 4px;
+  border-radius: 14px;
+}
+
+/* Thickened grounded floor contact shadow directly beneath the 3D A emblem */
+.mind-logo-3d-stage::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -4px;
+  width: 58%;
+  height: 12px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.72) 0%, rgba(245, 198, 94, 0.16) 52%, transparent 78%);
+  filter: blur(5px);
+  pointer-events: none;
+  z-index: -1;
+}
+
+html[data-theme="light"] .mind-logo-3d-stage::after,
+html[data-adrian-theme="daylight"] .mind-logo-3d-stage::after {
+  background: radial-gradient(ellipse at center, rgba(15, 23, 42, 0.34) 0%, rgba(180, 83, 9, 0.18) 54%, transparent 80%);
+}
+
+.mind-logo-3d-fallback {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  filter: drop-shadow(0 10px 14px rgba(0, 0, 0, 0.45));
+}
+
+/* Bigger luminous crystal-glass gold brain stage with warm floor shadow (photo-1.png) */
+html:not([data-p3-a]):not([data-p3-b]):not([data-p3-c]):not([data-p3-d]):not([data-p7-a]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__brain.chat-locked-hero__brain--3d {
+  width: min(312px, 78vw) !important;
+  height: 174px !important;
+}
+
+@media (max-width: 767px) {
+  html:not([data-p3-a]):not([data-p3-b]):not([data-p3-c]):not([data-p3-d]):not([data-p7-a]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__brain.chat-locked-hero__brain--3d {
+    width: min(250px, 74vw) !important;
+    height: 142px !important;
+  }
+}
+
+.mind-brain-3d-stage::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  width: 62%;
+  height: 22px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: radial-gradient(ellipse at center, rgba(251, 191, 36, 0.34) 0%, rgba(0, 0, 0, 0.58) 58%, transparent 82%);
+  filter: blur(10px);
+  pointer-events: none;
+  z-index: -1;
+}
+
+html[data-theme="light"] .mind-brain-3d-stage::after,
+html[data-adrian-theme="daylight"] .mind-brain-3d-stage::after {
+  background: radial-gradient(ellipse at center, rgba(217, 119, 6, 0.24) 0%, rgba(15, 23, 42, 0.22) 55%, transparent 82%);
+}
+
+/* Remove square legacy amber halo box behind the brain on Dark & Daylight */
+html:not([data-p7-a]):not([data-p7-b]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero {
+  background: transparent !important;
+}
+
+html:not([data-p7-a]):not([data-p7-b]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-glow {
+  border-radius: 999px !important;
+  background: radial-gradient(ellipse 48% 42% at 50% 42%, rgba(245, 198, 94, 0.12), rgba(124, 58, 237, 0.05) 44%, transparent 72%) !important;
+  filter: blur(28px) !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-a]):not([data-p7-b]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-glow {
+  background: radial-gradient(ellipse 48% 42% at 50% 42%, rgba(217, 119, 6, 0.10), transparent 70%) !important;
+}
+
+/* Grounded multi-layer elevation shadows so every surface visibly sits ON the canvas */
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 4px 10px rgba(0, 0, 0, 0.38),
+    0 18px 42px rgba(0, 0, 0, 0.52) !important;
+}
+
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters > button {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.10),
+    0 3px 8px rgba(0, 0, 0, 0.34),
+    0 12px 26px rgba(0, 0, 0, 0.44) !important;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters > button:hover {
+  transform: translateY(-2px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 8px 16px rgba(0, 0, 0, 0.40),
+    0 20px 38px rgba(0, 0, 0, 0.55) !important;
+}
+
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .home-guide.home-guide--strip {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 4px 12px rgba(0, 0, 0, 0.36),
+    0 16px 32px rgba(0, 0, 0, 0.46) !important;
+}
+
+.mind-silent-router__trigger,
+.mind-silent-router__panel,
+.mind-guided-tip,
+.mind-guided-card {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 4px 10px rgba(0, 0, 0, 0.32),
+    0 18px 40px rgba(0, 0, 0, 0.44);
+}
+
+/* Desktop composer width + compact row-1 pills so Send never wraps onto row 2 (beats visual-system.css:4637-4715) */
+@media (min-width: 768px) {
+  html:not([data-p7-x]):not([data-p7-y]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock,
+  html:not([data-p7-x]):not([data-p7-y]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters,
+  html:not([data-p7-x]):not([data-p7-y]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters.gpt-starters.gpt-starters[data-testid="start-shelf"],
+  html:not([data-p7-x]):not([data-p7-y]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .home-guide.home-guide--strip {
+    width: min(648px, 100%) !important;
+    max-width: min(648px, 100%) !important;
+  }
+
+  html:not([data-p7-x]):not([data-p7-y]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock {
+    gap: 5px !important;
+  }
+
+  html:not([data-p7-x]):not([data-p7-y]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock :is([data-testid="browser-activity"] button, [data-testid="browser-activity"] summary, .composer-modes button, .composer-more > summary, .composer-queue button) {
+    padding: 0 7px !important;
+    font-size: 11px !important;
+    font-weight: 500 !important;
+    white-space: nowrap !important;
+  }
+
+  html:not([data-p7-x]):not([data-p7-y]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock .composer-send {
+    flex-shrink: 0 !important;
+  }
+}
+
+/* Clean mobile composer ergonomics (Send on right beside textarea) & zero tip overlap on 390x844 */
+@media (max-width: 767px) {
+  html:not([data-p7-x]):not([data-p7-y]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__brain {
+    width: 164px !important;
+    height: 126px !important;
+    margin-bottom: 0 !important;
+  }
+
+  html:not([data-p7-x]):not([data-p7-y]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__tile {
+    width: 38px !important;
+    height: 38px !important;
+  }
+
+  html:not([data-p7-x]):not([data-p7-y]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__greeting {
+    font-size: 20px !important;
+    line-height: 1.15 !important;
+  }
+
+  html:not([data-p7-x]):not([data-p7-y]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock {
+    padding: 7px 9px !important;
+    gap: 5px !important;
+  }
+
+  html:not([data-p7-x]):not([data-p7-y]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock textarea {
+    order: 10 !important;
+    flex: 1 1 calc(100% - 54px) !important;
+    min-width: 0 !important;
+    width: auto !important;
+  }
+
+  html:not([data-p7-x]):not([data-p7-y]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock .composer-send {
+    order: 11 !important;
+    flex: 0 0 44px !important;
+    margin-left: auto !important;
+  }
+
+  html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .home-guide.home-guide--strip {
+    margin-top: 6px !important;
+    padding: 6px 9px !important;
+  }
+
+  html #mind-workspace:has(#command-home .chat-locked-hero) #command-home {
+    padding-bottom: calc(128px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  .mind-guided-tip {
+    bottom: calc(max(0.55rem, env(safe-area-inset-bottom, 0px)) + 48px) !important;
+    z-index: 46 !important;
+  }
+}
+
+/* Complete Daylight Polarity Overhaul (beats visual-system.css specificity cleanly) */
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) aside.gpt-rail,
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace aside.gpt-rail,
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace aside.gpt-rail :is(.gpt-rail-head, nav, .gpt-rail-foot) {
+  background: rgba(248, 250, 252, 0.98) !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.10) !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace aside.gpt-rail {
+  border-right: 1px solid rgba(15, 23, 42, 0.10) !important;
+  box-shadow: 4px 0 24px rgba(15, 23, 42, 0.08) !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace .gpt-rail :is(a, button, span, p) {
+  color: #0f172a !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace .gpt-rail :is(h2, h3, .meta-label, [class*="section"], [class*="label"]) {
+  color: #475569 !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace .gpt-rail svg {
+  color: #334155 !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace .gpt-rail .gpt-chat-pill {
+  background: #6d28d9 !important;
+  color: #ffffff !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace .gpt-rail .gpt-chat-pill :is(span, svg) {
+  color: #ffffff !important;
+}
+
+/* Daylight .topbar (beats visual-system.css:3291) */
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) .topbar,
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace .topbar {
+  background: rgba(255, 255, 255, 0.96) !important;
+  color: #0f172a !important;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.10) !important;
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.06) !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) .topbar :is(a, button, summary, span),
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace .topbar :is(a, button, summary, span) {
+  color: #0f172a !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) .topbar svg,
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace .topbar svg {
+  color: #334155 !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) .topbar .os-contexts-trigger,
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) .topbar > button[aria-label="Speak"],
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) .topbar > button[data-testid="alerts-toggle"],
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) .topbar > button[aria-label^="Account menu"],
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) .topbar .command-search,
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace .topbar .os-contexts-trigger,
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace .topbar > button[aria-label="Speak"],
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace .topbar > button[data-testid="alerts-toggle"],
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace .topbar > button[aria-label^="Account menu"] {
+  background: #f1f5f9 !important;
+  border: 1px solid rgba(15, 23, 42, 0.14) !important;
+  color: #0f172a !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace .topbar .command-search input {
+  background: #ffffff !important;
+  border: 1px solid rgba(15, 23, 42, 0.14) !important;
+  color: #0f172a !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace .topbar .command-search input::placeholder {
+  color: #64748b !important;
+}
+
+/* Daylight Chat | Work mode strip */
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace nav.workspace-mode-strip > div {
+  background: rgba(255, 255, 255, 0.96) !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08) !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace nav.workspace-mode-strip button:not([aria-pressed="true"]):not([aria-current="page"]):not(.bg-accent) {
+  color: #0f172a !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace nav.workspace-mode-strip button:is([aria-pressed="true"], [aria-current="page"], .bg-accent) {
+  background: #6d28d9 !important;
+  color: #ffffff !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock {
+  background: rgba(255, 255, 255, 0.97) !important;
+  border: 1px solid rgba(15, 23, 42, 0.13) !important;
+  color: #0f172a !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 3px 8px rgba(15, 23, 42, 0.07),
+    0 18px 40px rgba(15, 23, 42, 0.12) !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock textarea {
+  color: #0f172a !important;
+  background: transparent !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock textarea::placeholder {
+  color: #64748b !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock :is([data-testid="browser-activity"] button, [data-testid="browser-activity"] summary, .composer-modes button, .composer-more > summary, .composer-queue button) {
+  background: rgba(241, 245, 249, 0.95) !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+  color: #0f172a !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock .composer-modes button:is([aria-pressed="true"], [data-active="true"], .active, .tile-active, .bg-accent) {
+  background: #6d28d9 !important;
+  border-color: #6d28d9 !important;
+  color: #ffffff !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock :is(.gpt-voice, .composer-mic-dictate) {
+  color: #334155 !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters > button {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(241, 245, 249, 0.96)) !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+  color: #0f172a !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 2px 6px rgba(15, 23, 42, 0.06),
+    0 12px 26px rgba(15, 23, 42, 0.10) !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters > button svg {
+  color: #334155 !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters > button:nth-child(1) {
+  border-color: rgba(124, 58, 237, 0.45) !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .home-guide.home-guide--strip {
+  background: rgba(255, 255, 255, 0.96) !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+  color: #0f172a !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 2px 6px rgba(15, 23, 42, 0.06),
+    0 12px 26px rgba(15, 23, 42, 0.10) !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .home-guide.home-guide--strip :is(.home-guide__step-label, .home-guide__title, .home-guide__body, .home-guide__action-ghost) {
+  color: #0f172a !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) .home-guide__action-primary {
+  background: #ede9fe !important;
+  border-color: rgba(109, 40, 217, 0.35) !important;
+  color: #4c1d95 !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace .chat-locked-hero__greeting {
+  color: #0f172a !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace .chat-locked-hero__subtitle {
+  color: #475569 !important;
+}
+
+/* ==========================================================================
+   Phase 8 — Active Chat Thread Finish (camera-photo-1.jpg), Mobile Daylight
+   Mode Pill, Intelligence Workbench Polish & Dashboard Hierarchy
+   ========================================================================== */
+
+/* 8A. Ensure active Chat | Work pill text is crisp white on purple at ALL widths in Daylight */
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p8-a]):not([data-p8-b]) #mind-workspace nav.workspace-mode-strip button:is([aria-pressed="true"], [aria-current="page"], .bg-accent),
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p8-a]):not([data-p8-b]) #mind-workspace nav.workspace-mode-strip button:is([aria-pressed="true"], [aria-current="page"], .bg-accent) span {
+  background: #6d28d9 !important;
+  color: #ffffff !important;
+}
+
+/* 8A. Remove harsh full-width horizontal divider bars inside active #chat-thread */
+html:not([data-p8-a]):not([data-p8-b]) #mind-workspace #chat-thread :is(.transcript-pane, form.thread-composer, .next-guesses, .chat-thread-search) {
+  border-top: 0 !important;
+  border-bottom: 0 !important;
+}
+
+/* 8A. Compact whisper-quiet Execution status pill */
+html:not([data-p8-a]):not([data-p8-b]) #mind-workspace #chat-thread .chat-route-indicator {
+  width: fit-content !important;
+  max-width: calc(100% - 24px) !important;
+  margin: 8px auto 2px !important;
+  padding: 4px 12px !important;
+  border-radius: 999px !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  border: 1px solid rgba(148, 163, 184, 0.14) !important;
+  font-size: 11px !important;
+  line-height: 1.25 !important;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p8-a]):not([data-p8-b]) #mind-workspace #chat-thread .chat-route-indicator {
+  background: rgba(15, 23, 42, 0.04) !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+  color: #334155 !important;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+}
+
+/* 8A. Quiet relocated Find-in-conversation trigger & glass popover body */
+html #mind-workspace #chat-thread .chat-thread-search {
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  margin: 2px 16px 0 auto;
+  padding: 0;
+  border: 0 !important;
+  background: transparent;
+}
+
+html #mind-workspace #chat-thread .chat-thread-search[open] {
+  width: min(440px, calc(100% - 24px));
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(148, 163, 184, 0.18) !important;
+  background: rgba(14, 20, 34, 0.92);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace #chat-thread .chat-thread-search[open] {
+  background: rgba(255, 255, 255, 0.96);
+  border-color: rgba(15, 23, 42, 0.14) !important;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12);
+}
+
+html #mind-workspace #chat-thread .chat-thread-search__trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: rgba(203, 213, 225, 0.78);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  list-style: none;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace #chat-thread .chat-thread-search__trigger {
+  color: #334155;
+  background: rgba(15, 23, 42, 0.04);
+  border-color: rgba(15, 23, 42, 0.14);
+}
+
+/* 8A. Near-invisible right user bubble + sleek compact ghost reply actions */
+html:not([data-p8-a]):not([data-p8-b]) #mind-workspace #chat-thread .chat-reading-column > article.turn.turn-user {
+  background: rgba(255, 255, 255, 0.035) !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  box-shadow: none !important;
+  border-radius: 16px 16px 4px 16px !important;
+  padding: 10px 14px !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p8-a]):not([data-p8-b]) #mind-workspace #chat-thread .chat-reading-column > article.turn.turn-user {
+  background: rgba(15, 23, 42, 0.04) !important;
+  border: 1px solid rgba(15, 23, 42, 0.09) !important;
+  color: #0f172a !important;
+}
+
+html #mind-workspace #chat-thread .turn-actions button {
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  opacity: 0.72;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 999px;
+  transition: opacity 140ms ease, background-color 140ms ease, border-color 140ms ease;
+}
+
+html #mind-workspace #chat-thread .turn-actions button:is(:hover, :focus-visible) {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.08) !important;
+  border-color: rgba(148, 163, 184, 0.22) !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace #chat-thread .turn-actions button:is(:hover, :focus-visible) {
+  background: rgba(15, 23, 42, 0.06) !important;
+  border-color: rgba(15, 23, 42, 0.16) !important;
+}
+
+@media (max-width: 767px) {
+  html #mind-workspace #chat-thread .turn-actions button,
+  html #mind-workspace #chat-thread .chat-thread-search__trigger {
+    min-height: 44px;
+  }
+}
+
+/* 8A. Grounded centered active-thread composer */
+html:not([data-p8-a]):not([data-p8-b]) #mind-workspace #chat-thread form.thread-composer {
+  max-width: min(760px, calc(100% - 24px)) !important;
+  margin: 0 auto 12px !important;
+  padding: 10px 12px !important;
+  border-radius: 16px !important;
+  border: 1px solid rgba(148, 163, 184, 0.18) !important;
+  background: rgba(16, 23, 38, 0.88) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 6px 18px rgba(0, 0, 0, 0.36),
+    0 18px 40px rgba(0, 0, 0, 0.45) !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p8-a]):not([data-p8-b]) #mind-workspace #chat-thread form.thread-composer {
+  background: rgba(255, 255, 255, 0.96) !important;
+  border: 1px solid rgba(15, 23, 42, 0.14) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 4px 12px rgba(15, 23, 42, 0.07),
+    0 18px 36px rgba(15, 23, 42, 0.12) !important;
+}
+
+/* 8D. Intelligence Workbench (EVE / Emma · Nuance AI) grounded finish */
+[data-testid="eve-workbench"] section,
+[data-testid="eve-workbench"] header.page-hero {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 4px 12px rgba(0, 0, 0, 0.24),
+    0 14px 30px rgba(0, 0, 0, 0.32);
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) [data-testid="eve-workbench"] :is(section, header.page-hero) {
+  background: rgba(255, 255, 255, 0.96);
+  color: #0f172a;
+  border-color: rgba(15, 23, 42, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 3px 10px rgba(15, 23, 42, 0.06),
+    0 14px 28px rgba(15, 23, 42, 0.09);
+}
+
+/* 8E. Dashboard hierarchy polish (Evolved-Route Protection — zero deletions) */
+@media (min-width: 1024px) {
+  .nexus-root {
+    gap: 10px;
+  }
+
+  .nexus-root :is(.nexus-metric-card, .nexus-panel, [class*="nexus-card"]) {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.07),
+      0 4px 12px rgba(0, 0, 0, 0.28),
+      0 14px 32px rgba(0, 0, 0, 0.36);
+  }
+}
+
+@media (max-width: 767px) {
+  .nexus-root :is(.nexus-toolbar, .nexus-actions, .dash3d-mobile-nav, nav[aria-label="Dashboard sections"]) {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+    gap: 6px !important;
+    padding-bottom: 4px;
+    max-width: 100%;
+  }
+
+  .nexus-root :is(.nexus-toolbar, .nexus-actions, .dash3d-mobile-nav, nav[aria-label="Dashboard sections"]) > :is(button, a) {
+    flex: 0 0 auto !important;
+    min-height: 44px;
+    white-space: nowrap;
+  }
+}
+
+/* ==========================================================================
+   Phase 9 — Harness/Colab/Memory Daylight Badges & Mobile Mode-Pill Contrast
+   ========================================================================== */
+
+.mind-harness-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  padding: 2px 8px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  line-height: 1.4;
+}
+
+.mind-harness-badge--ok {
+  border-color: rgba(52, 211, 153, 0.45);
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+}
+
+.mind-harness-badge--warn {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(245, 158, 11, 0.14);
+  color: #fde68a;
+}
+
+.mind-harness-badge--info {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(14, 165, 233, 0.14);
+  color: #bae6fd;
+}
+
+.mind-harness-badge--muted {
+  border-color: rgba(148, 163, 184, 0.28);
+  background: rgba(148, 163, 184, 0.10);
+  color: #cbd5e1;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-harness-badge--ok {
+  border-color: rgba(5, 150, 105, 0.35);
+  background: rgba(16, 185, 129, 0.12);
+  color: #065f46;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-harness-badge--warn {
+  border-color: rgba(217, 119, 6, 0.35);
+  background: rgba(245, 158, 11, 0.12);
+  color: #92400e;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-harness-badge--info {
+  border-color: rgba(2, 132, 199, 0.35);
+  background: rgba(14, 165, 233, 0.12);
+  color: #075985;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-harness-badge--muted {
+  border-color: rgba(15, 23, 42, 0.16);
+  background: rgba(15, 23, 42, 0.05);
+  color: #334155;
+}
+
+/* Guarantee crisp white text on purple active Chat | Work mode pill at 390px and desktop in Daylight (zero transition flash) */
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p9-a]):not([data-p9-b]):not([data-p9-c]):not([data-p10c]) #mind-workspace nav.workspace-mode-strip button:is([aria-pressed="true"], [aria-current="page"], [data-active="true"], .active, .tile-active, .bg-accent) {
+  background: #6d28d9 !important;
+  color: #ffffff !important;
+  border-color: #5b21b6 !important;
+  transition-property: background-color, border-color !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p9-a]):not([data-p9-b]):not([data-p9-c]):not([data-p10c]) #mind-workspace .shell nav.workspace-mode-strip button:is([aria-pressed="true"], [aria-current="page"], [data-active="true"], .active, .tile-active, .bg-accent),
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p9-a]):not([data-p9-b]):not([data-p9-c]):not([data-p10c]) #mind-workspace nav.workspace-mode-strip button:is([aria-pressed="true"], [aria-current="page"], [data-active="true"], .active, .tile-active, .bg-accent) :is(span, svg) {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) :is([data-testid="subscription-harness-panel"], [data-testid="colab-runtime-panel"], [data-testid="build-memory-spine"], [data-testid="nuance-call"]) {
+  background: rgba(255, 255, 255, 0.96);
+  border-color: rgba(15, 23, 42, 0.12);
+  color: #0f172a;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) :is([data-testid="subscription-harness-panel"], [data-testid="colab-runtime-panel"], [data-testid="build-memory-spine"], [data-testid="nuance-call"]) :is(input, select, textarea) {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.18);
+  color: #0f172a;
+}
+
+@media (max-width: 767px) {
+  :is([data-testid="subscription-harness-panel"], [data-testid="colab-runtime-panel"], [data-testid="build-memory-spine"]) button {
+    min-height: 44px;
+  }
+}
+
+/* ==========================================================================
+   Phase 10 — On-Demand Inline Connect Cards (Chat, Work/Build, Intelligence)
+   ========================================================================== */
+.mind-inline-connect-card {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  margin: 0.5rem 0;
+  padding: 0.8rem 0.95rem;
+  border-radius: 0.95rem;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(19, 21, 28, 0.88);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  color: #f4f6fb;
+}
+
+.mind-inline-connect-icon {
+  display: grid;
+  place-items: center;
+  width: 2.35rem;
+  height: 2.35rem;
+  flex-shrink: 0;
+  border-radius: 0.65rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.07);
+  color: #f8fafc;
+}
+
+.mind-inline-connect-icon--drive { background: linear-gradient(135deg, rgba(52, 168, 83, 0.28), rgba(66, 133, 244, 0.28)); color: #d8f8e2; }
+.mind-inline-connect-icon--notion { background: rgba(255, 255, 255, 0.11); color: #ffffff; }
+.mind-inline-connect-icon--github { background: rgba(148, 163, 184, 0.18); color: #f8fafc; }
+.mind-inline-connect-icon--gmail { background: rgba(234, 67, 53, 0.24); color: #fee2e2; }
+.mind-inline-connect-icon--calendar { background: rgba(66, 133, 244, 0.24); color: #dbeafe; }
+.mind-inline-connect-icon--slack { background: rgba(168, 85, 247, 0.24); color: #f3e8ff; }
+.mind-inline-connect-icon--vercel { background: rgba(255, 255, 255, 0.12); color: #ffffff; }
+.mind-inline-connect-icon--mcp { background: rgba(56, 189, 248, 0.22); color: #e0f2fe; }
+.mind-inline-connect-icon--colab { background: rgba(245, 158, 11, 0.24); color: #fef3c7; }
+.mind-inline-connect-icon--gold { background: rgba(212, 175, 55, 0.24); color: #fef08a; }
+
+.mind-inline-connect-body {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.mind-inline-connect-title {
+  font-size: 0.92rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: inherit;
+}
+
+.mind-inline-connect-desc {
+  margin-top: 0.18rem;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  color: rgba(226, 232, 240, 0.74);
+  overflow-wrap: anywhere;
+}
+
+.mind-inline-connect-action {
+  flex-shrink: 0;
+}
+
+.mind-inline-connect-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 2rem;
+  padding: 0.28rem 0.72rem;
+  border-radius: 9999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.mind-inline-connect-pill--connected {
+  background: rgba(34, 197, 94, 0.16);
+  border: 1px solid rgba(74, 222, 128, 0.34);
+  color: #86efac;
+}
+
+.mind-inline-connect-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  min-height: 2.25rem;
+  padding: 0.38rem 0.85rem;
+  border-radius: 9999px;
+  border: 1px solid rgba(139, 92, 246, 0.45);
+  background: linear-gradient(135deg, #6d28d9, #4f46e5);
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mind-inline-connect-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-inline-connect-card {
+  background: rgba(255, 255, 255, 0.96);
+  border-color: rgba(15, 23, 42, 0.12);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.08);
+  color: #0f172a;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-inline-connect-desc {
+  color: #475569;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-inline-connect-icon {
+  border-color: rgba(15, 23, 42, 0.12);
+  color: #0f172a;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-inline-connect-pill--connected {
+  background: rgba(22, 163, 74, 0.12);
+  border-color: rgba(22, 163, 74, 0.32);
+  color: #166534;
+}
+
+@media (max-width: 640px) {
+  .mind-inline-connect-card {
+    flex-wrap: wrap;
+    gap: 0.65rem;
+  }
+  .mind-inline-connect-btn {
+    min-height: 44px;
+  }
+}
+
+/* ==========================================================================
+   Phase 10 — Floating `/` (Skills) & `@` (Mentions) Composer Trigger Menu
+   ========================================================================== */
+.mind-composer-trigger-menu {
+  position: fixed;
+  z-index: 90;
+  border-radius: 1rem;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(18, 20, 27, 0.96);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  padding: 0.45rem;
+  color: #f8fafc;
+}
+
+.mind-composer-trigger-menu__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.25rem 0.55rem 0.4rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: rgba(203, 213, 225, 0.78);
+}
+
+.mind-composer-trigger-menu__hint {
+  font-size: 0.68rem;
+  opacity: 0.72;
+}
+
+.mind-composer-trigger-menu__list {
+  display: grid;
+  gap: 0.22rem;
+  max-height: min(44dvh, 18.5rem);
+  overflow-y: auto;
+}
+
+.mind-composer-trigger-item {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.45rem 0.55rem;
+  border-radius: 0.7rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mind-composer-trigger-item.is-active,
+.mind-composer-trigger-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.mind-composer-trigger-item__icon {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  flex-shrink: 0;
+  border-radius: 0.55rem;
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+}
+
+.mind-composer-trigger-item__body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.mind-composer-trigger-item__label {
+  font-size: 0.86rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.mind-composer-trigger-item__desc {
+  font-size: 0.74rem;
+  line-height: 1.3;
+  color: rgba(203, 213, 225, 0.74);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-composer-trigger-menu {
+  background: rgba(255, 255, 255, 0.98);
+  border-color: rgba(15, 23, 42, 0.14);
+  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.16);
+  color: #0f172a;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-composer-trigger-menu__header,
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-composer-trigger-item__desc {
+  color: #475569;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-composer-trigger-item.is-active,
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-composer-trigger-item:hover {
+  background: rgba(109, 40, 217, 0.08);
+  border-color: rgba(109, 40, 217, 0.18);
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) .mind-composer-trigger-item__icon {
+  background: rgba(109, 40, 217, 0.1);
+  color: #5b21b6;
+}
+
+

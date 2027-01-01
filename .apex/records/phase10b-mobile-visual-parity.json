@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "task": "phase10b-mobile-visual-parity",
+  "objective": "Fix mobile 390x844 composer Send placement on the right beside textarea and align floating guided onboarding tip above Start here with zero overlap.",
+  "constraints": "Zero edits to command-app.tsx or chat-pane.tsx; preserve architecture ceilings (191/61/93/213 and 28); keep CSS valid under postcss and lightningcss; preserve desktop single-row Send placement.",
+  "sourceOfTruth": "src/styles/mind-os-phase3-selective3d.css, phase3-audit screenshots",
+  "scope": "Mobile <768px layout refinement in mind-os-phase3-selective3d.css verified via fast-gate, visual:css, and 5-viewport Playwright + Blood audit.",
+  "acceptanceCriteria": [
+    "CSS parse check and visual:css (0 errors) pass.",
+    "Mobile 390x844 renders Send button cleanly on the right beside textarea and keeps onboarding tip clear of Start here without overlap.",
+    "Desktop 1440x900 retains sendSameRowAsMic: true and full 60-check Playwright + Blood matrix passes."
+  ],
+  "implementation": {
+    "summary": "Updated @media (max-width: 767px) rules in src/styles/mind-os-phase3-selective3d.css to compact hero sizing, set textarea flex basis to calc(100% - 54px) with .composer-send at order 11 on the right, and position .mind-guided-tip cleanly above the Start here strip.",
+    "files": [
+      "src/styles/mind-os-phase3-selective3d.css"
+    ]
+  },
+  "verification": [
+    "fast-gate.sh: 109/109 tests PASS, CSS_PARSE_CHECK_PASS, visual:css 0 errors, TYPECHECK PASS, ARCH unchanged (191/61/93/213, chat-pane 28), BUILD PASS (7.85s), BLOOD PASS (31/31).",
+    "apex-guard --staged & --base 41dffde0ad16625efea19889059bbf349ad369cc PASS, apex:skill:check PASS.",
+    "Live Playwright + Blood site audit + visual inspection of refreshed 390x844 screenshots."
+  ],
+  "risks": "Minor visual layout CSS change scoped strictly to max-width: 767px; desktop rules untouched."
+}

@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "objective": "Execute Phase 2 Track 1: resolve the 2 pre-existing test failures, fix BUG-262 queue-transfer timeout/JSON parsing, implement P0 Hold-to-Queue Send with zero new runtime dependencies or hooks in command-app.tsx/chat-pane.tsx, and implement Nyx v0.13.9 chunk-split-safe SSE holdback redaction across streamed and buffered SSE paths.",
+  "constraints": "Work strictly on feat/chat-work-speak-locked-os off Phase 1 (790f2b4) and main @ 41dffde0ad16625efea19889059bbf349ad369cc. Never commit/push to main. Preserve Zero-Deletion Law, Evolved-Route Protection, instant Stop during streaming (0ms), Build Held-for-review safety (never auto-triggers Run writes), and zero new hooks or runtimeDependencyCount growth in command-app.tsx and chat-pane.tsx.",
+  "sourceOfTruth": "HOLD_TO_QUEUE_SEND_BLUEPRINT.md, adrians-mind-os-antigravity-master-306-blueprint.pdf (BUG-262, Nyx v0.13.9 SSE redaction), and Phase 1 test baseline (memory-send-preparation.test.ts, workspace-shortcuts.test.ts).",
+  "scope": "Test-harness and shortcut-recovery fixes, QueueTransferPanel timeout/JSON parsing hardening, Hold-to-Queue controller/button/CSS/chord wiring across ChatPane, Home composer, and BuildWorkspace (re-exported via composer-queue.tsx -> chat-pane.tsx), and streaming unterminated-token-safe SSE holdback redaction wired into provider-response.ts, gateway-auto-router.server.ts, and turn.server.ts.",
+  "acceptanceCriteria": [
+    "memory-send-preparation.test.ts and workspace-shortcuts.test.ts pass with zero regressions (readInterface keeps invalid stored bindings undefined instead of overwriting with defaults).",
+    "QueueTransferPanel applies AbortSignal.timeout(15000) via AbortSignal.any and safely parses response.text()/JSON without crashing on empty or non-JSON replies (BUG-262).",
+    "Hold-to-Queue Send supports 380ms press-and-hold, 10px drag-out cancel, cancelArming() race safety after onCommit clears draft, 320ms gold committed pulse, 120ms click-suppression TTL expiry, Alt+Enter chord parity, instant Stop during streaming, and Build Held for review without auto-running writes.",
+    "composer-queue.tsx and chat-pane.tsx re-export Hold-to-Queue helpers so command-app.tsx keeps runtimeDependencyCount at 213 and stateHooks at 191, and chat-pane.tsx keeps runtimeDependencyCount at 28.",
+    "Nyx v0.13.9 sse-redact.ts holds back unterminated streaming prefix/Bearer tokens (including >80-char 1-char-at-a-time chunks), bounds abnormally long unterminated holds (MAX_ACTIVE_TOKEN_HOLD = 4096), flushes/redacts EOF tokens, and scrubs provider-response.ts, gateway-auto-router.server.ts, and turn.server.ts.",
+    "Targeted 81-test suite, css-parse-check.mjs, visual:css (0 errors), typecheck, npm run build, apex-guard (--staged and --base), and apex:skill:check pass."
+  ],
+  "implementation": {
+    "summary": "Fixed memory-send-preparation.test.ts VM sandbox stubs and interface-preferences.ts invalid-binding fallback; hardened queue-transfer-panel.tsx (BUG-262); added pure Hold-to-Queue controller (with cancelArming, pulse timer, suppression TTL) and button wrapper with GPU-only sweep/gold-pulse CSS and reduced-motion rules wired via composer-queue.tsx/chat-pane.tsx re-exports into ChatPane, Home composer, and BuildWorkspace; implemented unterminated-token-safe Nyx v0.13.9 sse-redact.ts wired into provider-response.ts, gateway-auto-router.server.ts, and turn.server.ts (logicSse, warnOptionalRead, and 4 buffered inline SSE responses).",
+    "files": [
+      "src/components/mind/build-workspace.tsx",
+      "src/components/mind/chat-pane.tsx",
+      "src/components/mind/command-app.tsx",
+      "src/components/mind/composer-hold-to-queue-button.tsx",
+      "src/components/mind/composer-hold-to-queue.test.ts",
+      "src/components/mind/composer-hold-to-queue.ts",
+      "src/components/mind/composer-queue.css",
+      "src/components/mind/composer-queue.tsx",
+      "src/components/mind/queue-transfer-panel.tsx",
+      "src/lib/mind/gateway-auto-router.server.ts",
+      "src/lib/mind/interface-preferences.ts",
+      "src/lib/mind/memory-send-preparation.test.ts",
+      "src/lib/mind/provider-response.ts",
+      "src/lib/mind/sse-redact.test.ts",
+      "src/lib/mind/sse-redact.ts",
+      "src/lib/mind/turn.server.ts"
+    ]
+  },
+  "verification": [
+    "Targeted Phase 2 node --test suite (memory-send-preparation, workspace-shortcuts, interface-preferences, composer-hold-to-queue, sse-redact, gateway-auto-router, phase1-security, turn*.test.ts, composer-queue-edit.test.mjs): 81/81 pass, 0 fail, 0 cancelled.",
+    "node scripts/css-parse-check.mjs -> CSS_PARSE_CHECK_PASS (brace-balance OK, postcss OK, lightningcss OK 254767).",
+    "npm run visual:css -> 5233 problems (0 errors, 5233 warnings).",
+    "npm run typecheck -> exit 0 (0 errors); npm run build -> exit 0 (built in 7.97s, .vercel/output/nitro.json generated, PGlite assets copied).",
+    "npm run check:architecture -> command-app.tsx stateHooks=191, effects=61, refs=93, runtimeDependencyCount=213 (no new hook/effect/ref/dep growth); chat-pane.tsx runtimeDependencyCount=28 (0 added vs 790f2b4).",
+    "node scripts/apex-guard.mjs --staged, npm run apex:skill:check, and node scripts/apex-guard.mjs --base 41dffde0ad16625efea19889059bbf349ad369cc -> verified at commit."
+  ],
+  "risks": "Pre-existing/deferred items: (1) command-app.tsx remains above baseline ceiling from 78d7cfd (lines 10421 vs 10380, largestFunctionLines 9332 vs 9180, stateHooks 191 vs 189) and chat-pane.tsx runtimeDependencyCount 28 vs 27 — zero new hooks or runtime deps were added in Phase 2; (2) Companion Blood gateway hot-path (adrian-nyx-app/blood-gateway commit 075a7fa on feature/blood-gateway) uses Blood 0.0.28 pre-alpha with unaudited std.crypto and experimental Windows support; (3) GitHub PR #353 remains open/untouched pending owner approval; (4) real Windows, iOS Safari, and Android Chrome devices plus unconnected MCP services (Teams, Cloudflare, Notion, Supabase, Vercel) remain unverified."
+}

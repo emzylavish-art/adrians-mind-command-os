@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "task": "phase10-deep-audit-hardening",
+  "objective": "Close remaining VM-achievable loose ends AND deliver full Mind OS Tool/MCP self-awareness, broadened read-only MCP tool calling, on-demand interactive InlineConnectCard rendering across Chat/Work/Intelligence, and floating / (Skills) & @ (Mentions) composer trigger menus.",
+  "constraints": "Zero edits to command-app.tsx or chat-pane.tsx; preserve architecture ceilings (191/61/93/213 and 28); Zero-Deletion Law; Evolved-Route Protection; strict $0 free-first routing; keep FORCE ROW LEVEL SECURITY deferred until all legacy routes migrate to withUserScope; never push directly to main.",
+  "sourceOfTruth": "AGENTS.md, APEX_ENGINEERING.md, APEX_AUTONOMOUS_EXECUTION_V3.md, src/lib/db.ts, vite.config.ts, src/lib/mind/turn.server.ts, src/lib/mind/agent-connected-tools.server.ts, src/components/mind/message-body.tsx, src/components/mind/silent-edge-router.tsx, native/android/PhoneControlService, native/ios/AdriansMindOSApp/project.yml",
+  "scope": "Phase 10 deep-audit hardening + live MCP/tool awareness, on-demand inline connect cards, and interactive / & @ composer pickers across Chat, Work/Build, and Intelligence.",
+  "acceptanceCriteria": [
+    "Every Chat, Work/Build, and Intelligence turn receives a live per-owner Tool, MCP, and Connector Awareness manifest listing connected/unconnected OAuth connectors, ready MCP server tools, built-in capabilities, and [[connect:<id>]] directive rules.",
+    "shouldUseConnectedReadTools and selectRelevantConnectedTools expose connected MCP/OAuth read tools reliably on tool/MCP/connector prompts.",
+    "AnswerBody in message-body.tsx renders [[connect:<id>]] and <plugin-card catalog-id='...'> as interactive InlineConnectCard components with live Connected/Connect status across Chat, Work/Build, and Intelligence.",
+    "Typing / or @ in any #mind-workspace composer opens floating ComposerTriggerMenu (/vercel-agent, /vercel-cli, /vercel-connect, /connect, /mcp, /drive, /notion, /github, /colab, @Vercel, @Google Drive, @Notion, @MCP Tools) with click + keyboard insertion.",
+    "withUserScope(userId, fn) enforces SET LOCAL app.current_user_id isolation in live PGlite.",
+    "vite.config.ts domain chunk splitting reduces index-*.js (~207 KB) and command-app-*.js (~1030 KB) with zero ceiling drift.",
+    "Android PhoneControlService Gradle scaffold, iOS PhoneControlSafetyTests.swift, project.yml AdrianMindOSTests target, and fixed phone-ios-cloud-build.yml AdrianMindOS scheme pass check-version-contracts.mjs (22/22).",
+    "fast-gate.sh, check-version-contracts.mjs, live Playwright + Blood site audit (SITE_AUDIT: PASS), and live / & @ composer probe all pass."
+  ],
+  "implementation": {
+    "summary": "Added inline-connect-cards.ts parser/catalog, tool-awareness.server.ts live per-owner MCP/connector manifest, InlineConnectCard UI in message-body.tsx, broadened MCP tool selection in agent-connected-tools.server.ts, prompt injection in turn.server.ts, floating / and @ ComposerTriggerMenu mounted via silent-edge-router.tsx, DB withUserScope PGlite RLS isolation, Vite client domain chunk splitting, Android Gradle scaffold, iOS XCTest suite & CI scheme fix, and expanded voice failover/contract test coverage.",
+    "files": [
+      ".github/workflows/phone-ios-cloud-build.yml",
+      "native/android/PhoneControlService/gradle.properties",
+      "native/ios/AdriansMindOSApp/AdrianMindOSAppTests/PhoneControlSafetyTests.swift",
+      "native/ios/AdriansMindOSApp/project.yml",
+      "scripts/check-version-contracts.mjs",
+      "src/components/mind/composer-trigger-menu.tsx",
+      "src/components/mind/inline-connect-card.tsx",
+      "src/components/mind/message-body.tsx",
+      "src/components/mind/silent-edge-router.tsx",
+      "src/lib/db-user-scope.test.ts",
+      "src/lib/db.ts",
+      "src/lib/mind/agent-connected-tools.server.ts",
+      "src/lib/mind/composer-triggers.test.ts",
+      "src/lib/mind/composer-triggers.ts",
+      "src/lib/mind/inline-connect-cards.test.ts",
+      "src/lib/mind/inline-connect-cards.ts",
+      "src/lib/mind/tool-awareness.server.ts",
+      "src/lib/mind/turn.server.ts",
+      "src/lib/mind/voice/voice-router.test.ts",
+      "src/styles/mind-os-phase3-selective3d.css",
+      "vite.config.ts"
+    ]
+  },
+  "verification": [
+    "fast-gate.sh --tests '<22 files>' --build --blood --staged --base",
+    "node scripts/check-version-contracts.mjs (22 checks)",
+    "Live Playwright + Blood site audit + live /vercel and @drive composer popup check on port 4197"
+  ],
+  "risks": "FORCE ROW LEVEL SECURITY remains intentionally deferred until legacy server routes migrate to withUserScope; physical hardware gates HG-06..HG-10 remain REQUIRES_HARDWARE_DEVICE; command-app-*.js still requires future refactoring of command-app.tsx (locked off-limits here) to drop below 350 KB."
+}

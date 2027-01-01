@@ -11,13 +11,16 @@ import { normalizeEnvironmentCatalog, type EnvironmentModelCatalog } from "@/lib
 import { defaultAiHubGuardrails, parseAiHubGuardrails, type AiHubGuardrails, type ApprovedFallbackRule, type HubProviderStatus } from "@/lib/mind/ai-hub-policy";
 import { EnvironmentModelCatalogPanel } from "./environment-model-catalog";
 import { ProviderBrainNativeVaultSettings } from "./provider-brain-native-vault-settings";
+import { SubscriptionHarnessPanel } from "./subscription-harness-panel";
+import { ColabRuntimePanel } from "./colab-runtime-panel";
 
 type PublicRow = PublicAiProvider;
-type ProviderKind = "openai" | "xai" | "openrouter" | "anthropic" | "gemini" | "groq" | "compatible";
+type ProviderKind = "openai" | "xai" | "deepseek" | "openrouter" | "anthropic" | "gemini" | "groq" | "compatible";
 
 const PRESETS: Record<ProviderKind, string> = {
   openai: "https://api.openai.com/v1",
   xai: "https://api.x.ai/v1",
+  deepseek: "https://api.deepseek.com/v1",
   openrouter: "https://openrouter.ai/api/v1",
   anthropic: "https://api.anthropic.com/v1",
   gemini: "https://generativelanguage.googleapis.com/v1beta",
@@ -126,14 +129,14 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel, onUseImageM
   useEffect(() => {
     const open = (event: Event) => {
       const name = (event as CustomEvent<{ name?: string }>).detail?.name;
-      const kindByName: Record<string, ProviderKind> = { OpenAI: "openai", Claude: "anthropic", Gemini: "gemini", OpenRouter: "openrouter", Nemotron: "openrouter", Grok: "xai", Groq: "groq" };
+      const kindByName: Record<string, ProviderKind> = { OpenAI: "openai", Claude: "anthropic", Gemini: "gemini", OpenRouter: "openrouter", Nemotron: "openrouter", Grok: "xai", Groq: "groq", DeepSeek: "deepseek" };
       const next = name ? kindByName[name] : undefined;
       if (!next) return;
       setKind(next);
       setApiKey("");
       setInitialModel(name === "Nemotron" ? NEMOTRON_TEST_MODEL : "");
       setBaseUrl(PRESETS[next]);
-      setLabel(name === "Nemotron" ? "OpenRouter · Nemotron" : next === "openrouter" ? "OpenRouter" : next === "openai" ? "OpenAI" : next === "anthropic" ? "Anthropic" : next === "xai" ? "xAI" : next === "groq" ? "Groq" : "Gemini");
+      setLabel(name === "Nemotron" ? "OpenRouter · Nemotron" : next === "openrouter" ? "OpenRouter" : next === "openai" ? "OpenAI" : next === "anthropic" ? "Anthropic" : next === "xai" ? "xAI" : next === "deepseek" ? "DeepSeek" : next === "groq" ? "Groq" : "Gemini");
       window.setTimeout(() => document.getElementById("owner-api-key")?.focus(), 50);
     };
     window.addEventListener("adrian-open-connect", open);
@@ -201,6 +204,18 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel, onUseImageM
       <h3 className="font-semibold">Custom AI APIs and models</h3>
       <p className="mt-1 text-muted">Connect OpenAI-compatible, Anthropic or Gemini APIs, discover supported models, then choose a model from chat. Your key is encrypted on the server. Some providers require a manually entered model ID.</p>
       <ProviderBrainNativeVaultSettings ownerId={ownerId} />
+      <SubscriptionHarnessPanel
+        ownerId={ownerId}
+        onSelectPreset={(preset) => {
+          setKind(preset);
+          setApiKey("");
+          setInitialModel("");
+          setBaseUrl(PRESETS[preset]);
+          setLabel(preset === "xai" ? "xAI" : preset === "deepseek" ? "DeepSeek" : preset === "openai" ? "OpenAI" : preset === "anthropic" ? "Anthropic" : "Gemini");
+          window.setTimeout(() => document.getElementById("owner-api-key")?.focus(), 50);
+        }}
+      />
+      <ColabRuntimePanel onConnected={() => { void load().catch(() => {}); }} />
       <section className="mt-3 space-y-3 rounded-panel border border-line p-3 text-xs" aria-label="AI Hub guardrails" data-testid="ai-hub-guardrails">
         <p className="font-semibold">AI Hub routing and zero-spend guardrails</p>
         <p className="text-muted">A missing key is reported as unavailable. A model is not marked able to see, hear, or call tools unless a connection test shows that. Grok stays connected on the existing path. No credits are purchased automatically.</p>
@@ -320,10 +335,11 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel, onUseImageM
             setApiKey("");
             setInitialModel("");
             setBaseUrl(PRESETS[next]);
-            setLabel(next === "xai" ? "xAI" : next === "openrouter" ? "OpenRouter" : next === "openai" ? "OpenAI" : next === "anthropic" ? "Anthropic" : next === "gemini" ? "Gemini" : next === "groq" ? "Groq" : "Custom API");
+            setLabel(next === "xai" ? "xAI" : next === "deepseek" ? "DeepSeek" : next === "openrouter" ? "OpenRouter" : next === "openai" ? "OpenAI" : next === "anthropic" ? "Anthropic" : next === "gemini" ? "Gemini" : next === "groq" ? "Groq" : "Custom API");
           }}>
             <option value="openai">OpenAI</option>
             <option value="xai">xAI / Grok</option>
+            <option value="deepseek">DeepSeek</option>
             <option value="openrouter">OpenRouter</option>
             <option value="groq">Groq (OpenAI-compatible)</option>
             <option value="anthropic">Anthropic (native API)</option>

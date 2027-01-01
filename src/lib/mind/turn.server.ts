@@ -17,6 +17,7 @@ import { createAgentGithubReadTools } from "./agent-github-read.server.ts";
 import { emptyWorkspace } from "./workspace.ts";
 import { consultationResponse, providerResponse } from "./provider-response.ts";
 import { SSE_HEADERS } from "./stream.ts";
+import { collectEnvSecrets, redactSecretsText } from "./sse-redact.ts";
 import { isOpenRouterFreeModel } from "./provider-catalog.ts";
 import { sharedProviderCircuits } from "./integration-resilience.ts";
 import { validatePrimaryConfiguration } from "./turn-primary-selection.ts";
@@ -232,6 +233,7 @@ export async function prepareMindTurnWithHelp(userId: string, data: TurnBody, co
     skillApplications: data.skillApplications,
     projectContext: data.projectContext, knowledgePassages: data.knowledgePassages,
     projectInstructions: data.projectInstructions,
+    reviewedInstructionContext: data.reviewedInstructionContext,
     checkpoints: readCheckpoints(data.checkpoints),
     personaRouting: { priorLabels: derivePriorPersonaLabels(history, data.priorPersonaLabels) },
     contextOptions: { model: tier.model, contextWindowTokens: capabilities?.contextWindowTokens, maxInputTokens: capabilities?.maxInputTokens, outputTokens: tier.params.max_tokens, selectedImageMessageIds: Array.isArray(data.selectedImageMessageIds) ? data.selectedImageMessageIds.filter((id): id is string => typeof id === "string") : [], supportsImages: readiness.availability === "catalogued" ? capabilities?.imageInput === "supported" : true },
@@ -286,7 +288,7 @@ function logicSse(input: {
 }): Response {
   const label = LOGIC_ROUTE_LABEL[input.route];
   const done = {
-    text: input.text,
+    text: redactSecretsText(input.text, collectEnvSecrets()),
     model: input.model,
     requestedModel: input.requestedModel,
     provider: input.route,
@@ -298,7 +300,7 @@ function logicSse(input: {
     tierReason: `Owner selected ${label}.`,
     contextReceipt: input.contextReceipt, skillReceipts: input.skillReceipts, delivery: "buffered",
   };
-  const body = `event: delta\ndata: ${JSON.stringify({ text: input.text })}\n\nevent: done\ndata: ${JSON.stringify(done)}\n\n`;
+  const body = `event: delta\ndata: ${JSON.stringify({ text: done.text })}\n\nevent: done\ndata: ${JSON.stringify(done)}\n\n`;
   return new Response(body, {
     headers: { ...SSE_HEADERS, "content-type": "text/event-stream", "x-content-type-options": "nosniff" },
   });
@@ -308,7 +310,9 @@ function logicSse(input: {
 function warnOptionalRead(label: string, error: unknown): void {
   const name = error instanceof Error && error.name ? error.name : "Error";
   const raw = error instanceof Error ? error.message : "";
-  const safe = raw.replace(/\b(?:Bearer|sk-|xai-|AIza|ghp_|gho_)\S+/gi, "[redacted]").replace(/[\r\n]+/g, " ").slice(0, 160);
+  const safe = redactSecretsText(raw, collectEnvSecrets())
+    .replace(/[\r\n]+/g, " ")
+    .slice(0, 160);
   console.warn(`[chat-turn] optional read failed (${label}): ${name}${safe ? `: ${safe}` : ""}`);
 }
 
@@ -520,8 +524,9 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
     if(usage){usage.provider=label;usage.model=label+" API";delete usage.requestedModel;}
     const result=await readAuthorizedNativeConnector(userId,nativeRead,scope.workspaceId,request.signal,()=>{if(!anyDispatched)markDispatched();});
     if(!result.ok)return json({ok:false,provider:label,error:result.text},409);
-    const done={text:result.text,provider:label,model:label+" API",usage:null,usedIds:[],requestId:null};
-    return new Response("event: delta\ndata: "+JSON.stringify({text:result.text})+"\n\nevent: done\ndata: "+JSON.stringify(done)+"\n\n",{headers:{...SSE_HEADERS,"content-type":"text/event-stream","x-content-type-options":"nosniff"}});
+    const safeNativeText=redactSecretsText(result.text,collectEnvSecrets());
+    const done={text:safeNativeText,provider:label,model:label+" API",usage:null,usedIds:[],requestId:null};
+    return new Response("event: delta\ndata: "+JSON.stringify({text:safeNativeText})+"\n\nevent: done\ndata: "+JSON.stringify(done)+"\n\n",{headers:{...SSE_HEADERS,"content-type":"text/event-stream","x-content-type-options":"nosniff"}});
   }
   const savedRead=typeof body.text==="string"&&!sanitizeAttachments(body.images).length?savedReadIntent(body.text):null;
   if(savedRead){
@@ -531,8 +536,9 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
     if(usage){usage.provider="Connected tools";usage.model="Saved connector";delete usage.requestedModel;}
     const result=await runAuthorizedSavedRead(userId,savedRead,request.signal,()=>{if(!anyDispatched)markDispatched();});
     if(!result.ok)return json({ok:false,provider:result.label,error:result.text},409);
-    const done={text:result.text,provider:result.label,model:"Saved connector",usage:null,usedIds:[],requestId:null};
-    return new Response("event: delta\ndata: "+JSON.stringify({text:result.text})+"\n\nevent: done\ndata: "+JSON.stringify(done)+"\n\n",{headers:{...SSE_HEADERS,"content-type":"text/event-stream","x-content-type-options":"nosniff"}});
+    const safeSavedText=redactSecretsText(result.text,collectEnvSecrets());
+    const done={text:safeSavedText,provider:result.label,model:"Saved connector",usage:null,usedIds:[],requestId:null};
+    return new Response("event: delta\ndata: "+JSON.stringify({text:safeSavedText})+"\n\nevent: done\ndata: "+JSON.stringify(done)+"\n\n",{headers:{...SSE_HEADERS,"content-type":"text/event-stream","x-content-type-options":"nosniff"}});
   }
   const localOwner = userId === DEV_USER_ID && isLoopbackPreview() && !process.env.VERCEL && !process.env.VERCEL_ENV;
   const { githubAction, recordGithubTokenRefusal, runGithubAction } = await import("./github-turn.ts");
@@ -547,8 +553,9 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
       if (usage) { usage.provider = "GitHub"; usage.model = "GitHub API"; delete usage.requestedModel; }
       markDispatched();
       const result = await runGithubAction(action, grant.token, request.signal);
-      const done = { ...result, model: "GitHub API", provider: "GitHub", usage: null, usedIds: [] };
-      return new Response("event: delta\ndata: " + JSON.stringify({text: result.text}) + "\n\nevent: done\ndata: " + JSON.stringify(done) + "\n\n", { headers: { ...SSE_HEADERS, "content-type": "text/event-stream", "x-content-type-options": "nosniff" } });
+      const safeGithubText = redactSecretsText(result.text, collectEnvSecrets());
+      const done = { ...result, text: safeGithubText, model: "GitHub API", provider: "GitHub", usage: null, usedIds: [] };
+      return new Response("event: delta\ndata: " + JSON.stringify({text: safeGithubText}) + "\n\nevent: done\ndata: " + JSON.stringify(done) + "\n\n", { headers: { ...SSE_HEADERS, "content-type": "text/event-stream", "x-content-type-options": "nosniff" } });
     } catch (error) {
       await recordGithubTokenRefusal(userId, error).catch(() => undefined);
       const detail = error instanceof Error && /^(GitHub|Reconnect GitHub)/.test(error.message) ? error.message : "GitHub's response could not be verified.";
@@ -573,8 +580,9 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
     const local = runLocalCommand(body.text);
     if (local) {
       markDispatched();
-      const done = { text: local, model: "adrian-local", provider: "Adrian", usage: null, usedIds: [], requestId: null };
-      const stream = `event: delta\ndata: ${JSON.stringify({ text: local })}\n\nevent: done\ndata: ${JSON.stringify(done)}\n\n`;
+      const safeLocal = redactSecretsText(local, collectEnvSecrets());
+      const done = { text: safeLocal, model: "adrian-local", provider: "Adrian", usage: null, usedIds: [], requestId: null };
+      const stream = `event: delta\ndata: ${JSON.stringify({ text: safeLocal })}\n\nevent: done\ndata: ${JSON.stringify(done)}\n\n`;
       return new Response(stream, { headers: { ...SSE_HEADERS, "content-type": "text/event-stream", "x-content-type-options": "nosniff" } });
     }
   }
@@ -583,7 +591,14 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
   body = { ...body, reviewedInstructionContext: "" };
   try {
     reviewedInstructions = await resolveTurnInstructions(userId, body.chatId);
-    body = { ...body, reviewedInstructionContext: instructionContext(reviewedInstructions) };
+    const baseReviewed = instructionContext(reviewedInstructions);
+    const { buildOwnerToolAwarenessContext } = await import("./tool-awareness.server.ts");
+    const toolAwareness = await buildOwnerToolAwarenessContext(userId).catch((error) => {
+      warnOptionalRead("tool-awareness", error);
+      return "";
+    });
+    const combined = [baseReviewed, toolAwareness].filter(Boolean).join("\n\n");
+    body = { ...body, reviewedInstructionContext: combined };
   } catch {
     return json({ ok: false, error: "Owner-reviewed skill assignments could not be verified. Nothing was sent; refresh Skills and retry." }, 503);
   }

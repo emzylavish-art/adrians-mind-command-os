@@ -19,6 +19,7 @@ export const ALLOWED_AUDIO_MIME_BASES = [
   "audio/mp4",
   "audio/m4a",
   "audio/x-m4a",
+  "audio/aac",
 ] as const;
 
 export type VoiceInputOk<T> = { ok: true } & T;
@@ -42,6 +43,7 @@ export function sanitizeAudioFilename(filename: unknown, mimeFallback: string): 
     if (base.includes("webm")) return "webm";
     if (base.includes("ogg")) return "ogg";
     if (base.includes("mpeg") || base.includes("mp3")) return "mp3";
+    if (base.includes("aac")) return "aac";
     if (base.includes("mp4") || base.includes("m4a")) return "m4a";
     return "wav";
   })();

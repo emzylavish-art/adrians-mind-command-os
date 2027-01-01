@@ -41,8 +41,8 @@ export function ChatMessageSearch({ messages, onOpen }: { messages: readonly Msg
   const scopeId = useId();
   const result = useMemo(() => searchMessageText(messages, query, scope), [messages, query, scope]);
   const searching = Boolean(query.trim());
-  return <details className="border-b border-line px-4 py-2 text-sm">
-    <summary className="min-h-11 cursor-pointer content-center font-semibold">Find in this conversation</summary>
+  return <details className="chat-thread-search text-sm" data-testid="chat-thread-search">
+    <summary className="chat-thread-search__trigger min-h-9 cursor-pointer content-center font-medium">Find in conversation</summary>
     <div className="pb-2">
       <label htmlFor={inputId} className="block text-xs text-muted">Search message text</label>
       <div className="mt-1 flex gap-2">

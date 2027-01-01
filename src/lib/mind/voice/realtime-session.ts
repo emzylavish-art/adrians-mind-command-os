@@ -72,6 +72,7 @@ export class RealtimeVoiceSession {
   private audioCtx: AudioContext | null = null;
   private media: MediaStream | null = null;
   private processor: ScriptProcessorNode | null = null;
+  private silentGain: GainNode | null = null;
   private source: MediaStreamAudioSourceNode | null = null;
   private open = false;
   private capturing = false;
@@ -379,8 +380,19 @@ export class RealtimeVoiceSession {
     this.media = media;
     this.applyMicrophoneState();
     const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    this.audioCtx = new Ctx({ sampleRate: REALTIME_SAMPLE_RATE });
-    const captureRate = this.audioCtx.sampleRate || REALTIME_SAMPLE_RATE;
+    const audioCtx = new Ctx({ sampleRate: REALTIME_SAMPLE_RATE });
+    this.audioCtx = audioCtx;
+    if (audioCtx.state === "suspended" && typeof audioCtx.resume === "function") {
+      await audioCtx.resume().catch(() => undefined);
+    }
+    if (this.captureRequestId !== requestId || !this.open) {
+      media.getTracks().forEach((track) => track.stop());
+      this.media = null;
+      void audioCtx.close().catch(() => undefined);
+      if (this.audioCtx === audioCtx) this.audioCtx = null;
+      return;
+    }
+    const captureRate = audioCtx.sampleRate || REALTIME_SAMPLE_RATE;
     if (captureRate !== REALTIME_SAMPLE_RATE) {
       this.send({
         type: "session.update",
@@ -391,10 +403,10 @@ export class RealtimeVoiceSession {
         },
       });
     }
-    this.source = this.audioCtx.createMediaStreamSource(media);
-    this.analyser = this.audioCtx.createAnalyser();
+    this.source = audioCtx.createMediaStreamSource(media);
+    this.analyser = audioCtx.createAnalyser();
     this.analyser.fftSize = 2048;
-    this.processor = this.audioCtx.createScriptProcessor(4096, 1, 1);
+    this.processor = audioCtx.createScriptProcessor(4096, 1, 1);
     this.processor.onaudioprocess = (ev) => {
       if (!this.capturing || this.isMuted) return;
       const input = ev.inputBuffer.getChannelData(0);
@@ -403,7 +415,16 @@ export class RealtimeVoiceSession {
     };
     this.source.connect(this.analyser);
     this.source.connect(this.processor);
-    this.processor.connect(this.audioCtx.destination);
+    // Keep the processor firing without echoing raw microphone audio back to speakers.
+    if (typeof audioCtx.createGain === "function") {
+      const silentGain = audioCtx.createGain();
+      silentGain.gain.value = 0;
+      this.silentGain = silentGain;
+      this.processor.connect(silentGain);
+      silentGain.connect(audioCtx.destination);
+    } else {
+      this.processor.connect(audioCtx.destination);
+    }
     this.capturing = true;
     this.handlers.onStatus?.("listening");
     this.startLevelPump();
@@ -434,12 +455,14 @@ export class RealtimeVoiceSession {
     this.interruptPlayback();
     try {
       this.processor?.disconnect();
+      this.silentGain?.disconnect();
       this.analyser?.disconnect();
       this.source?.disconnect();
     } catch {
       /* ignore */
     }
     this.processor = null;
+    this.silentGain = null;
     this.analyser = null;
     this.source = null;
     this.media?.getTracks().forEach((track) => track.stop());

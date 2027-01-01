@@ -19,6 +19,8 @@ export interface ProviderApiPreset {
 }
 export const PROVIDER_API_PRESETS: Readonly<Record<string, ProviderApiPreset>> = Object.freeze({
   openai: { id: "openai", label: "OpenAI API", protocol: "openai-compatible", baseUrl: "https://api.openai.com/v1", currency: "USD", defaultModel: "gpt-4.1-mini", supportsTools: true },
+  xai: { id: "xai", label: "xAI (Grok) API", protocol: "openai-compatible", baseUrl: "https://api.x.ai/v1", currency: "USD", defaultModel: "grok-3-mini", supportsTools: true },
+  deepseek: { id: "deepseek", label: "DeepSeek API", protocol: "openai-compatible", baseUrl: "https://api.deepseek.com/v1", currency: "USD", defaultModel: "deepseek-chat", supportsTools: true },
   groq: { id: "groq", label: "Groq API", protocol: "openai-compatible", baseUrl: "https://api.groq.com/openai/v1", currency: "USD", defaultModel: "llama-3.3-70b-versatile", supportsTools: true },
   openrouter: { id: "openrouter", label: "OpenRouter API", protocol: "openai-compatible", baseUrl: "https://openrouter.ai/api/v1", currency: "USD", defaultModel: "openai/gpt-4.1-mini", supportsTools: true },
   kimi: { id: "kimi", label: "Moonshot Kimi API", protocol: "openai-compatible", baseUrl: "https://api.moonshot.ai/v1", currency: "USD", defaultModel: "kimi-k2.5", supportsTools: true },

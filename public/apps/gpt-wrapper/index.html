@@ -233,7 +233,7 @@ button:focus, button:focus-visible, input:focus, input:focus-visible, textarea:f
     <img src="/brand/logo-mark.jpg" alt="" />
     <div><strong>gpt-bridge</strong><span>Local control</span></div>
   </div>
-  <p class="owner">Owner: Adrian. Adrian is the sole owner of this bridge.</p>
+  <p class="owner">Local bridge operator console (unconfigured).</p>
   <nav class="nav" aria-label="Sections">
     <button type="button" class="on" data-panel="getting-started"><svg viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/></svg><span>Getting Started<small>First run</small></span></button>
     <button type="button" data-panel="connection"><svg viewBox="0 0 24 24"><path d="M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4"/></svg><span>Connection<small>Reach and status</small></span></button>
@@ -241,7 +241,7 @@ button:focus, button:focus-visible, input:focus, input:focus-visible, textarea:f
     <button type="button" data-panel="actions"><svg viewBox="0 0 24 24"><path d="M5 5h14v14H5zM9 9h6v6H9z"/></svg><span>Browser Actions<small>Window controls</small></span></button>
     <button type="button" data-panel="models-section"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg><span>Models<small>Menu names</small></span></button>
     <button type="button" data-panel="telegram-section"><svg viewBox="0 0 24 24"><path d="M4 12l16-7-5 16-3-6-8-3z"/></svg><span>Telegram<small>Optional alerts</small></span></button>
-    <button type="button" data-panel="api-reference"><svg viewBox="0 0 24 24"><path d="M8 8l-4 4 4 4M16 8l4 4-4 4M13 5l-2 14"/></svg><span>API Reference<small>Three values</small></span></button>
+    <button type="button" data-panel="api-reference"><svg viewBox="0 0 24 24"><path d="M8 8l-4 4 4 4M16 8l4 4-4 4M13 5l-2 14"/></svg><span>API Reference<small>Connection values</small></span></button>
     <button type="button" data-panel="logs"><svg viewBox="0 0 24 24"><path d="M6 4h12v16H6zM9 8h6M9 12h6M9 16h4"/></svg><span>Logs<small>Last lines</small></span></button>
   </nav>
 </aside>
@@ -254,55 +254,44 @@ button:focus, button:focus-visible, input:focus, input:focus-visible, textarea:f
 <main>
 <section id="getting-started" class="panel on">
   <h2>Getting Started</h2>
-  <p id="login-banner" class="login-banner bad">ChatGPT Not Logged In – Action Required</p>
-  <p id="next-step">Checking the bridge. If this stays here, the bridge is not reachable yet.</p>
-  <p id="secret-warning" class="bad">Do not start a tunnel until GPT_BRIDGE_INTERNAL_SECRET is set. Without it, the tunnel URL plus the word local is an open door.</p>
+  <p id="login-banner" class="login-banner bad">Bridge Sign-In Not Verified</p>
+  <p id="next-step">Not connected. Configure your local bridge URL and operator token in Connection to use these controls.</p>
+  <p id="secret-warning" class="bad">Do not expose a bridge over a public tunnel until an operator control secret is configured on the host.</p>
   <p id="failure-banner" class="bad" hidden></p>
   <div class="row"><button id="recheck" type="button">I have signed in</button></div>
   <div class="guide">
     <h3>What this page is</h3>
-    <p>This is the control page for a local bridge. The bridge is a small program on a computer with a screen. It opens one Chromium window on the ChatGPT website and turns that window into a local API. A client such as Kimi Code can then send a normal chat request to that computer. This page does not store your ChatGPT password. It only sends commands to the program.</p>
-    <h3>Do these now, in order</h3>
+    <p>This is a neutral operator console for a self-hosted local browser bridge. No bridge is connected by default. Connect only to a host you control, using your own credentials configured locally on that machine. This page does not store provider passwords.</p>
+    <h3>Setup steps</h3>
     <ol>
-      <li>Do not clone GitHub. The repo is private. On your computer, which must have a screen, download the snapshot, enter the folder, and run make night-check. On Windows, use Git Bash. If make is missing, run bash scripts/night-check.sh.</li>
-      <li>Sign in yourself when the Chromium window opens. Do not press Enter yet. Wait until the terminal prints Logged in. Then press Enter once. Do not type the password on this page.</li>
-      <li>Wait for NIGHT-CHECK PASSED. Open http://127.0.0.1:8000/dashboard on that same computer. The public page cannot press these buttons.</li>
-      <li>Paste the secret the script printed into Internal secret and click Save. Account, chat, and model buttons stay hidden until that save succeeds, because those routes return 401 missing internal secret.</li>
-      <li>Click I have signed in. The banner should say ChatGPT Logged In. The open account button is Adrian (open). Chat titles appear as switch buttons. Model names appear as pick buttons.</li>
-      <li>Confirm the secret works before any tunnel. The command is curl -s -o /dev/null -w "%{http_code}\n" -X POST http://127.0.0.1:8000/v1/debug/break -H "Authorization: Bearer local"</li>
-      <li>It must print 401. If it does not, stop. Do not start a tunnel.</li>
-      <li>Write the Kimi config: python -m gpt_bridge kimi</li>
-      <li>Leave the night-check server running. make watch attaches to that server if it is already up. It does not start a second copy.</li>
+      <li>Install and start your local bridge service from your own authorized source using your local environment configuration.</li>
+      <li>Sign in directly inside the browser window on the host machine. Do not enter provider passwords on this page.</li>
+      <li>Open the local operator console on that host, or enter an authenticated HTTPS tunnel URL under Connection.</li>
+      <li>Enter your locally generated control secret in Connection and click Save. Account, chat, and model controls remain hidden until authentication succeeds.</li>
+      <li>Click I have signed in to verify bridge reachability and session status.</li>
+      <li>Before exposing any tunnel, verify that unauthenticated control requests are rejected with HTTP 401.</li>
     </ol>
-    <p id="download-command">Do not clone. If this folder already contains Makefile and scripts/dashboard_audit.py, you already have this copy. Run bash scripts/night-check.sh, then bash scripts/dashboard-audit.sh. On a new computer, run: mkdir -p gpt-bridge &amp;&amp; cd gpt-bridge &amp;&amp; curl -fL "https://files.manuscdn.com/user_upload_by_module/session_file/310519664075273319/kXDaTUKfPmRwYMcr.tgz" -o gpt-bridge-pc.tgz &amp;&amp; tar -xzf gpt-bridge-pc.tgz &amp;&amp; rm gpt-bridge-pc.tgz</p>
-    <h3>What make night-check does</h3>
-    <p>It installs the Python packages, downloads Chromium for Playwright, and creates a control secret in a local .env file if one is missing. It then opens a headed window, which means a real visible browser window, and waits while you sign in. You press Enter only after you can type in the ChatGPT message box. It sends one proof request that should contain the word pong. It starts the server, checks that health says you are signed in, marks the current chat as broken, and sends one more request. That next request must switch chats by itself and leave the forced-broken flag false. If any step fails, the script stops and names that step.</p>
-    <h3>Why the window exists, and why you type the password</h3>
-    <p>A paid ChatGPT account is used through the website, not through a key from platform.openai.com. The bridge drives that website. The window has to be visible so you can sign in and so the page can render. You type the password into ChatGPT’s own login page. The bridge never asks for it, never stores it, and this page has no password field.</p>
-    <h3>What the secret is for, and when a tunnel is safe</h3>
-    <p>The word local is the client key. It is not a secret from OpenAI. The internal secret is a second lock for control buttons such as force break and account switch. Completions still use the word local, because a client cannot send the extra header. A tunnel is a public web address that forwards to this computer. It is safe to start only after the curl command prints 401. That proves a control route without the secret header is rejected. The computer must stay on. Do not share the tunnel address.</p>
-    <h3>From zero to a working Kimi Code call</h3>
-    <p>Do not clone. Download the snapshot, run make night-check, sign in, wait for the pong proof, paste the printed secret into Internal secret, click Save, then confirm 401. python -m gpt_bridge kimi writes three values into the Kimi settings file on the computer running the server: base http://127.0.0.1:8000/v1, key local, and model gpt-subscription. Other providers already in that file stay. If the server from night-check is still running, leave it. make watch does not start a second copy.</p>
-    <h3>Optional, later</h3>
+    <p id="download-command">No public download bundle is published from this page. Obtain the local bridge software from your authorized private workspace.</p>
+    <h3>Security model</h3>
+    <p>Provider credentials remain inside the host browser profile and are never transmitted to this hosted page. The operator control secret protects all mutating actions such as switching accounts, rotating chats, and changing models.</p>
+    <h3>Optional integrations</h3>
     <ul>
-      <li>Create a Telegram bot with BotFather, then paste the token on the Telegram section.</li>
-      <li>Run the API Anything probe if you want a read-only list of candidate requests. It does not call them.</li>
-      <li>Artemis stays blocked until adb devices shows a real device. Do not start it beside this server.</li>
+      <li>Telegram alerts can be configured with your own bot token under the Telegram section.</li>
     </ul>
   </div>
 </section>
 <section id="connection" class="panel" hidden>
   <h2>1. Connection</h2>
   <div class="guide">
-    <p>Use this section to see whether this page can talk to the bridge, and whether ChatGPT is signed in. Reachable means this page received an answer from the bridge program. It does not by itself mean ChatGPT is signed in. Logged in means the visible window has a usable message box. If this page is on the public web and the Bridge URL is still 127.0.0.1, the buttons cannot work. A public page cannot call your computer’s private address. Paste a tunnel address, or open http://127.0.0.1:8000/dashboard on the same computer that runs the bridge.</p>
-    <p>Bridge URL is the address this page calls. Save stores it in this browser only. The internal secret field is only for the extra lock. Leave it empty until the secret has been created. Paste the same value that night-check printed once. Do not put that value in a chat, a screenshot, or a public page.</p>
-    <p>Bridge reachable is yes only after a successful poll. Logged in is the sign-in flag from the bridge. Forced broken is true only while the current chat has been marked and has not yet been replaced. Health time is the clock time on the last health answer. Browser names the driver, usually Playwright Chromium, or down when the poll fails. Healthy means the current chat can take a send. Chat is the address of the open conversation. Poll is how recently this page asked for status. It asks again every five seconds. If reachable stays no, the program is not running, the URL is wrong, or a public page is trying to call 127.0.0.1.</p>
+    <p>Use this section to check whether this page can talk to your configured bridge URL and whether the host reports an active sign-in. From a public HTTPS origin, a browser cannot connect to a local loopback address; use your own authenticated HTTPS tunnel or open the console locally on the bridge host.</p>
+    <p>The control secret is kept only in memory on hosted pages (never persisted to shared browser storage). Do not paste secrets into chats, screenshots, or public pages.</p>
+    <p>Status fields update every five seconds once a bridge URL is saved. When disconnected, fields display unknown or an em-dash.</p>
   </div>
   <div class="controls">
     <label for="bridge">Bridge URL</label>
-    <div class="row"><input id="bridge" value="http://127.0.0.1:8000" /><button id="save" type="button">Save</button></div>
-    <label for="secret">Internal secret, only if GPT_BRIDGE_INTERNAL_SECRET is set</label>
-    <input id="secret" placeholder="leave empty when the secret is unset" />
+    <div class="row"><input id="bridge" value="" placeholder="https://your-bridge.example" /><button id="save" type="button">Save</button></div>
+    <label for="secret">Operator control secret</label>
+    <input id="secret" type="password" autocomplete="off" placeholder="enter your host control secret" />
     <div class="grid">
       <div class="stat"><b>Bridge reachable</b><span id="reachable">—</span></div>
       <div class="stat"><b>Logged in</b><span id="logged-in">—</span></div>
@@ -379,16 +368,15 @@ button:focus, button:focus-visible, input:focus, input:focus-visible, textarea:f
 <section id="api-reference" class="panel" hidden>
   <h2>6. API Reference</h2>
   <div class="guide">
-    <p>A client needs three values. The base URL is where requests go. On the same computer it is http://127.0.0.1:8000/v1. The key is the word local. It is not a key from platform.openai.com, and it does not bill an OpenAI API account. The model name is gpt-subscription. That name tells the bridge to use the signed-in ChatGPT window. It is not a model id from the public API catalog.</p>
-    <p>Kimi Code uses the base as the provider address, the word local as the key, and gpt-subscription as the model. Write Kimi config writes those three lines into ~/.kimi-code/config.toml on the computer running the server. It leaves other providers in that file alone. The live base below follows the saved Bridge URL, so a tunnel address can be copied after you paste one. Do not share a tunnel address. Anyone who has it can send requests through the signed-in window, because the key is still the word local.</p>
+    <p>Configure your client with the base URL and credentials issued by your own self-hosted bridge. Do not share a live tunnel address or operator secret.</p>
   </div>
   <div class="controls">
     <p>Base URL</p>
-    <p id="openai-base" class="big">http://127.0.0.1:8000/v1</p>
+    <p id="openai-base" class="big">Not configured</p>
     <p>API key</p>
-    <p id="openai-key" class="big">local</p>
+    <p id="openai-key" class="big">Configured on host</p>
     <p>Model</p>
-    <p id="model-value" class="big">gpt-subscription</p>
+    <p id="model-value" class="big">—</p>
     <div class="row">
       <button id="copy-openai-base" type="button">Copy base URL</button>
       <button id="copy-openai-key" type="button">Copy API key</button>
@@ -398,14 +386,14 @@ button:focus, button:focus-visible, input:focus, input:focus-visible, textarea:f
     <label>Live API base, from the saved Bridge URL</label>
     <div class="row"><input id="base" readonly /><button id="copy-base" type="button">Copy live base</button></div>
     <label>API key</label>
-    <div class="row"><input id="key" value="local" readonly /><button id="copy-key" type="button">Copy key</button></div>
+    <div class="row"><input id="key" value="" placeholder="Set on your bridge host" readonly /><button id="copy-key" type="button">Copy key</button></div>
   </div>
 </section>
 <section id="logs" class="panel" hidden>
   <h2>7. Logs</h2>
   <div class="guide">
-    <p>bridge.log is the running record on the computer, in logs/bridge.log. This panel shows only the last twenty lines. They refresh every five seconds, on the same poll as the status rows. A token-shaped string is redacted before it is shown.</p>
-    <p>rotations.jsonl is one JSON record per chat switch. A rotation record has a time, a reason, and the chat address that became active. The reason says why the switch happened, such as a failed send or a marked chat. If the tail is empty, either the server has not written a log yet, or this page cannot reach the computer. A 502 or 503 in the last payload should include a reason and an error code. login_required means the window needs a sign-in. chat_failure means the send itself failed.</p>
+    <p>bridge.log is the running record on the host computer. This panel shows only the last twenty lines, refreshed every five seconds while connected. Token-shaped strings are redacted before display.</p>
+    <p>rotations.jsonl records one JSON entry per chat switch with timestamp, reason, and active session status.</p>
   </div>
   <div class="controls">
     <p>logs/bridge.log</p>
@@ -439,15 +427,19 @@ const store = {
     }
   },
 };
-$("bridge").value = store.getItem("gpt_bridge_url") || (pageIsLocal() ? "http://127.0.0.1:8000" : "");
+$("bridge").value = store.getItem("gpt_bridge_url") || "";
 $("secret").value = store.getItem("gpt_bridge_secret") || "";
 $("token").value = store.getItem("gpt_bridge_token") || "";
 
 function base() { return $("bridge").value.trim().replace(/\/$/, ""); }
-function showBase() { $("base").value = base() + "/v1"; }
+function showBase() { $("base").value = base() ? base() + "/v1" : ""; }
 function headers() {
-  const out = { "Authorization": "Bearer local", "Content-Type": "application/json" };
-  if ($("secret").value.trim()) out["X-GPT-Bridge-Secret"] = $("secret").value.trim();
+  const out = { "Content-Type": "application/json" };
+  const secret = $("secret").value.trim();
+  if (secret) {
+    out["Authorization"] = "Bearer " + secret;
+    out["X-GPT-Bridge-Secret"] = secret;
+  }
   return out;
 }
 function localhostTarget() {
@@ -463,18 +455,18 @@ function pageIsLocal() {
 }
 function paintReach() {
   showBase();
-  $("openai-base").textContent = "http://127.0.0.1:8000/v1";
-  $("openai-key").textContent = "local";
+  $("openai-base").textContent = base() ? base() + "/v1" : "Not configured";
+  $("openai-key").textContent = $("secret").value.trim() ? "Configured in session" : "Configured on host";
   if (!base()) {
     $("reach").textContent = "Enter the address of your bridge to connect for this open dashboard.";
     paintMast("Not connected", "bad");
     return;
   }
   if (!pageIsLocal() && localhostTarget()) {
-    $("reach").textContent = "This page is on the public web. It cannot call 127.0.0.1. Paste the tunnel https URL into Bridge URL, or use the buttons from http://127.0.0.1:8000/dashboard. Do not share that URL.";
+    $("reach").textContent = "This page is on the public web and cannot connect to a loopback address. Enter an authenticated HTTPS tunnel URL or open the console locally on your host.";
     return;
   }
-  $("reach").textContent = "This page will call " + base() + " with Bearer local. Health does not need the key. Control routes do.";
+  $("reach").textContent = "This page will call " + base() + " using your session control secret when configured.";
 }
 function paintLogs(data) {
   const logs = (data && data.logs) || {};
@@ -486,20 +478,20 @@ function paintLogs(data) {
 function setGuide(mode) {
   const banner = $("login-banner");
   if (mode === "in") {
-    banner.textContent = "ChatGPT Logged In";
+    banner.textContent = "Bridge Session Active";
     banner.className = "login-banner ok";
-    $("next-step").textContent = "The bridge is running and ChatGPT is signed in. Next, copy the three API Reference values. A tunnel and Telegram are optional.";
+    $("next-step").textContent = "The bridge is running and reports an active browser session. Review connection values under API Reference.";
     paintMast("Browser signed in", "ok");
     return;
   }
-  banner.textContent = "ChatGPT Not Logged In – Action Required";
+  banner.textContent = "Bridge Sign-In Not Verified";
   banner.className = "login-banner bad";
   if (mode === "down") {
-    $("next-step").textContent = "The bridge is not reachable. On the computer with a screen, open the gpt-bridge folder and run make night-check. Sign in yourself in the window. Leave that terminal open. If this page is on the public web, paste the tunnel https URL into Bridge URL, or open http://127.0.0.1:8000/dashboard on that same computer. Then click I have signed in.";
+    $("next-step").textContent = "The bridge is not reachable. Confirm your local host service is running and that Bridge URL is reachable from this browser.";
     paintMast("Bridge down", "bad");
     return;
   }
-  $("next-step").textContent = "The bridge is running, but ChatGPT is not signed in. On the computer with a screen, run make night-check, or python -m gpt_bridge login. Sign in yourself in the window. Then click I have signed in. Do not type the password on this page.";
+  $("next-step").textContent = "The bridge is running, but the browser session is not signed in. Complete sign-in directly on the host machine, then click I have signed in.";
   paintMast("Sign-in required", "bad");
 }
 function paintMast(text, mode) {
@@ -561,11 +553,11 @@ function paintSecret(health) {
   const line = $("secret-warning");
   if (health.internal_secret_set) {
     line.className = "ok";
-    line.textContent = "Control secret is set. Paste the same value into Internal secret before a tunnel. A control route without X-GPT-Bridge-Secret is rejected.";
+    line.textContent = "Control secret is configured on the host. Enter it in Connection before performing mutating actions.";
     return;
   }
   line.className = "bad";
-  line.textContent = "Do not start a tunnel. GPT_BRIDGE_INTERNAL_SECRET is not set, so anyone who can reach the port can use the key local. Run make night-check or python -m gpt_bridge secret first.";
+  line.textContent = "Do not expose this bridge over a public tunnel until an operator control secret is configured on the host.";
 }
 function paintTelegram(body) {
   if (!body || !body.configured) {
@@ -653,10 +645,10 @@ function explainSecret(err) {
   $("reachable").textContent = "yes";
   $("reachable").className = "ok";
   $("browser").textContent = "up";
-  $("proof").textContent = "The bridge answered 401 missing internal secret. Paste the value night-check printed into Internal secret and click Save.";
-  $("next-step").textContent = "The bridge is running. Paste the control secret into Internal secret and click Save. Account, chat, and model buttons appear after that save.";
-  $("account-status").textContent = "Hidden until Internal secret is saved.";
-  $("models").textContent = "Hidden until Internal secret is saved.";
+  $("proof").textContent = "The bridge returned 401. Enter your host operator control secret in Connection and click Save.";
+  $("next-step").textContent = "The bridge is running. Enter the operator control secret in Connection and click Save. Account, chat, and model controls appear after authentication succeeds.";
+  $("account-status").textContent = "Hidden until operator control secret is saved.";
+  $("models").textContent = "Hidden until operator control secret is saved.";
   paintMast("Secret required", "bad");
   return true;
 }
@@ -810,17 +802,35 @@ function paintModels(body) {
 $("see-models").onclick = () => readModels().catch(show);
 $("prove").onclick = () => call("/v1/chat/completions", {
   method: "POST",
-  body: JSON.stringify({ model: "gpt-subscription", messages: [{ role: "user", content: "Reply with the single word pong." }] })
+  body: JSON.stringify({ model: $("model-value").textContent.trim() || "default", messages: [{ role: "user", content: "Reply with the single word pong." }] })
 }).then((body) => {
   const text = (((body.choices || [])[0] || {}).message || {}).content || JSON.stringify(body);
   $("prove-out").textContent = text;
   $("proof").textContent = "POST /v1/chat/completions returned a reply.";
 }).catch(show);
-$("copy-key").onclick = () => navigator.clipboard.writeText("local").then(() => { $("proof").textContent = "Copied key local"; });
-$("copy-base").onclick = () => navigator.clipboard.writeText(base() + "/v1").then(() => { $("proof").textContent = "Copied " + base() + "/v1"; });
-$("copy-openai-key").onclick = () => navigator.clipboard.writeText("local").then(() => { $("proof").textContent = "Copied API key local"; });
-$("copy-openai-base").onclick = () => navigator.clipboard.writeText("http://127.0.0.1:8000/v1").then(() => { $("proof").textContent = "Copied http://127.0.0.1:8000/v1"; });
-$("copy-model").onclick = () => navigator.clipboard.writeText("gpt-subscription").then(() => { $("proof").textContent = "Copied model gpt-subscription"; });
+$("copy-key").onclick = () => {
+  const value = $("key").value.trim();
+  if (!value) { $("proof").textContent = "No API key configured in this page."; return; }
+  navigator.clipboard.writeText(value).then(() => { $("proof").textContent = "Copied configured API key."; });
+};
+$("copy-base").onclick = () => {
+  if (!base()) { $("proof").textContent = "Configure a Bridge URL first."; return; }
+  navigator.clipboard.writeText(base() + "/v1").then(() => { $("proof").textContent = "Copied live API base URL."; });
+};
+$("copy-openai-key").onclick = () => {
+  const value = $("secret").value.trim();
+  if (!value) { $("proof").textContent = "No session control secret entered."; return; }
+  navigator.clipboard.writeText(value).then(() => { $("proof").textContent = "Copied session control secret."; });
+};
+$("copy-openai-base").onclick = () => {
+  if (!base()) { $("proof").textContent = "Configure a Bridge URL first."; return; }
+  navigator.clipboard.writeText(base() + "/v1").then(() => { $("proof").textContent = "Copied configured base URL."; });
+};
+$("copy-model").onclick = () => {
+  const model = $("model-value").textContent.trim();
+  if (!model || model === "—") { $("proof").textContent = "No active model selected."; return; }
+  navigator.clipboard.writeText(model).then(() => { $("proof").textContent = "Copied active model name."; });
+};
 $("write-kimi").onclick = () => call("/v1/kimi/install", { method: "POST" }).then((body) => {
   $("proof").textContent = (body.written ? "Wrote " : "Already set ") + body.path;
 }).catch(show);

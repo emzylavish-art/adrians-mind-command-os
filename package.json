@@ -3,6 +3,9 @@
   "private": true,
   "sideEffects": false,
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0 <25.0.0"
+  },
   "overrides": {
     "nf3": "0.3.17"
   },
@@ -40,7 +43,9 @@
     "worker:persistent": "node --experimental-strip-types scripts/persistent-worker.mjs",
     "apex:guard": "node scripts/apex-guard.mjs --staged",
     "apex:install-hook": "git config core.hooksPath .githooks && chmod +x .githooks/pre-commit",
-    "apex:skill:check": "node scripts/validate-apex-skill.mjs"
+    "apex:skill:check": "node scripts/validate-apex-skill.mjs",
+    "gate:fast": "bash scripts/fast-gate.sh",
+    "contracts:check": "node scripts/check-version-contracts.mjs"
   },
   "dependencies": {
     "@better-auth/passkey": "1.7.18",
@@ -92,7 +97,6 @@
     "@tanstack/react-start": "^1.168.60",
     "@tanstack/react-table": "^8.21.0",
     "@tanstack/router-plugin": "^1.168.0",
-    "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^5.2.0",
     "3d-force-graph": "^1.79.0",
     "better-auth": "~1.7.18",
@@ -137,6 +141,7 @@
     "@types/pg": "^8.11.10",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
+    "@types/three": "^0.187.0",
     "@types/web-push": "3.6.4",
     "@unlighthouse/core": "^0.19.1",
     "eslint": "^9.20.0",

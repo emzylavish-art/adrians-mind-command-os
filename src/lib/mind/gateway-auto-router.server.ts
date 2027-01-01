@@ -5,6 +5,7 @@ import {
   classifyGatewayRequest, 
   gatewayCandidates 
 } from "./gateway-auto-router.ts";
+import { collectEnvSecrets, redactSecretsText } from "./sse-redact.ts";
 
 let routeHistory: GatewayRouteRecord[] = [];
 
@@ -13,8 +14,9 @@ export function recordGatewayRoute(r: GatewayRouteRecord) {
   if (routeHistory.length > 50) routeHistory.pop();
 }
 
-export function recentGatewayRoutes(): GatewayRouteRecord[] {
-  return routeHistory;
+export function recentGatewayRoutes(ownerId?: string): GatewayRouteRecord[] {
+  if (!ownerId) return routeHistory;
+  return routeHistory.filter((record) => record.ownerId === ownerId);
 }
 
 export function badgeFromRouteRecord(r: GatewayRouteRecord) {
@@ -31,18 +33,12 @@ export function badgeFromRouteRecord(r: GatewayRouteRecord) {
 }
 
 function redact(text: string, env: Record<string, string | undefined>): string {
-  let result = text;
-  for (const key in env) {
-    const val = env[key];
-    if (val && val.length > 5) {
-      result = result.split(val).join("[redacted]");
-    }
-  }
-  return result;
+  const extra = Object.values(env).filter((v): v is string => typeof v === "string" && v.length > 5);
+  return redactSecretsText(text, [...collectEnvSecrets(env), ...extra]);
 }
 
 export async function routeGatewayRequest(
-  input: { text: string; images?: string[]; forced?: GatewayCategory | null; classificationText?: string; timeoutMs?: number; maxAttempts?: number; signal?: AbortSignal },
+  input: { ownerId?: string; text: string; images?: string[]; forced?: GatewayCategory | null; classificationText?: string; timeoutMs?: number; maxAttempts?: number; signal?: AbortSignal },
   deps: { fetchImpl?: typeof fetch; env?: Record<string, string | undefined>; now?: () => number } = {}
 ): Promise<{ record: GatewayRouteRecord; text: string | null }> {
   const fetcher = deps.fetchImpl || fetch;
@@ -156,6 +152,7 @@ export async function routeGatewayRequest(
 
   const record: GatewayRouteRecord = {
     at: new Date(now()).toISOString(),
+    ...(input.ownerId ? { ownerId: input.ownerId } : {}),
     category,
     reasons,
     provider: winnerProvider,

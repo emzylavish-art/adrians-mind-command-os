@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "objective": "Phase 5: harden Rust ProviderBrainVault with zero-dependency volatile memory zeroization and Unix 0700/0600 permissions, verify desktop companion suites & handy-cli.c syntax, and publish honest HG-01..HG-10 hardware-gate status matrix.",
+  "constraints": "Branch feat/chat-work-speak-locked-os. Zero fake hardware passes: Windows, iOS Safari, Android Chrome, and Android/iOS native builds remain REQUIRES_HARDWARE_DEVICE. Do not add external Cargo dependencies that break offline lock compatibility.",
+  "sourceOfTruth": "adrians-mind-os-antigravity-master-306-blueprint.pdf and Desktop Companion Skydive-Inspired Blueprint (HG-01..HG-10).",
+  "scope": "native/desktop/ProviderBrainVault/src/{scrub,lib,main}.rs and src/lib/mind/desktop-hardware-gates.{ts,test.ts}.",
+  "acceptanceCriteria": [
+    "scrub.rs ZeroizingKey/ZeroizingBytes clear memory via write_volatile + compiler_fence(SeqCst) and enforce Unix 0700/0600 modes (verified via rustc --edition 2021 --test).",
+    "lib.rs and main.rs wrap keys, decoded plaintext, and stdin payloads in ZeroizingKey/ZeroizingBytes/volatile_zero.",
+    "Desktop companion unit tests (19/19) and handy-cli.c gcc -Wall -Wextra -fsyntax-only pass.",
+    "HG-01..HG-10 matrix truthfully marks 4 UNIT_VERIFIED, 1 BLOCKED_OFFLINE_REGISTRY (libdbus-dev missing), and 5 REQUIRES_HARDWARE_DEVICE."
+  ],
+  "implementation": {
+    "summary": "Added scrub.rs with volatile_zero, ZeroizingKey, ZeroizingBytes, restrict_dir_0700, restrict_file_0600; wired into lib.rs and main.rs; added honest HG-01..HG-10 matrix and unit test.",
+    "files": [
+      "native/desktop/ProviderBrainVault/src/lib.rs",
+      "native/desktop/ProviderBrainVault/src/main.rs",
+      "native/desktop/ProviderBrainVault/src/scrub.rs",
+      "src/lib/mind/desktop-hardware-gates.test.ts",
+      "src/lib/mind/desktop-hardware-gates.ts"
+    ]
+  },
+  "verification": [
+    "rustc --edition 2021 --test native/desktop/ProviderBrainVault/src/scrub.rs -> 2/2 passed.",
+    "node --test desktop/dictation-companion.test.cjs desktop/engines/adrian-agents/{failover,relay,runtime,windows-acceptance}.test.mjs -> 19/19 passed.",
+    "gcc -I/tmp/win-stub -Wall -Wextra -fsyntax-only desktop/engines/handy-cli.c -> 0 warnings, 0 errors.",
+    "cargo test attempted once (25s cap): blocked on missing Linux system package libdbus-dev / pkg-config for libdbus-sys.",
+    "fast-gate.sh task-1690 included desktop-hardware-gates, provider-brain-native-vault, provider-brain-desktop-vault, dictation, realtime-session tests: 65/65 total PASS."
+  ],
+  "risks": "Full Cargo crate compilation (aes-gcm/keyring) was not executed on this VM because libdbus-dev/pkg-config is absent; real Windows/macOS/iOS/Android hardware verification remains pending (HG-06..HG-10)."
+}

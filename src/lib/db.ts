@@ -15,6 +15,16 @@ export type DbSource = "neon" | "pglite";
 const databaseUrl =
   typeof process !== "undefined" ? resolveDatabaseUrl(process.env) : undefined;
 
+if (
+  typeof process !== "undefined" &&
+  process.env.VERCEL === "1" &&
+  !databaseUrl &&
+  process.env.ALLOW_EPHEMERAL_PGLITE !== "1" &&
+  !process.env.NODE_TEST_CONTEXT
+) {
+  throw new Error("DATABASE_URL or POSTGRES_URL must be configured on Vercel production deployments.");
+}
+
 /**
  * Active backend: real **Postgres** when `DATABASE_URL` or `POSTGRES_URL` is set
  * (deployed / configured sandbox), otherwise a local embedded **PGLite**
@@ -142,7 +152,7 @@ function createNeonSql(): Promise<Sql> {
         await client.query("COMMIT");
         return result;
       } catch (error) {
-        await client.query("ROLLBACK");
+        await client.query("ROLLBACK").catch(() => undefined);
         throw error;
       }
     });
@@ -307,3 +317,33 @@ export function ensureDbReady(): Promise<void> {
     await verifyDatabaseReadiness(sql);
   });
 }
+
+/**
+ * Execute `fn` inside a database transaction scoped to a single tenant via
+ * `SET LOCAL app.current_user_id` (`set_config(..., true)`).
+ *
+ * Uses parameterized `set_config` so user IDs can never interpolate into SQL,
+ * and `is_local = true` so the setting clears automatically on COMMIT or
+ * ROLLBACK (safe with pooled Neon/Supabase connections).
+ *
+ * Fails closed on empty/whitespace user IDs.
+ */
+export async function withUserScope<T>(
+  userId: string,
+  fn: (tx: Sql) => Promise<T>,
+  sqlClient?: Sql,
+): Promise<T> {
+  const normalizedUserId = typeof userId === "string" ? userId.trim() : "";
+  if (!normalizedUserId) {
+    throw new Error("withUserScope requires a non-empty userId.");
+  }
+  const sql = sqlClient ?? (await getSql());
+  if (!sql.transaction) {
+    throw new Error("Database client does not support transactional user scoping.");
+  }
+  return sql.transaction(async (tx) => {
+    await tx.query("SELECT set_config('app.current_user_id', $1, true)", [normalizedUserId]);
+    return fn(tx);
+  });
+}
+

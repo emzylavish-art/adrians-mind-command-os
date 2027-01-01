@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.adriansmindos.phonecontrol">
+
+    <!-- Thin mobile execution surface (no root). User grants AccessibilityService explicitly once. -->
+    <!-- Requires Android SDK build and real-device safety verification before release. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <application
+        android:allowBackup="false"
+        android:label="Mind OS Phone Control"
+        android:supportsRtl="true"
+        android:usesCleartextTraffic="false">
+
+        <service
+            android:name=".PhoneControlAccessibilityService"
+            android:exported="false"
+            android:label="Mind OS Phone Control"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/phone_control_accessibility_config" />
+        </service>
+    </application>
+</manifest>

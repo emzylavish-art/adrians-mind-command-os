@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "objective": "Phase 4 + Credit-Max Tooling: upgrade GEMINI.md bootstrap, add scripts/fast-gate.sh, ship synchronized version contracts and 3-tier Phone Control App safety controller (TS + Android Kotlin + iOS macOS cloud-build workflow), enforce restrictive tenant-isolation RLS policies in migration 0049 across all 59 mind_* tables, implement Nitro per-request CSP nonces (BUG-298), and fix mobile guided-tip overlap.",
+  "constraints": "Branch feat/chat-work-speak-locked-os off 12f9329 (base 41dffde0ad16625efea19889059bbf349ad369cc). Never commit/push to main. Zero edits to command-app.tsx or chat-pane.tsx. Strict $0 free-first policy. Do not enable FORCE ROW LEVEL SECURITY until per-query SET LOCAL app.current_user_id lands.",
+  "sourceOfTruth": "MIND_OS_SELECTIVE_3D_NYX_PHONE_ONBOARDING_BLUEPRINT.md, adrians-mind-os-antigravity-master-306-blueprint.pdf (BUG-207, BUG-298), and blood-gateway/{safety_controller,phone_pairing}.blood.",
+  "scope": "Credit-max scripts/fast-gate.sh, GEMINI.md bootstrap, phone-control-contract.ts, pairing manifest/router updates, Android AccessibilityService & iOS cloud-build scaffolds, migrations/0049_restrictive_rls_policies.sql, src/lib/security/csp-nonce.ts, server/middleware/csp-nonce.ts, mobile guided-tip CSS fix, and unit/PGlite tests.",
+  "acceptanceCriteria": [
+    "phone-control-contract.ts matches safety_controller.blood and phone_pairing.blood 1:1 (fail-closed, 3 tiers, sensitive redaction, epoch bump).",
+    "GET /api/mind/pairing/manifest exposes RELEASE_VERSION_CONTRACTS and phoneControl platform capabilities without leaking secrets.",
+    "SilentEdgeRouter displays synchronized contract version and dispatches POST /api/mind/pairing/stop with honest status feedback.",
+    "migrations/0049_restrictive_rls_policies.sql creates 59 idempotent tenant-isolation policies referencing public.mind_rls_actor_id() verified in PGlite.",
+    "csp-nonce.ts and server/middleware/csp-nonce.ts emit per-request script-src nonces without unsafe-inline, skipping /api/* and SAMEORIGIN frame HTML.",
+    "All 65 targeted tests, css-parse-check, visual:css (0 errors), typecheck, build, Blood checks (29/29), and apex-guard pass."
+  ],
+  "implementation": {
+    "summary": "Added scripts/fast-gate.sh and GEMINI.md credit-max rules, synchronized phone control contracts and 3-tier safety controller across TS/Android/manifest/SilentEdgeRouter, added iOS macOS cloud-build workflow, created idempotent migration 0049 covering all 59 mind_* tables, implemented chunk-safe streaming CSP nonce Nitro middleware (BUG-298), and moved mobile guided tip below the 56px header.",
+    "files": [
+      ".github/workflows/phone-ios-cloud-build.yml",
+      "GEMINI.md",
+      "migrations/0049_restrictive_rls_policies.sql",
+      "native/android/PhoneControlService/AndroidManifest.xml",
+      "native/android/PhoneControlService/PhoneControlAccessibilityService.kt",
+      "native/android/PhoneControlService/PhoneSafetyController.kt",
+      "scripts/fast-gate.sh",
+      "server/middleware/csp-nonce.ts",
+      "src/components/mind/silent-edge-router.tsx",
+      "src/lib/mind/phase4-rls-csp-phone.test.ts",
+      "src/lib/mind/phone-control-contract.test.ts",
+      "src/lib/mind/phone-control-contract.ts",
+      "src/lib/mind/silent-edge-router.ts",
+      "src/lib/security/csp-nonce.ts",
+      "src/routes/api/mind/pairing/manifest.ts",
+      "src/styles/mind-os-phase3-selective3d.css"
+    ]
+  },
+  "verification": [
+    "bash scripts/fast-gate.sh (task-1690): 65/65 tests PASS, CSS_PARSE_CHECK_PASS, visual:css 0 errors (5275 warnings), typecheck PASS, build PASS (8.77s), Blood 29/29 PASS & self-check ok.",
+    "PGlite migration runner verified 59/59 *_tenant_isolation policies referencing mind_rls_actor_id() and idempotent re-run of 0049.",
+    "Live HTTP CSP nonce header & 390x844 Playwright check scheduled in Phase 6 final verification pass."
+  ],
+  "risks": "Android Kotlin AccessibilityService and iOS cloud-build workflow are scaffolded only and require real SDK/device/signing verification; migration 0049 omits FORCE ROW LEVEL SECURITY until per-query SET LOCAL app.current_user_id is rolled out; Blood std.crypto remains unaudited pre-alpha."
+}

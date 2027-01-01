@@ -69,6 +69,10 @@ export function createBuiltinMcpServer(getSql: BuiltinSqlProvider = defaultGetSq
     async ({ command }) => asContent(await pcRunShell({ command, ownerId })),
   );
 
+  const allowHostedSqlMcp = (sqlClient: SqlLike) =>
+    process.env.ALLOW_HOSTED_SQL_MCP === "1" ||
+    (sqlClient.engine !== "postgres" && !(process.env.VERCEL === "1" && sqlClient.engine !== "pglite"));
+
   server.registerTool(
     "pglite_query",
     {
@@ -79,6 +83,9 @@ export function createBuiltinMcpServer(getSql: BuiltinSqlProvider = defaultGetSq
     },
     async ({ sql }) => {
       const sqlClient = await getSql();
+      if (!allowHostedSqlMcp(sqlClient)) {
+        return asContent({ ok: false, status: "error", text: "Direct SQL MCP tools are disabled on hosted multi-tenant Postgres." });
+      }
       return asContent(await pgliteQuery({ sql, sqlClient }));
     },
   );
@@ -91,6 +98,9 @@ export function createBuiltinMcpServer(getSql: BuiltinSqlProvider = defaultGetSq
     },
     async () => {
       const sqlClient = await getSql();
+      if (!allowHostedSqlMcp(sqlClient)) {
+        return asContent({ ok: false, status: "error", text: "Direct SQL MCP tools are disabled on hosted multi-tenant Postgres." });
+      }
       return asContent(await pgliteListSchema({ sqlClient }));
     },
   );

@@ -22,17 +22,21 @@ import { Route as ResearchRouteImport } from './routes/research'
 import { Route as SharedChatRouteImport } from './routes/shared-chat'
 import { Route as SocialRouteImport } from './routes/social'
 import { Route as UnauthorizedRouteImport } from './routes/unauthorized'
+import { Route as ApiSplatRouteImport } from './routes/api/$'
 import { Route as AuthCallbackRouteImport } from './routes/auth/callback'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiMindAccountPhotoRouteImport } from './routes/api/mind/account-photo'
 import { Route as ApiMindAccountProfileRouteImport } from './routes/api/mind/account-profile'
 import { Route as ApiMindAgentRouteImport } from './routes/api/mind/agent'
+import { Route as ApiMindColabRouteImport } from './routes/api/mind/colab'
 import { Route as ApiMindDesktopUpdateRouteImport } from './routes/api/mind/desktop-update'
 import { Route as ApiMindDispatchPolicyRouteImport } from './routes/api/mind/dispatch-policy'
 import { Route as ApiMindGatewayRouterRouteImport } from './routes/api/mind/gateway-router'
+import { Route as ApiMindHarnessesRouteImport } from './routes/api/mind/harnesses'
 import { Route as ApiMindHealthRouteImport } from './routes/api/mind/health'
 import { Route as ApiMindManagedBrowserRouteImport } from './routes/api/mind/managed-browser'
 import { Route as ApiMindMemoryPolicyRouteImport } from './routes/api/mind/memory-policy'
+import { Route as ApiMindMemorySpineRouteImport } from './routes/api/mind/memory-spine'
 import { Route as ApiMindNotificationsRouteImport } from './routes/api/mind/notifications'
 import { Route as ApiMindPermissionsRouteImport } from './routes/api/mind/permissions'
 import { Route as ApiMindProviderBrainVaultRouteImport } from './routes/api/mind/provider-brain-vault'
@@ -104,6 +108,7 @@ import { Route as ApiMindVoiceCallRouteImport } from './routes/api/mind/voice/ca
 import { Route as ApiMindVoiceSessionRouteImport } from './routes/api/mind/voice/session'
 import { Route as ApiMindVoiceSttRouteImport } from './routes/api/mind/voice/stt'
 import { Route as ApiMindVoiceTtsRouteImport } from './routes/api/mind/voice/tts'
+import { Route as ApiMindVoiceVoicesRouteImport } from './routes/api/mind/voice/voices'
 import { Route as ApiMindMediaCloudFetchRouteImport } from './routes/api/mind/media/cloud/fetch'
 import { Route as ApiMindMediaCloudListRouteImport } from './routes/api/mind/media/cloud/list'
 import { Route as ApiMindMediaCloudStatusRouteImport } from './routes/api/mind/media/cloud/status'
@@ -183,6 +188,11 @@ const UnauthorizedRoute = UnauthorizedRouteImport.update({
   path: '/unauthorized',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiSplatRoute = ApiSplatRouteImport.update({
+  id: '/api/$',
+  path: '/api/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthCallbackRoute = AuthCallbackRouteImport.update({
   id: '/auth/callback',
   path: '/auth/callback',
@@ -208,6 +218,11 @@ const ApiMindAgentRoute = ApiMindAgentRouteImport.update({
   path: '/api/mind/agent',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiMindColabRoute = ApiMindColabRouteImport.update({
+  id: '/api/mind/colab',
+  path: '/api/mind/colab',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiMindDesktopUpdateRoute = ApiMindDesktopUpdateRouteImport.update({
   id: '/api/mind/desktop-update',
   path: '/api/mind/desktop-update',
@@ -223,6 +238,11 @@ const ApiMindGatewayRouterRoute = ApiMindGatewayRouterRouteImport.update({
   path: '/api/mind/gateway-router',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiMindHarnessesRoute = ApiMindHarnessesRouteImport.update({
+  id: '/api/mind/harnesses',
+  path: '/api/mind/harnesses',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiMindHealthRoute = ApiMindHealthRouteImport.update({
   id: '/api/mind/health',
   path: '/api/mind/health',
@@ -236,6 +256,11 @@ const ApiMindManagedBrowserRoute = ApiMindManagedBrowserRouteImport.update({
 const ApiMindMemoryPolicyRoute = ApiMindMemoryPolicyRouteImport.update({
   id: '/api/mind/memory-policy',
   path: '/api/mind/memory-policy',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMindMemorySpineRoute = ApiMindMemorySpineRouteImport.update({
+  id: '/api/mind/memory-spine',
+  path: '/api/mind/memory-spine',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiMindNotificationsRoute = ApiMindNotificationsRouteImport.update({
@@ -596,6 +621,11 @@ const ApiMindVoiceTtsRoute = ApiMindVoiceTtsRouteImport.update({
   path: '/api/mind/voice/tts',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiMindVoiceVoicesRoute = ApiMindVoiceVoicesRouteImport.update({
+  id: '/api/mind/voice/voices',
+  path: '/api/mind/voice/voices',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiMindMediaCloudFetchRoute = ApiMindMediaCloudFetchRouteImport.update({
   id: '/api/mind/media/cloud/fetch',
   path: '/api/mind/media/cloud/fetch',
@@ -685,17 +715,21 @@ export interface FileRoutesByFullPath {
   '/shared-chat': typeof SharedChatRoute
   '/social': typeof SocialRoute
   '/unauthorized': typeof UnauthorizedRoute
+  '/api/$': typeof ApiSplatRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/mind/account-photo': typeof ApiMindAccountPhotoRoute
   '/api/mind/account-profile': typeof ApiMindAccountProfileRoute
   '/api/mind/agent': typeof ApiMindAgentRoute
+  '/api/mind/colab': typeof ApiMindColabRoute
   '/api/mind/desktop-update': typeof ApiMindDesktopUpdateRoute
   '/api/mind/dispatch-policy': typeof ApiMindDispatchPolicyRoute
   '/api/mind/gateway-router': typeof ApiMindGatewayRouterRoute
+  '/api/mind/harnesses': typeof ApiMindHarnessesRoute
   '/api/mind/health': typeof ApiMindHealthRoute
   '/api/mind/managed-browser': typeof ApiMindManagedBrowserRoute
   '/api/mind/memory-policy': typeof ApiMindMemoryPolicyRoute
+  '/api/mind/memory-spine': typeof ApiMindMemorySpineRoute
   '/api/mind/notifications': typeof ApiMindNotificationsRouteWithChildren
   '/api/mind/permissions': typeof ApiMindPermissionsRoute
   '/api/mind/provider-brain-vault': typeof ApiMindProviderBrainVaultRoute
@@ -767,6 +801,7 @@ export interface FileRoutesByFullPath {
   '/api/mind/voice/session': typeof ApiMindVoiceSessionRoute
   '/api/mind/voice/stt': typeof ApiMindVoiceSttRoute
   '/api/mind/voice/tts': typeof ApiMindVoiceTtsRoute
+  '/api/mind/voice/voices': typeof ApiMindVoiceVoicesRoute
   '/api/mind/media/cloud/fetch': typeof ApiMindMediaCloudFetchRoute
   '/api/mind/media/cloud/list': typeof ApiMindMediaCloudListRoute
   '/api/mind/media/cloud/status': typeof ApiMindMediaCloudStatusRoute
@@ -795,17 +830,21 @@ export interface FileRoutesByTo {
   '/shared-chat': typeof SharedChatRoute
   '/social': typeof SocialRoute
   '/unauthorized': typeof UnauthorizedRoute
+  '/api/$': typeof ApiSplatRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/mind/account-photo': typeof ApiMindAccountPhotoRoute
   '/api/mind/account-profile': typeof ApiMindAccountProfileRoute
   '/api/mind/agent': typeof ApiMindAgentRoute
+  '/api/mind/colab': typeof ApiMindColabRoute
   '/api/mind/desktop-update': typeof ApiMindDesktopUpdateRoute
   '/api/mind/dispatch-policy': typeof ApiMindDispatchPolicyRoute
   '/api/mind/gateway-router': typeof ApiMindGatewayRouterRoute
+  '/api/mind/harnesses': typeof ApiMindHarnessesRoute
   '/api/mind/health': typeof ApiMindHealthRoute
   '/api/mind/managed-browser': typeof ApiMindManagedBrowserRoute
   '/api/mind/memory-policy': typeof ApiMindMemoryPolicyRoute
+  '/api/mind/memory-spine': typeof ApiMindMemorySpineRoute
   '/api/mind/notifications': typeof ApiMindNotificationsRouteWithChildren
   '/api/mind/permissions': typeof ApiMindPermissionsRoute
   '/api/mind/provider-brain-vault': typeof ApiMindProviderBrainVaultRoute
@@ -877,6 +916,7 @@ export interface FileRoutesByTo {
   '/api/mind/voice/session': typeof ApiMindVoiceSessionRoute
   '/api/mind/voice/stt': typeof ApiMindVoiceSttRoute
   '/api/mind/voice/tts': typeof ApiMindVoiceTtsRoute
+  '/api/mind/voice/voices': typeof ApiMindVoiceVoicesRoute
   '/api/mind/media/cloud/fetch': typeof ApiMindMediaCloudFetchRoute
   '/api/mind/media/cloud/list': typeof ApiMindMediaCloudListRoute
   '/api/mind/media/cloud/status': typeof ApiMindMediaCloudStatusRoute
@@ -906,17 +946,21 @@ export interface FileRoutesById {
   '/shared-chat': typeof SharedChatRoute
   '/social': typeof SocialRoute
   '/unauthorized': typeof UnauthorizedRoute
+  '/api/$': typeof ApiSplatRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/mind/account-photo': typeof ApiMindAccountPhotoRoute
   '/api/mind/account-profile': typeof ApiMindAccountProfileRoute
   '/api/mind/agent': typeof ApiMindAgentRoute
+  '/api/mind/colab': typeof ApiMindColabRoute
   '/api/mind/desktop-update': typeof ApiMindDesktopUpdateRoute
   '/api/mind/dispatch-policy': typeof ApiMindDispatchPolicyRoute
   '/api/mind/gateway-router': typeof ApiMindGatewayRouterRoute
+  '/api/mind/harnesses': typeof ApiMindHarnessesRoute
   '/api/mind/health': typeof ApiMindHealthRoute
   '/api/mind/managed-browser': typeof ApiMindManagedBrowserRoute
   '/api/mind/memory-policy': typeof ApiMindMemoryPolicyRoute
+  '/api/mind/memory-spine': typeof ApiMindMemorySpineRoute
   '/api/mind/notifications': typeof ApiMindNotificationsRouteWithChildren
   '/api/mind/permissions': typeof ApiMindPermissionsRoute
   '/api/mind/provider-brain-vault': typeof ApiMindProviderBrainVaultRoute
@@ -988,6 +1032,7 @@ export interface FileRoutesById {
   '/api/mind/voice/session': typeof ApiMindVoiceSessionRoute
   '/api/mind/voice/stt': typeof ApiMindVoiceSttRoute
   '/api/mind/voice/tts': typeof ApiMindVoiceTtsRoute
+  '/api/mind/voice/voices': typeof ApiMindVoiceVoicesRoute
   '/api/mind/media/cloud/fetch': typeof ApiMindMediaCloudFetchRoute
   '/api/mind/media/cloud/list': typeof ApiMindMediaCloudListRoute
   '/api/mind/media/cloud/status': typeof ApiMindMediaCloudStatusRoute
@@ -1018,17 +1063,21 @@ export interface FileRouteTypes {
     | '/shared-chat'
     | '/social'
     | '/unauthorized'
+    | '/api/$'
     | '/auth/callback'
     | '/api/auth/$'
     | '/api/mind/account-photo'
     | '/api/mind/account-profile'
     | '/api/mind/agent'
+    | '/api/mind/colab'
     | '/api/mind/desktop-update'
     | '/api/mind/dispatch-policy'
     | '/api/mind/gateway-router'
+    | '/api/mind/harnesses'
     | '/api/mind/health'
     | '/api/mind/managed-browser'
     | '/api/mind/memory-policy'
+    | '/api/mind/memory-spine'
     | '/api/mind/notifications'
     | '/api/mind/permissions'
     | '/api/mind/provider-brain-vault'
@@ -1100,6 +1149,7 @@ export interface FileRouteTypes {
     | '/api/mind/voice/session'
     | '/api/mind/voice/stt'
     | '/api/mind/voice/tts'
+    | '/api/mind/voice/voices'
     | '/api/mind/media/cloud/fetch'
     | '/api/mind/media/cloud/list'
     | '/api/mind/media/cloud/status'
@@ -1128,17 +1178,21 @@ export interface FileRouteTypes {
     | '/shared-chat'
     | '/social'
     | '/unauthorized'
+    | '/api/$'
     | '/auth/callback'
     | '/api/auth/$'
     | '/api/mind/account-photo'
     | '/api/mind/account-profile'
     | '/api/mind/agent'
+    | '/api/mind/colab'
     | '/api/mind/desktop-update'
     | '/api/mind/dispatch-policy'
     | '/api/mind/gateway-router'
+    | '/api/mind/harnesses'
     | '/api/mind/health'
     | '/api/mind/managed-browser'
     | '/api/mind/memory-policy'
+    | '/api/mind/memory-spine'
     | '/api/mind/notifications'
     | '/api/mind/permissions'
     | '/api/mind/provider-brain-vault'
@@ -1210,6 +1264,7 @@ export interface FileRouteTypes {
     | '/api/mind/voice/session'
     | '/api/mind/voice/stt'
     | '/api/mind/voice/tts'
+    | '/api/mind/voice/voices'
     | '/api/mind/media/cloud/fetch'
     | '/api/mind/media/cloud/list'
     | '/api/mind/media/cloud/status'
@@ -1238,17 +1293,21 @@ export interface FileRouteTypes {
     | '/shared-chat'
     | '/social'
     | '/unauthorized'
+    | '/api/$'
     | '/auth/callback'
     | '/api/auth/$'
     | '/api/mind/account-photo'
     | '/api/mind/account-profile'
     | '/api/mind/agent'
+    | '/api/mind/colab'
     | '/api/mind/desktop-update'
     | '/api/mind/dispatch-policy'
     | '/api/mind/gateway-router'
+    | '/api/mind/harnesses'
     | '/api/mind/health'
     | '/api/mind/managed-browser'
     | '/api/mind/memory-policy'
+    | '/api/mind/memory-spine'
     | '/api/mind/notifications'
     | '/api/mind/permissions'
     | '/api/mind/provider-brain-vault'
@@ -1320,6 +1379,7 @@ export interface FileRouteTypes {
     | '/api/mind/voice/session'
     | '/api/mind/voice/stt'
     | '/api/mind/voice/tts'
+    | '/api/mind/voice/voices'
     | '/api/mind/media/cloud/fetch'
     | '/api/mind/media/cloud/list'
     | '/api/mind/media/cloud/status'
@@ -1349,17 +1409,21 @@ export interface RootRouteChildren {
   SharedChatRoute: typeof SharedChatRoute
   SocialRoute: typeof SocialRoute
   UnauthorizedRoute: typeof UnauthorizedRoute
+  ApiSplatRoute: typeof ApiSplatRoute
   AuthCallbackRoute: typeof AuthCallbackRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiMindAccountPhotoRoute: typeof ApiMindAccountPhotoRoute
   ApiMindAccountProfileRoute: typeof ApiMindAccountProfileRoute
   ApiMindAgentRoute: typeof ApiMindAgentRoute
+  ApiMindColabRoute: typeof ApiMindColabRoute
   ApiMindDesktopUpdateRoute: typeof ApiMindDesktopUpdateRoute
   ApiMindDispatchPolicyRoute: typeof ApiMindDispatchPolicyRoute
   ApiMindGatewayRouterRoute: typeof ApiMindGatewayRouterRoute
+  ApiMindHarnessesRoute: typeof ApiMindHarnessesRoute
   ApiMindHealthRoute: typeof ApiMindHealthRoute
   ApiMindManagedBrowserRoute: typeof ApiMindManagedBrowserRoute
   ApiMindMemoryPolicyRoute: typeof ApiMindMemoryPolicyRoute
+  ApiMindMemorySpineRoute: typeof ApiMindMemorySpineRoute
   ApiMindNotificationsRoute: typeof ApiMindNotificationsRouteWithChildren
   ApiMindPermissionsRoute: typeof ApiMindPermissionsRoute
   ApiMindProviderBrainVaultRoute: typeof ApiMindProviderBrainVaultRoute
@@ -1430,6 +1494,7 @@ export interface RootRouteChildren {
   ApiMindVoiceSessionRoute: typeof ApiMindVoiceSessionRoute
   ApiMindVoiceSttRoute: typeof ApiMindVoiceSttRoute
   ApiMindVoiceTtsRoute: typeof ApiMindVoiceTtsRoute
+  ApiMindVoiceVoicesRoute: typeof ApiMindVoiceVoicesRoute
   ApiMindMediaCloudFetchRoute: typeof ApiMindMediaCloudFetchRoute
   ApiMindMediaCloudListRoute: typeof ApiMindMediaCloudListRoute
   ApiMindMediaCloudStatusRoute: typeof ApiMindMediaCloudStatusRoute
@@ -1538,6 +1603,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof UnauthorizedRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/$': {
+      id: '/api/$'
+      path: '/api/$'
+      fullPath: '/api/$'
+      preLoaderRoute: typeof ApiSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/auth/callback': {
       id: '/auth/callback'
       path: '/auth/callback'
@@ -1573,6 +1645,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiMindAgentRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/mind/colab': {
+      id: '/api/mind/colab'
+      path: '/api/mind/colab'
+      fullPath: '/api/mind/colab'
+      preLoaderRoute: typeof ApiMindColabRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/mind/desktop-update': {
       id: '/api/mind/desktop-update'
       path: '/api/mind/desktop-update'
@@ -1594,6 +1673,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiMindGatewayRouterRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/mind/harnesses': {
+      id: '/api/mind/harnesses'
+      path: '/api/mind/harnesses'
+      fullPath: '/api/mind/harnesses'
+      preLoaderRoute: typeof ApiMindHarnessesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/mind/health': {
       id: '/api/mind/health'
       path: '/api/mind/health'
@@ -1613,6 +1699,13 @@ declare module '@tanstack/react-router' {
       path: '/api/mind/memory-policy'
       fullPath: '/api/mind/memory-policy'
       preLoaderRoute: typeof ApiMindMemoryPolicyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/mind/memory-spine': {
+      id: '/api/mind/memory-spine'
+      path: '/api/mind/memory-spine'
+      fullPath: '/api/mind/memory-spine'
+      preLoaderRoute: typeof ApiMindMemorySpineRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/mind/notifications': {
@@ -2112,6 +2205,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiMindVoiceTtsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/mind/voice/voices': {
+      id: '/api/mind/voice/voices'
+      path: '/api/mind/voice/voices'
+      fullPath: '/api/mind/voice/voices'
+      preLoaderRoute: typeof ApiMindVoiceVoicesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/mind/media/cloud/fetch': {
       id: '/api/mind/media/cloud/fetch'
       path: '/api/mind/media/cloud/fetch'
@@ -2231,17 +2331,21 @@ const rootRouteChildren: RootRouteChildren = {
   SharedChatRoute: SharedChatRoute,
   SocialRoute: SocialRoute,
   UnauthorizedRoute: UnauthorizedRoute,
+  ApiSplatRoute: ApiSplatRoute,
   AuthCallbackRoute: AuthCallbackRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiMindAccountPhotoRoute: ApiMindAccountPhotoRoute,
   ApiMindAccountProfileRoute: ApiMindAccountProfileRoute,
   ApiMindAgentRoute: ApiMindAgentRoute,
+  ApiMindColabRoute: ApiMindColabRoute,
   ApiMindDesktopUpdateRoute: ApiMindDesktopUpdateRoute,
   ApiMindDispatchPolicyRoute: ApiMindDispatchPolicyRoute,
   ApiMindGatewayRouterRoute: ApiMindGatewayRouterRoute,
+  ApiMindHarnessesRoute: ApiMindHarnessesRoute,
   ApiMindHealthRoute: ApiMindHealthRoute,
   ApiMindManagedBrowserRoute: ApiMindManagedBrowserRoute,
   ApiMindMemoryPolicyRoute: ApiMindMemoryPolicyRoute,
+  ApiMindMemorySpineRoute: ApiMindMemorySpineRoute,
   ApiMindNotificationsRoute: ApiMindNotificationsRouteWithChildren,
   ApiMindPermissionsRoute: ApiMindPermissionsRoute,
   ApiMindProviderBrainVaultRoute: ApiMindProviderBrainVaultRoute,
@@ -2312,6 +2416,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiMindVoiceSessionRoute: ApiMindVoiceSessionRoute,
   ApiMindVoiceSttRoute: ApiMindVoiceSttRoute,
   ApiMindVoiceTtsRoute: ApiMindVoiceTtsRoute,
+  ApiMindVoiceVoicesRoute: ApiMindVoiceVoicesRoute,
   ApiMindMediaCloudFetchRoute: ApiMindMediaCloudFetchRoute,
   ApiMindMediaCloudListRoute: ApiMindMediaCloudListRoute,
   ApiMindMediaCloudStatusRoute: ApiMindMediaCloudStatusRoute,

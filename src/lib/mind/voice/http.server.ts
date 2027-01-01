@@ -246,7 +246,12 @@ export async function handleVoiceTts(request: Request, deps: VoiceHttpDeps = {})
   if (!parsed.ok) return json({ ok: false, code: "chat_failed", error: parsed.error, dispatched: false });
   const env = deps.env ?? process.env;
   const voiceId = typeof read.body.voiceId === "string" ? read.body.voiceId : undefined;
-  const selected = await resolveSelectedSpeechCredential(opened.userId, read.body.provider, { env, secretsPath: deps.secretsPath, customCredential: deps.customCredential });
+  const isAuto = read.body.provider === "auto";
+  const initialChoice = isAuto ? "xai" : read.body.provider;
+  let selected = await resolveSelectedSpeechCredential(opened.userId, initialChoice, { env, secretsPath: deps.secretsPath, customCredential: deps.customCredential });
+  if (!selected.ok && isAuto) {
+    selected = await resolveSelectedSpeechCredential(opened.userId, "openai", { env, secretsPath: deps.secretsPath, customCredential: deps.customCredential });
+  }
   if (!selected.ok) return json({ ok: false, code: "provider_not_configured", error: selected.error, dispatched: false });
   const context = speechContext(request, read.body, selected, "tts", { text: parsed.text, voiceId });
   const circuits = await voiceCircuits(deps);
@@ -270,9 +275,21 @@ export async function handleVoiceTts(request: Request, deps: VoiceHttpDeps = {})
   }
   const tracker = createVoiceUsageTracker(opened.userId, { operationId: context.operationId, fetchImpl: deps.fetchImpl, record: deps.recordUsage });
   let spoken: { ok: true; audio: string; mime: "audio/mpeg" | "audio/wav"; provider: string } | { ok: false; provider: null; error: string; status?: number; retryAfterHeader?: string | null } | { ok: false; dispatched: false; error: string };
+  let routedProvider = selected.provider;
   try {
     spoken = await runSettledDispatch(opened.userId, reserved.reservationId, async () => {
       const reply = await speakSelected({ selected, text: parsed.text, voiceId, fetchImpl: tracker.fetch("speech") });
+      if (!tracker.error && !reply.ok && isAuto && (selected.provider === "xai" || selected.provider === "openai")) {
+        const altChoice = selected.provider === "xai" ? "openai" : "xai";
+        const altCred = await resolveSelectedSpeechCredential(opened.userId, altChoice, { env, secretsPath: deps.secretsPath, customCredential: deps.customCredential });
+        if (altCred.ok) {
+          const fallbackReply = await speakSelected({ selected: altCred, text: parsed.text, voiceId, fetchImpl: tracker.fetch("speech") });
+          if (fallbackReply.ok) {
+            routedProvider = altCred.provider;
+            return fallbackReply;
+          }
+        }
+      }
       return tracker.error ? { ok: false as const, dispatched: false, error: tracker.error } : reply;
     }, deps.settle);
   } catch (error) {
@@ -298,7 +315,7 @@ export async function handleVoiceTts(request: Request, deps: VoiceHttpDeps = {})
     return providerOrNetwork(spoken.error);
   }
   circuits?.success(circuitKey);
-  return json({ ok: true, audio: spoken.audio, mime: spoken.mime, provider: spoken.provider });
+  return json({ ok: true, audio: spoken.audio, mime: spoken.mime, provider: spoken.provider, routedProvider });
 }
 
 export function speakCodeFromBody(body: unknown): SpeakCode | null {

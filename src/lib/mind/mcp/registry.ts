@@ -650,6 +650,9 @@ async function callBuiltin(
       });
     case "pglite_query": {
       const sqlClient = await deps.getSql();
+      if (process.env.ALLOW_HOSTED_SQL_MCP !== "1" && (sqlClient.engine === "postgres" || (process.env.VERCEL === "1" && sqlClient.engine !== "pglite"))) {
+        return { ok: false, status: "error", text: "Direct SQL MCP tools are disabled on hosted multi-tenant Postgres." };
+      }
       return pgliteQuery({
         sql: String(args.sql ?? args.query ?? ""),
         params: Array.isArray(args.params) ? args.params : undefined,
@@ -658,6 +661,9 @@ async function callBuiltin(
     }
     case "pglite_list_schema": {
       const sqlClient = await deps.getSql();
+      if (process.env.ALLOW_HOSTED_SQL_MCP !== "1" && (sqlClient.engine === "postgres" || (process.env.VERCEL === "1" && sqlClient.engine !== "pglite"))) {
+        return { ok: false, status: "error", text: "Direct SQL MCP tools are disabled on hosted multi-tenant Postgres." };
+      }
       return pgliteListSchema({ sqlClient });
     }
     default:

@@ -2,7 +2,9 @@ export { RunActivity } from "@/components/mind/run-activity";
 import { memo, useId, useMemo, useState, type ReactNode } from "react";
 import { splitBlocks } from "@/lib/mind/blocks";
 import { InlineImage } from "@/components/mind/media/inline-image";
+import { InlineConnectCard } from "@/components/mind/inline-connect-card";
 import { MarkdownProse } from "@/components/mind/markdown-prose";
+import { hasInlineConnectDirective, parseInlineConnectSegments } from "@/lib/mind/inline-connect-cards";
 import type { MsgImage } from "@/lib/mind/types";
 import {
   CopyCodeFailureBanner,
@@ -232,6 +234,24 @@ const AnswerBody = memo(function AnswerBody({
                 onRetry={onceRetry(() => copyBlock(copyState.params.blockIndex, copyState.params.code)) ?? (() => undefined)}
               />
             ) : null}
+          </div>
+        ) : hasInlineConnectDirective(block.text) ? (
+          <div key={index} className="space-y-2">
+            {parseInlineConnectSegments(block.text).map((seg, segIndex) =>
+              seg.kind === "card" ? (
+                <InlineConnectCard key={`card-${index}-${segIndex}`} spec={seg.spec} reason={seg.reason} />
+              ) : HAS_MARKDOWN_IMAGE.test(seg.text) ? (
+                <TextWithImages
+                  key={`seg-img-${index}-${segIndex}`}
+                  text={seg.text}
+                  onEditImagine={onEditImagine}
+                  onSaveImage={onSaveImage}
+                  onDownloadImage={onDownloadImage}
+                />
+              ) : (
+                <StableMarkdownProse key={`seg-txt-${index}-${segIndex}`} text={seg.text} />
+              ),
+            )}
           </div>
         ) : HAS_MARKDOWN_IMAGE.test(block.text) ? (
           <TextWithImages

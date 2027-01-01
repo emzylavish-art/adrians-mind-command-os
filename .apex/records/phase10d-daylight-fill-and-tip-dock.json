@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "task": "phase10d-daylight-fill-and-tip-dock",
+  "objective": "Fix root-cause Daylight -webkit-text-fill-color: #000 on active Chat/Work mode pill inside gpt-shell.css, raise --mind-edge-bg opacity to 0.98/0.99 to stop bleed-through, and dock desktop guided tip right above Nyx · Phone.",
+  "constraints": "Zero edits to command-app.tsx or chat-pane.tsx; preserve architecture ceilings (191/61/93/213 and 28); keep CSS valid under postcss and lightningcss.",
+  "sourceOfTruth": "src/components/mind/gpt-shell.css, src/styles/mind-os-phase3-selective3d.css",
+  "scope": "2-file CSS root-cause fix for Daylight active pill text-fill-color and guided-tip placement/opacity.",
+  "acceptanceCriteria": [
+    "Active Chat pill in Daylight computes color rgb(255,255,255) AND -webkit-text-fill-color rgb(255,255,255) on both 1440x900 and 390x844.",
+    "Desktop guided tip sits right-aligned above Nyx · Phone with zero overlap over Create an image or Start here.",
+    "fast-gate.sh --build --staged --base and check-version-contracts.mjs (22/22) pass."
+  ],
+  "implementation": {
+    "summary": "Added nav.workspace-mode-strip button[aria-pressed='true']/[aria-current='page'] to gpt-shell.css:3266 Daylight white text & -webkit-text-fill-color rule; set --mind-edge-bg to 0.98/0.99 and docked desktop .mind-guided-tip right above Nyx · Phone in mind-os-phase3-selective3d.css.",
+    "files": [
+      "src/components/mind/gpt-shell.css",
+      "src/styles/mind-os-phase3-selective3d.css"
+    ]
+  },
+  "verification": [
+    "fast-gate.sh --build --staged --base + check-version-contracts.mjs (22/22).",
+    "Playwright computed-style check confirming color & -webkit-text-fill-color are rgb(255,255,255) plus visual screenshot inspection."
+  ],
+  "risks": "Minimal 2-file CSS fix; zero logic/API/security impact."
+}

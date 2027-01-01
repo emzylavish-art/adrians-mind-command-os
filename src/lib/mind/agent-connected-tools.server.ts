@@ -23,14 +23,16 @@ type ReadOnlyToolDeps = {
   signal?: AbortSignal;
 };
 
-const READ_INTENT = /\b(research|search|find|lookup|look up|browse|open|read|list|check|fetch|retrieve|query|show|view|get|pull|tasks?|agents?|schedules?|projects?)\b/i;
+const READ_INTENT = /\b(research|search|find|lookup|look up|browse|open|read|list|check|fetch|retrieve|query|show|view|get|pull|inspect|audit|sync|status|call|run|use|tasks?|agents?|schedules?|projects?|tools?|mcps?|connectors?|integrations?)\b/i;
 const STOP_WORDS = new Set(["the", "and", "for", "with", "that", "this", "from", "into", "about", "please", "could", "would", "what", "where", "when", "which", "have", "your", "mine", "need", "want", "find", "search", "read", "show", "list", "open", "check", "fetch", "look", "my", "our"]);
 const TERM_ALIASES: Record<string, string[]> = {
   email: ["gmail", "inbox", "mail", "message"], emails: ["gmail", "inbox", "mail", "messages"],
-  inbox: ["gmail", "email", "mail", "messages"], drive: ["file", "files", "storage", "document"],
+  inbox: ["gmail", "email", "mail", "messages"], drive: ["file", "files", "storage", "document", "gdrive"],
   notion: ["page", "pages", "database", "workspace", "notes"], calendar: ["event", "events", "schedule"],
-  github: ["repo", "repository", "issue", "pull"], slack: ["channel", "messages"],
+  github: ["repo", "repository", "issue", "pull", "commit", "branch"], slack: ["channel", "messages"],
+  vercel: ["deploy", "deployment", "preview", "project"], mcp: ["tool", "server", "connector"],
 };
+const BROAD_TOOL_DISCOVERY_RE = /\b(mcp|tools?|connectors?|integrations?|connected\s+services?)\b/i;
 function terms(value: string): string[] {
   const raw = (value.toLowerCase().match(/[a-z0-9][a-z0-9_-]{2,}/g) ?? [])
     .filter((term) => !STOP_WORDS.has(term));
@@ -41,9 +43,13 @@ function terms(value: string): string[] {
   return [...new Set(normalized)];
 }
 
-/** Only invoke the remote read-tool agent for an actual retrieval intent. */
+/** Only invoke the remote read-tool agent for an actual retrieval or tool-use intent. */
 export function shouldUseConnectedReadTools(question: string): boolean {
-  return READ_INTENT.test(question) || /\b(my|our|connected)\s+(notion|drive|calendar|email|emails|inbox|github|slack|workspace|files?)\b/i.test(question);
+  return (
+    READ_INTENT.test(question) ||
+    BROAD_TOOL_DISCOVERY_RE.test(question) ||
+    /\b(my|our|connected)\s+(notion|drive|gdrive|calendar|email|emails|inbox|github|slack|vercel|hyperbrowser|workspace|files?|repos?)\b/i.test(question)
+  );
 }
 
 /** Keep only a bounded, query-relevant subset of read-only connection schemas. */
@@ -58,7 +64,11 @@ export function selectRelevantConnectedTools<T extends { name: string; descripti
     const score = [...expanded].reduce((total, term) => total + (text.has(term) ? 1 : 0), 0);
     return { tool, index, score };
   }).filter((item) => item.score > 0).sort((a, b) => b.score - a.score || a.index - b.index);
-  return scored.slice(0, Math.max(1, Math.min(16, limit))).map((item) => item.tool);
+  const bounded = Math.max(1, Math.min(16, limit));
+  if (scored.length > 0) return scored.slice(0, bounded).map((item) => item.tool);
+  // When the user explicitly asks about connected MCPs/tools generally, expose the bounded set so the model can inspect/call them.
+  if (BROAD_TOOL_DISCOVERY_RE.test(question)) return tools.slice(0, bounded);
+  return [];
 }
 
 function toolName(connectionId: string, operationName: string): string {
