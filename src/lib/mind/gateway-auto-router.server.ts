@@ -42,7 +42,7 @@ function redact(text: string, env: Record<string, string | undefined>): string {
 }
 
 export async function routeGatewayRequest(
-  input: { text: string; images?: string[]; forced?: GatewayCategory | null; classificationText?: string; timeoutMs?: number; maxAttempts?: number },
+  input: { text: string; images?: string[]; forced?: GatewayCategory | null; classificationText?: string; timeoutMs?: number; maxAttempts?: number; signal?: AbortSignal },
   deps: { fetchImpl?: typeof fetch; env?: Record<string, string | undefined>; now?: () => number } = {}
 ): Promise<{ record: GatewayRouteRecord; text: string | null }> {
   const fetcher = deps.fetchImpl || fetch;
@@ -65,7 +65,7 @@ export async function routeGatewayRequest(
   const startTime = now();
 
   for (const cand of candidates) {
-    if (attempts.length >= maxAttempts) break;
+    if (attempts.length >= maxAttempts || input.signal?.aborted) break;
 
     const apiKey = cand.keyEnv ? env[cand.keyEnv] : null;
     if (cand.keyEnv && !apiKey) {
@@ -77,10 +77,19 @@ export async function routeGatewayRequest(
     let status = "error";
     let httpStatus: number | null = null;
 
-    try {
-      const controller = new AbortController();
-      const id = setTimeout(() => controller.abort(), timeoutMs);
+    const controller = new AbortController();
+    const id = setTimeout(() => controller.abort(), timeoutMs);
+    const onCallerAbort = () => controller.abort(input.signal?.reason);
+    if (input.signal) {
+      if (input.signal.aborted) {
+        clearTimeout(id);
+        attempts.push({ provider: cand.provider, model: cand.model, status: "aborted", http: null, ms: 0 });
+        break;
+      }
+      input.signal.addEventListener("abort", onCallerAbort, { once: true });
+    }
 
+    try {
       const content: any[] = [{ type: "text", text: input.text }];
       if (input.images) {
         for (const img of input.images) {
@@ -102,7 +111,7 @@ export async function routeGatewayRequest(
           messages: [{ role: "user", content: content.length > 1 ? content : input.text }]
         }),
         signal: controller.signal
-      }).finally(() => clearTimeout(id));
+      });
 
       httpStatus = response.status;
       if (response.ok) {
@@ -120,13 +129,18 @@ export async function routeGatewayRequest(
         status = `http_${response.status}`;
       }
     } catch (e: any) {
-      if (e.name === 'AbortError') {
+      if (input.signal?.aborted) {
+        status = "aborted";
+      } else if (e.name === 'AbortError') {
         status = "timeout";
       } else if (e.message?.includes('fetch')) {
         status = "network_error";
       } else {
         status = redact(e.message || String(e), env);
       }
+    } finally {
+      clearTimeout(id);
+      if (input.signal) input.signal.removeEventListener("abort", onCallerAbort);
     }
 
     attempts.push({
@@ -137,7 +151,7 @@ export async function routeGatewayRequest(
       ms: now() - attemptStart
     });
 
-    if (successText) break;
+    if (successText || input.signal?.aborted) break;
   }
 
   const record: GatewayRouteRecord = {

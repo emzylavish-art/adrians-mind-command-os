@@ -8299,8 +8299,8 @@ html[data-theme="light"] .dash3d-chart-card svg line {
 }
 
 
-/* Independent scrolling for the Plugins workspace. Saved services, model providers
-   and the live directory each own their scroll region instead of sharing one long page. */
+/* Single smooth page scroll for the Plugins workspace (Phase 3):
+   eliminates nested vertical scrollbars while preserving horizontal tab scrolling. */
 .main-stage [data-testid="plugins-pane"] {
   min-width: 0;
   max-width: 100%;
@@ -8314,30 +8314,16 @@ html[data-theme="light"] .dash3d-chart-card svg line {
 .main-stage [data-testid="plugins-pane"] .plugins-dashboard-rail {
   min-width: 0;
   min-height: 0;
-  max-height: calc(100dvh - 8.5rem);
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior-y: contain;
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--mind-accent) 48%, var(--mind-border)) transparent;
-  scrollbar-gutter: stable;
+  max-height: none;
+  overflow: visible;
 }
 .main-stage [data-testid="plugins-pane"] .plugin-connections-scroll,
 .main-stage [data-testid="plugins-pane"] .plugin-models-scroll,
 .main-stage [data-testid="plugins-pane"] .connector-directory-viewport {
   min-width: 0;
   min-height: 0;
-  max-height: min(58dvh, 42rem);
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--mind-accent) 48%, var(--mind-border)) transparent;
-  scrollbar-gutter: stable;
-}
-.main-stage [data-testid="plugins-pane"] .connector-directory-viewport {
-  max-height: min(68dvh, 52rem);
-  padding-right: .25rem;
+  max-height: none;
+  overflow: visible;
 }
 .main-stage [aria-label="Connector directory"] .integration-source-tabs,
 .main-stage [aria-label="Connector directory"] .integration-category-rail {
@@ -8386,16 +8372,13 @@ html[data-theme="light"] .dash3d-chart-card svg line {
   }
 }
 @media (max-width: 900px) {
-  .main-stage [data-testid="plugins-pane"] .plugins-dashboard-main {
-    max-height: 68dvh;
-  }
-  .main-stage [data-testid="plugins-pane"] .plugins-dashboard-rail {
-    position: static;
-    max-height: 40dvh;
-  }
+  .main-stage [data-testid="plugins-pane"] .plugins-dashboard-main,
+  .main-stage [data-testid="plugins-pane"] .plugins-dashboard-rail,
   .main-stage [data-testid="plugins-pane"] .plugin-connections-scroll,
   .main-stage [data-testid="plugins-pane"] .plugin-models-scroll {
-    max-height: 42dvh;
+    position: static;
+    max-height: none;
+    overflow: visible;
   }
 }
 @media (max-width: 560px) {
@@ -8414,7 +8397,8 @@ html[data-theme="light"] .dash3d-chart-card svg line {
     width: 100%;
   }
   .main-stage [data-testid="plugins-pane"] .connector-directory-viewport {
-    max-height: 62dvh;
+    max-height: none;
+    overflow: visible;
   }
 }
 
@@ -8484,4 +8468,178 @@ html:not([data-theme="light"]) [data-testid="memory-manager"] .page-hero {
   background-image: linear-gradient(180deg, rgb(255 255 255 / 0.06), transparent 42%) !important;
   background-size: auto !important;
   background-repeat: no-repeat !important;
+}
+
+
+/* ── Phase 3: Settings (26 Sub-Panes), Plugins, Research, Scheduled/Skills, Projects & Library ──
+   Consumes Phase 1 --mind-* tokens cleanly with safe fallbacks; zero #root selectors. */
+
+/* Plugins crystal hero mark + crisp quick-action icons (replaces blank Unicode glyphs) */
+.main-stage [data-testid="plugins-pane"] .plugins-hero-mark {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  flex-shrink: 0;
+  border-radius: 0.9rem;
+  background: linear-gradient(135deg, rgba(34, 211, 238, 0.18), rgba(139, 92, 246, 0.24));
+  border: 1px solid var(--mind-border-crisp, rgba(255, 255, 255, 0.13));
+  color: var(--mind-cyan-soft, #67e8f9);
+}
+.main-stage [data-testid="plugins-pane"] .plugins-quick-icon {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  flex-shrink: 0;
+  border-radius: 0.6rem;
+  background: rgba(139, 92, 246, 0.14);
+  color: var(--mind-violet-bright, #a78bfa);
+}
+.main-stage [data-testid="plugins-pane"] .plugin-marketplace-search__input {
+  min-height: 44px;
+  padding-right: 1rem;
+  border-color: transparent;
+  background:
+    linear-gradient(var(--mind-glass-dock, rgba(16, 21, 38, 0.86)), var(--mind-glass-dock, rgba(16, 21, 38, 0.86))) padding-box,
+    linear-gradient(90deg, var(--mind-cyan, #22d3ee) 0%, var(--mind-violet, #8b5cf6) 100%) border-box;
+  border: 1px solid transparent;
+}
+html[data-theme="light"] .main-stage [data-testid="plugins-pane"] .plugin-marketplace-search__input,
+html[data-adrian-theme="daylight"] .main-stage [data-testid="plugins-pane"] .plugin-marketplace-search__input {
+  background:
+    linear-gradient(#ffffff, #ffffff) padding-box,
+    linear-gradient(90deg, #0891b2 0%, #6d28d9 100%) border-box;
+  color: #0f172a;
+}
+
+/* Horizontal filter tabs on narrow viewports without clipping */
+.main-stage [aria-label="Connector directory"] .integration-source-tabs button,
+.main-stage [aria-label="Connector directory"] .integration-category-rail button {
+  min-height: 44px;
+  white-space: nowrap;
+}
+
+/* Settings Hub (26 items): balanced grouped grid + single focal search bar */
+.main-stage nav[aria-label="Settings sections"] > input[type="search"] {
+  min-height: 44px;
+  padding-inline: 1rem;
+  border: 1px solid transparent;
+  background:
+    linear-gradient(var(--mind-glass-dock, rgba(16, 21, 38, 0.86)), var(--mind-glass-dock, rgba(16, 21, 38, 0.86))) padding-box,
+    linear-gradient(90deg, var(--mind-cyan, #22d3ee) 0%, var(--mind-violet, #8b5cf6) 100%) border-box;
+}
+html[data-theme="light"] .main-stage nav[aria-label="Settings sections"] > input[type="search"],
+html[data-adrian-theme="daylight"] .main-stage nav[aria-label="Settings sections"] > input[type="search"] {
+  background:
+    linear-gradient(#ffffff, #ffffff) padding-box,
+    linear-gradient(90deg, #0891b2 0%, #6d28d9 100%) border-box;
+  color: #0f172a;
+}
+.main-stage nav[aria-label="Settings sections"] .settings-index {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+.main-stage nav[aria-label="Settings sections"] .settings-index .adrian-row {
+  min-height: 44px;
+  border-radius: 0.875rem;
+  border: 1px solid var(--mind-border-subtle, rgba(255, 255, 255, 0.08));
+  background: var(--mind-glass-card, rgba(15, 20, 36, 0.58));
+  padding: 0.85rem 1rem;
+  text-align: left;
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms ease;
+}
+.main-stage nav[aria-label="Settings sections"] .settings-index .adrian-row:hover {
+  border-color: var(--mind-border-crisp, rgba(255, 255, 255, 0.13));
+  transform: translateY(-1px);
+}
+html[data-theme="light"] .main-stage nav[aria-label="Settings sections"] .settings-index .adrian-row,
+html[data-adrian-theme="daylight"] .main-stage nav[aria-label="Settings sections"] .settings-index .adrian-row {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.1);
+  color: #0f172a;
+}
+@media (max-width: 1024px) {
+  .main-stage nav[aria-label="Settings sections"] .settings-index {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .main-stage nav[aria-label="Settings sections"] .settings-index {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Research workbench: focal composer + generous select padding + citation badges */
+.main-stage .research-workbench #research-question {
+  border: 1px solid transparent;
+  background:
+    linear-gradient(var(--mind-glass-dock, rgba(16, 21, 38, 0.86)), var(--mind-glass-dock, rgba(16, 21, 38, 0.86))) padding-box,
+    linear-gradient(90deg, var(--mind-cyan, #22d3ee) 0%, var(--mind-violet, #8b5cf6) 100%) border-box;
+  padding: 0.75rem 1rem;
+}
+.main-stage .research-workbench select {
+  min-height: 44px;
+  padding-inline: 0.85rem 2.25rem;
+}
+.main-stage .research-evidence-card,
+.main-stage .research-library-rail,
+.main-stage .research-saved-card,
+.main-stage .project-workspace-card {
+  background: var(--mind-glass-card, rgba(15, 20, 36, 0.58));
+  border: 1px solid var(--mind-border-subtle, rgba(255, 255, 255, 0.08));
+}
+html[data-theme="light"] .main-stage :is(.research-evidence-card, .research-library-rail, .research-saved-card, .project-workspace-card),
+html[data-adrian-theme="daylight"] .main-stage :is(.research-evidence-card, .research-library-rail, .research-saved-card, .project-workspace-card) {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.1);
+}
+.main-stage .research-cite-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.5rem;
+  height: 1.25rem;
+  padding-inline: 0.3rem;
+  margin-right: 0.25rem;
+  border-radius: 0.375rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: rgba(34, 211, 238, 0.14);
+  border: 1px solid rgba(34, 211, 238, 0.32);
+  color: var(--mind-cyan-soft, #67e8f9);
+}
+html[data-theme="light"] .main-stage .research-cite-badge,
+html[data-adrian-theme="daylight"] .main-stage .research-cite-badge {
+  background: rgba(8, 145, 178, 0.1);
+  border-color: rgba(8, 145, 178, 0.28);
+  color: #0e7490;
+}
+
+/* Remove stray gray skeleton shimmer behind Research empty state */
+.main-stage .research-workbench [data-state="empty"] .skeleton,
+.main-stage .research-workbench [aria-label="No research report open"] .skeleton {
+  display: none !important;
+}
+
+/* Projects & Library: eager crystal header icon framing (zero blank box) */
+.main-stage .page-hero img[src*="/brand/marks/"] {
+  display: block;
+  object-fit: contain;
+  background: linear-gradient(135deg, rgba(34, 211, 238, 0.14), rgba(139, 92, 246, 0.2));
+  border: 1px solid var(--mind-border-subtle, rgba(255, 255, 255, 0.08));
+}
+
+/* Scheduled & Skills balanced card grids (3x3 desktop / 2x3 mobile) */
+.main-stage .local-skills-actions button {
+  min-height: 44px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .main-stage nav[aria-label="Settings sections"] .settings-index .adrian-row {
+    transition: none;
+    transform: none;
+  }
 }

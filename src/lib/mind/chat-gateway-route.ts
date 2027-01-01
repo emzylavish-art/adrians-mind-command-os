@@ -64,11 +64,12 @@ export async function routeChatTurnViaGateway(input: {
 
   const images: string[] = [];
   if (Array.isArray(body.images) && body.images.length) {
+    if (body.images.length > 4) return null;
     for (const img of body.images) {
       const url = imageDataUrl(img);
-      if (url && images.length < 4) images.push(url);
+      if (!url) return null;
+      images.push(url);
     }
-    if (!images.length) return null;
   }
 
   // Call through globalThis so the browser fetch keeps its required Window receiver.
@@ -109,7 +110,8 @@ export async function routeChatTurnViaGateway(input: {
       usedIds: [],
       requestId: null,
     };
-  } catch {
+  } catch (err) {
+    if (input.signal.aborted) throw err;
     return null;
   } finally {
     clearTimeout(timer);

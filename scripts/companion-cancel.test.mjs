@@ -12,7 +12,7 @@ test("Companion sends a durable cancel receipt only after the coding process exi
   const processRecord = join(root, "coding-process");
   const job = join(root, "job.json");
   const config = join(root, "config.json");
-  const fixture = join(root, "fake-kimi");
+  const fixture = join(root, "fake-kimi.mjs");
   const receiptId = "a".repeat(32);
   let running = true;
   let queries = 0;

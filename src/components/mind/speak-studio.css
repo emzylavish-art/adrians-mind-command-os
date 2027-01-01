@@ -16,20 +16,20 @@ main.main-stage:has(.speak-stage--in-shell) {
 
 /* Root stage */
 .speak-stage {
-  --speak-bg: #0e1420;
-  --speak-left-bg: rgba(24, 34, 48, 0.84);
-  --speak-center-bg: rgba(17, 23, 38, 0.82);
-  --speak-right-bg: rgba(25, 27, 45, 0.84);
-  --speak-border: rgba(148, 163, 184, 0.14);
-  --speak-border-strong: rgba(148, 163, 184, 0.24);
-  --speak-text: #e8eef9;
-  --speak-muted: #93a3bc;
-  --speak-purple: #674ae0;
-  --speak-purple-bright: #7c5cff;
-  --speak-cyan: #5399c2;
-  --speak-cyan-bright: #38bdf8;
-  --speak-red: #d13137;
-  --speak-dock-bg: rgba(28, 34, 48, 0.92);
+  --speak-bg: var(--mind-bg-canvas, #0e1420);
+  --speak-left-bg: var(--mind-glass-panel, rgba(24, 34, 48, 0.84));
+  --speak-center-bg: var(--mind-glass-card, rgba(17, 23, 38, 0.82));
+  --speak-right-bg: var(--mind-glass-panel, rgba(25, 27, 45, 0.84));
+  --speak-border: var(--mind-border-subtle, rgba(148, 163, 184, 0.14));
+  --speak-border-strong: var(--mind-border-crisp, rgba(148, 163, 184, 0.24));
+  --speak-text: var(--mind-text-primary, #e8eef9);
+  --speak-muted: var(--mind-text-muted, #93a3bc);
+  --speak-purple: var(--mind-violet-deep, #674ae0);
+  --speak-purple-bright: var(--mind-violet, #7c5cff);
+  --speak-cyan: var(--mind-cyan, #5399c2);
+  --speak-cyan-bright: var(--mind-cyan-soft, #38bdf8);
+  --speak-red: var(--mind-danger, #d13137);
+  --speak-dock-bg: var(--mind-glass-dock, rgba(28, 34, 48, 0.92));
 
   display: flex;
   flex-direction: column;
@@ -47,10 +47,13 @@ main.main-stage:has(.speak-stage--in-shell) {
 
 .speak-stage--in-shell {
   position: absolute;
-  top: var(--speak-topbar-h, 64px);
+  top: var(--mind-header-height, 56px);
   left: 0;
   right: 0;
   bottom: 0;
+  height: calc(100dvh - var(--mind-header-height, 56px));
+  max-height: calc(100dvh - var(--mind-header-height, 56px));
+  border-radius: var(--mind-radius-panel, 16px) var(--mind-radius-panel, 16px) 0 0;
   z-index: 40;
 }
 
@@ -1756,4 +1759,41 @@ button[aria-label="Speak"].speak-header-btn--active {
     height: 10px !important;
     flex: none !important;
   }
+}
+
+/* Phase 2: Daylight polarity, mobile >=44px targets & dual reduced-motion */
+html[data-theme="light"] .speak-stage,
+html[data-adrian-theme="daylight"] .speak-stage {
+  --speak-bg: #eef2f8;
+  --speak-left-bg: rgba(255, 255, 255, 0.92);
+  --speak-center-bg: rgba(255, 255, 255, 0.94);
+  --speak-right-bg: rgba(255, 255, 255, 0.92);
+  --speak-border: rgba(15, 23, 42, 0.12);
+  --speak-border-strong: rgba(15, 23, 42, 0.2);
+  --speak-text: #0f172a;
+  --speak-muted: #475569;
+  --speak-dock-bg: rgba(255, 255, 255, 0.96);
+}
+
+@media (max-width: 680px) {
+  .speak-stage :is(.speak-select, .speak-preset-btn, .speak-chip, .speak-mode-pill, .speak-dock-item > button) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .speak-stage,
+  .speak-stage * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+html[data-motion="reduced"] .speak-stage,
+html[data-motion="reduced"] .speak-stage * {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
 }

@@ -56,6 +56,22 @@ export async function retrieveProjectPassages(workspace: Workspace, chat: Chat, 
   return result;
 }
 
+/** Optionally include the currently open project file within existing context and disclosure caps. */
+export async function includeOpenFilePassage(workspace: Workspace, chat: Chat, openFileId: string | null, existing: ProjectPassage[]): Promise<ProjectPassage[]> {
+  if (!openFileId || !effectiveContextPolicy(chat).projectDocuments || !chat.projectId || !workspace.projects.some((project) => project.id === chat.projectId)) return existing;
+  if (existing.length >= MAX_PROJECT_PASSAGES || existing.some((item) => item.fileId === openFileId && item.start === 0)) return existing;
+  const file = workspace.files.find((candidate) => candidate.id === openFileId && candidate.projectId === chat.projectId && !candidate.archived && !candidate.retrievalDisabled);
+  if (!file || !file.text.length) return existing;
+  const usedChars = existing.reduce((sum, item) => sum + item.text.length, 0);
+  const remaining = MAX_PROJECT_CONTEXT_CHARS - usedChars;
+  if (remaining <= 0) return existing;
+  const text = file.text.slice(0, Math.min(1100, remaining));
+  if (!text.length) return existing;
+  const revision = await sha256(file.text);
+  const pdfEvidence = validatedPdfEvidence(file, revision, 0, text.length);
+  return [...existing, { ...(pdfEvidence ? { pdfEvidence } : {}), fileId: file.id, name: file.name, revision, start: 0, end: text.length, text, coverage: file.partial ? "partial" : "extracted-text" }];
+}
+
 export async function validateProjectPassages(workspace: Workspace, chat: Chat, raw: unknown): Promise<boolean> {
   if (raw === undefined || (Array.isArray(raw) && raw.length === 0)) return true;
   if (!Array.isArray(raw) || raw.length > MAX_PROJECT_PASSAGES || !effectiveContextPolicy(chat).projectDocuments || !chat.projectId || !workspace.projects.some((project) => project.id === chat.projectId)) return false;

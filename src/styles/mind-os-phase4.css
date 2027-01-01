@@ -1,0 +1,291 @@
+/* Adrian's Mind OS — Phase 4 Scoped Stylesheet
+ * Unified Gates (Explore, Frontier, Memory), Adrian Social CRM, Auth (/login),
+ * and Evolved-Route Skin Checks.
+ *
+ * Consumes Phase 1 --mind-* tokens with Obsidian/Daylight fallbacks.
+ * Zero #root selectors (div#mind-workspace is a direct child of body).
+ * Single focal cyan-to-violet gradient border/glow per view.
+ * Strict GPU-composited motion (transform + opacity) honoring reduced motion.
+ */
+
+@keyframes mind-p4-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.988);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.mind-p4-stage {
+  position: relative;
+  min-height: 100dvh;
+  background-color: var(--mind-bg-obsidian, #05060a);
+  background-image:
+    radial-gradient(64rem 34rem at 14% -8%, rgba(34, 211, 238, 0.12), transparent 62%),
+    radial-gradient(58rem 32rem at 88% 4%, rgba(139, 92, 246, 0.16), transparent 60%),
+    radial-gradient(46rem 28rem at 50% 108%, rgba(99, 102, 241, 0.1), transparent 65%);
+  color: var(--mind-text-primary, #f8fafc);
+  overflow-x: hidden;
+}
+
+.mind-p4-grid {
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.055) 1px, transparent 1px),
+    radial-gradient(64rem 34rem at 14% -8%, rgba(34, 211, 238, 0.12), transparent 62%),
+    radial-gradient(58rem 32rem at 88% 4%, rgba(139, 92, 246, 0.16), transparent 60%);
+  background-size: 36px 36px, 36px 36px, 100% 100%, 100% 100%;
+}
+
+html[data-theme="light"] .mind-p4-stage,
+html[data-adrian-theme="daylight"] .mind-p4-stage {
+  background-color: var(--mind-bg-canvas, #f5f7fb);
+  background-image:
+    radial-gradient(60rem 30rem at 12% -10%, rgba(2, 132, 199, 0.09), transparent 62%),
+    radial-gradient(56rem 30rem at 88% 2%, rgba(109, 40, 217, 0.1), transparent 60%);
+  color: var(--mind-text-primary, #0f172a);
+}
+
+html[data-theme="light"] .mind-p4-grid,
+html[data-adrian-theme="daylight"] .mind-p4-grid {
+  background-image:
+    linear-gradient(to right, rgba(15, 23, 42, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.045) 1px, transparent 1px),
+    radial-gradient(60rem 30rem at 12% -10%, rgba(2, 132, 199, 0.09), transparent 62%),
+    radial-gradient(56rem 30rem at 88% 2%, rgba(109, 40, 217, 0.1), transparent 60%);
+  background-size: 36px 36px, 36px 36px, 100% 100%, 100% 100%;
+}
+
+/* Single-focal frosted glass card (gates, Memory, Auth) */
+.mind-p4-gate-card {
+  position: relative;
+  border-radius: 18px;
+  border: 1px solid transparent;
+  background:
+    linear-gradient(var(--mind-glass-card-solid, rgba(13, 17, 30, 0.88)), var(--mind-glass-card-solid, rgba(13, 17, 30, 0.88))) padding-box,
+    var(--mind-focal-gradient, linear-gradient(110deg, #22d3ee 0%, #8b5cf6 100%)) border-box;
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.52),
+    0 0 42px rgba(139, 92, 246, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  animation: mind-p4-rise 420ms var(--mind-ease-apple, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+html[data-theme="light"] .mind-p4-gate-card,
+html[data-adrian-theme="daylight"] .mind-p4-gate-card {
+  background:
+    linear-gradient(rgba(255, 255, 255, 0.94), rgba(255, 255, 255, 0.94)) padding-box,
+    var(--mind-focal-gradient, linear-gradient(110deg, #0284c7 0%, #6d28d9 100%)) border-box;
+  box-shadow:
+    0 20px 52px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+/* Calm secondary glass surface */
+.mind-p4-calm-card {
+  border-radius: 14px;
+  border: 1px solid var(--mind-border-subtle, rgba(255, 255, 255, 0.08));
+  background: var(--mind-glass-card, rgba(15, 20, 36, 0.58));
+  backdrop-filter: blur(16px) saturate(135%);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
+}
+
+/* Canonical crystal emblem tile */
+.mind-p4-emblem-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  border: 1px solid var(--mind-border-crisp, rgba(255, 255, 255, 0.14));
+  background:
+    radial-gradient(circle at 30% 25%, rgba(34, 211, 238, 0.24), rgba(139, 92, 246, 0.2) 55%, rgba(9, 12, 22, 0.9) 100%);
+  box-shadow:
+    0 0 28px rgba(139, 92, 246, 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.mind-p4-emblem-tile img {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+}
+
+html[data-theme="light"] .mind-p4-emblem-tile,
+html[data-adrian-theme="daylight"] .mind-p4-emblem-tile {
+  border-color: rgba(79, 70, 229, 0.2);
+  background:
+    radial-gradient(circle at 30% 25%, rgba(2, 132, 199, 0.14), rgba(109, 40, 217, 0.12) 58%, rgba(255, 255, 255, 0.96) 100%);
+  box-shadow: 0 8px 24px rgba(79, 70, 229, 0.12);
+}
+
+/* Primary violet gradient CTA */
+.mind-p4-cta-violet {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 20px;
+  border-radius: 12px;
+  border: 0;
+  background: var(--mind-cta-gradient, linear-gradient(135deg, #6366f1 0%, #7c3aed 100%));
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: var(--mind-shadow-violet, 0 0 0 1px rgba(167, 139, 250, 0.35), 0 8px 24px rgba(124, 58, 237, 0.34));
+  transition: transform 120ms var(--mind-ease-apple, cubic-bezier(0.22, 1, 0.36, 1)), filter 140ms ease, opacity 140ms ease;
+}
+
+.mind-p4-cta-violet:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.mind-p4-cta-violet:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.mind-p4-cta-violet:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Secondary calm button */
+.mind-p4-cta-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 12px;
+  border: 1px solid var(--mind-border-crisp, rgba(255, 255, 255, 0.13));
+  background: rgba(15, 20, 36, 0.45);
+  color: var(--mind-text-primary, #f8fafc);
+  font-size: 14px;
+  font-weight: 550;
+  text-decoration: none;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.mind-p4-cta-ghost:hover {
+  background: rgba(139, 92, 246, 0.12);
+  border-color: rgba(167, 139, 250, 0.4);
+}
+
+.mind-p4-cta-ghost:active {
+  transform: scale(0.97);
+}
+
+html[data-theme="light"] .mind-p4-cta-ghost,
+html[data-adrian-theme="daylight"] .mind-p4-cta-ghost {
+  background: rgba(255, 255, 255, 0.85);
+  border-color: rgba(15, 23, 42, 0.15);
+  color: #0f172a;
+}
+
+/* Capability & status pills */
+.mind-p4-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--mind-border-subtle, rgba(255, 255, 255, 0.1));
+  background: rgba(15, 20, 36, 0.62);
+  color: var(--mind-text-secondary, #cbd5e1);
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.mind-p4-pill-amber {
+  border-color: rgba(245, 158, 11, 0.36);
+  background: rgba(245, 158, 11, 0.12);
+  color: #fcd34d;
+}
+
+html[data-theme="light"] .mind-p4-pill,
+html[data-adrian-theme="daylight"] .mind-p4-pill {
+  background: rgba(241, 245, 249, 0.9);
+  border-color: rgba(15, 23, 42, 0.12);
+  color: #334155;
+}
+
+html[data-theme="light"] .mind-p4-pill-amber,
+html[data-adrian-theme="daylight"] .mind-p4-pill-amber {
+  border-color: rgba(180, 83, 9, 0.3);
+  background: rgba(254, 243, 199, 0.8);
+  color: #92400e;
+}
+
+.mind-p4-eyebrow {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--mind-cyan-soft, #67e8f9);
+}
+
+html[data-theme="light"] .mind-p4-eyebrow,
+html[data-adrian-theme="daylight"] .mind-p4-eyebrow {
+  color: var(--mind-cyan, #0284c7);
+}
+
+/* Auth (/login): remove duplicate preview graphic inside SignInGuide banner
+ * without editing Phase 2's shared first-steps.tsx module. */
+[data-phase4-auth="true"] .login-guide {
+  margin-top: 1rem;
+  border-radius: 12px;
+  border: 1px solid var(--mind-border-subtle, rgba(255, 255, 255, 0.08));
+  background: rgba(15, 20, 36, 0.5);
+  padding: 12px 14px;
+}
+
+[data-phase4-auth="true"] .login-guide__image {
+  display: none !important;
+}
+
+html[data-theme="light"] [data-phase4-auth="true"] .login-guide,
+html[data-adrian-theme="daylight"] [data-phase4-auth="true"] .login-guide {
+  background: rgba(241, 245, 249, 0.85);
+  border-color: rgba(15, 23, 42, 0.1);
+}
+
+/* Evolved-Route Skin Protection (skin-only, zero layout or logic regressions) */
+.mind-p4-evolved-header {
+  background: var(--mind-glass-header, rgba(8, 10, 18, 0.72));
+  border-bottom: 1px solid var(--mind-border-subtle, rgba(255, 255, 255, 0.08));
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+}
+
+/* Reduced motion: OS + in-app */
+@media (prefers-reduced-motion: reduce) {
+  .mind-p4-gate-card {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+  .mind-p4-cta-violet,
+  .mind-p4-cta-ghost {
+    transition: none !important;
+    transform: none !important;
+  }
+}
+
+html[data-motion="reduced"] .mind-p4-gate-card,
+html[data-adrian-motion="reduce"] .mind-p4-gate-card {
+  animation: none !important;
+  transform: none !important;
+  opacity: 1 !important;
+}

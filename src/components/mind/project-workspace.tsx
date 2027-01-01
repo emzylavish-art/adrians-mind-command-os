@@ -7,7 +7,7 @@ export function ProjectWorkspace({ project, ws, onChange, onOpen }: { project: P
   const [instructions, setInstructions] = useState(project.instructions ?? ""); const [lifecycle, setLifecycle] = useState(project.lifecycle ?? "active");
   const [taskTitle, setTaskTitle] = useState(""); const [dependencies, setDependencies] = useState<string[]>([]); const [error, setError] = useState("");
   const apply = (result: ReturnType<typeof editProject>) => { if (!result.ok) { setError(result.error); return; } setError(""); onChange(result.workspace); };
-  return <section className="my-4 space-y-4 rounded-panel border border-line p-4" aria-label={`Project workspace ${project.name}`}>
+  return <section className="project-workspace-card my-4 space-y-4 rounded-panel border border-line p-4" aria-label={`Project workspace ${project.name}`}>
     <h3 className="font-semibold">{project.name} · workspace</h3>
     <div className="grid gap-3 md:grid-cols-2"><label className="grid text-sm">Name<input className="min-h-11 rounded-panel border border-line bg-bg px-3" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} /></label><label className="grid text-sm">State<select className="min-h-11 rounded-panel border border-line bg-bg px-3" value={lifecycle} onChange={(e) => setLifecycle(e.target.value as NonNullable<Project["lifecycle"]>)}>{["active", "paused", "completed", "archived"].map((value) => <option key={value}>{value}</option>)}</select></label></div>
     <label className="grid text-sm">Description<textarea className="rounded-panel border border-line bg-bg p-3" value={description} maxLength={400} onChange={(e) => setDescription(e.target.value)} /></label>

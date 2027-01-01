@@ -74,7 +74,7 @@ html[data-theme="light"] .gpt-rail nav a.nav-item {
   }
   #mind-workspace:has(#command-home .chat-locked-hero) > .rail.gpt-rail nav button,
   #mind-workspace:has(#command-home .chat-locked-hero) > .rail.gpt-rail nav a.nav-item {
-    min-height: 40px !important;
+    min-height: 44px !important;
     padding-block: 0 !important;
   }
 }

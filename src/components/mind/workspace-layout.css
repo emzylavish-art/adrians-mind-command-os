@@ -231,23 +231,26 @@ html[data-reading-spacing="comfortable"] .turn { line-height: 1.85; letter-spaci
 @media (max-width: 430px) {
   :is(#mind-workspace, #mind-workspace:has(#command-home .chat-locked-hero)) .topbar {
     gap: 2px !important;
-    padding: 4px 6px !important;
-    height: 52px !important;
-    min-height: 52px !important;
-    max-height: 52px !important;
+    padding-block: 6px !important;
+    padding-inline: max(6px, env(safe-area-inset-left, 0px)) max(6px, env(safe-area-inset-right, 0px)) !important;
+    height: 56px !important;
+    min-height: 56px !important;
+    max-height: 56px !important;
     flex-wrap: nowrap !important;
-    overflow: hidden !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    overscroll-behavior-x: contain;
   }
   #mind-workspace .topbar .os-contexts-menu,
   #mind-workspace .topbar .os-contexts-trigger,
   #mind-workspace .topbar > button[aria-label="Open menu"],
   #mind-workspace .topbar :is([data-testid="header-controls"] .surface-switch__button, [data-testid="open-chat-settings"], button[aria-label="Speak"], button[aria-label="Alerts"], button[aria-label^="Account menu"]) {
-    flex: 0 0 40px !important;
-    width: 40px !important;
-    min-width: 40px !important;
-    max-width: 40px !important;
-    height: 40px !important;
-    min-height: 40px !important;
+    flex: 0 0 44px !important;
+    width: 44px !important;
+    min-width: 44px !important;
+    max-width: 44px !important;
+    height: 44px !important;
+    min-height: 44px !important;
     padding: 0 !important;
     gap: 0 !important;
     box-sizing: border-box !important;
@@ -360,4 +363,34 @@ html[data-reading-spacing="comfortable"] .turn { line-height: 1.85; letter-spaci
   #mind-workspace #chat-thread .next-guesses {
     display: none !important;
   }
+}
+
+/* Phase 1: Locked 56px single-row desktop header, no wrapped Ctrl+K/⌘K, no clipped Spaces/Controls, single active rail border */
+@media (min-width: 768px) {
+  #mind-workspace .topbar {
+    height: var(--mind-header-height, 56px);
+    min-height: var(--mind-header-height, 56px);
+    flex-wrap: nowrap;
+    align-items: center;
+  }
+  #mind-workspace .topbar :is(.os-contexts-menu, .os-contexts-trigger, [data-testid="header-controls"], [data-testid="header-controls"] .surface-switch__button) {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  #mind-workspace .topbar .command-search > span {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  #mind-workspace aside.rail.gpt-rail .nav-item-active {
+    border: 1px solid var(--mind-border-crisp, rgba(255, 255, 255, 0.13)) !important;
+    box-shadow: none !important;
+    outline: none;
+  }
+}
+
+/* Phase 1: Bottom sidebar Chat pill uses locked violet gradient with soft outer glow */
+#mind-workspace .gpt-rail-foot .gpt-chat-pill {
+  background: var(--mind-cta-gradient, linear-gradient(135deg, #6366f1 0%, #7c3aed 100%)) !important;
+  box-shadow: var(--mind-shadow-violet, 0 0 0 1px rgba(167, 139, 250, 0.35), 0 8px 24px rgba(124, 58, 237, 0.34)) !important;
+  border: 0 !important;
 }

@@ -29,7 +29,7 @@ export function VoiceProviderSettings({ providers = [], xaiAvailable, openaiAvai
     <section className="space-y-3 rounded-panel border border-line p-3" aria-label="Open-source TTS model evaluation" data-testid="voice-model-evaluation">
       <div>
         <h4 className="font-semibold">Open-source TTS research candidates</h4>
-        <p className="mt-1 text-xs text-muted">Read-only research catalogue. These models are not selectable here and no weights are downloaded. No default changes until listening tests, target-device resource measurements, adapter verification and license/consent review are complete.</p>
+        <p className="mt-1 text-xs text-muted">Read-only research catalog. These models are not selectable here and no weights are downloaded. No default changes until listening tests, target-device resource measurements, adapter verification and license/consent review are complete.</p>
       </div>
       <ul className="grid gap-2 md:grid-cols-2">
         {VOICE_MODEL_CANDIDATES.map(candidate => (

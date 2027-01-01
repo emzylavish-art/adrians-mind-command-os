@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "objective": "Execute Phase 3.5 — Deferred command-app.tsx JSX integration and remaining Blueprint 6.15 overlay polish layered cleanly on top of Phase 0-1, Phase 2, and Phase 3 patches.",
+  "constraints": "Zero-Deletion Law. Zero fictional telemetry. Never use root-ID CSS selectors (div#mind-workspace is direct child of body). Keep ModalOverlay/WorkspaceDialog portal intact. US English spelling. Proper brand casing (GitHub, Adrian Social). >=44px mobile tap targets. Single focal cyan-violet glow per view. $0 budget, zero secret leaks. Do not push directly to main or modify production. Do not touch Phase 4 files.",
+  "sourceOfTruth": "03-PHASE3-STATUS.md (1Zn-WKhbIIgwhcrnd7Mce0zLqRuUiKzXJos3plYAlZqc), 01-MASTER-IMPLEMENTATION-BLUEPRINT.md (1PyJwTTVjEYe0-3nwPSxyfBO-d89mXMn5FJlvBTy0lRs), and 00-HANDOFF-PLAN.md (1bQ3nr3x8f8WEsb1aGLZxDcx9YJNPv3T7vycDPWwZQuY).",
+  "scope": "Settings quick pills bar, Back to Settings styled button across all 26 sub-panes, Library Media empty-state JSX card, eager Projects/Library/Settings header marks, Research clean empty state card (zero skeleton DOM nodes), Contexts popover polish, Spaces modal (2x2 tile grid), and Guest Profile popover polish.",
+  "acceptanceCriteria": [
+    "Settings index header renders live quick pills (Theme cycle, Persistent: On, Motion: Smooth/Reduced toggle, Sign in CTA when signed out) with >=44px tap targets.",
+    "All 26 live Settings sub-panes share the styled <- Back to Settings button wrapper without deleting or hiding any sub-pane.",
+    "Library Media tab renders an honest No media uploaded yet empty-state JSX card with supported format helper and Upload file action when no media workspace is active; Projects, Library, and Settings header marks load eagerly.",
+    "Research empty state renders a clean semantic card without skeleton DOM nodes while preserving data-resource-state='empty'.",
+    "Contexts popover includes Active context header, + New action, Include open files in context toggle, and Manage contexts in Settings link; Spaces opens a WorkspaceDialog modal with Filter spaces, 2x2 tiles, + Create space, and Done; Guest Profile popover shows green-dot G monogram, local browser storage notice, violet Sign in / Sign up CTA, and quick links.",
+    "Zero root-ID CSS selectors introduced; Dark/Daylight parity and dual reduced-motion (prefers-reduced-motion and [data-motion='reduced']) enforced."
+  ],
+  "implementation": {
+    "summary": "Added src/styles/mind-os-phase3-5.css imported from src/routes/__root.tsx, upgraded HeaderContextControls in src/components/mind/first-steps.tsx, and completed all 5 deferred JSX items plus Spaces modal and Guest Profile popover polish in src/components/mind/command-app.tsx.",
+    "files": [
+      "src/components/mind/command-app.tsx",
+      "src/components/mind/first-steps.tsx",
+      "src/routes/__root.tsx",
+      "src/styles/mind-os-phase3-5.css"
+    ]
+  },
+  "verification": [
+    "node scripts/apex-guard.mjs --staged",
+    "node scripts/css-parse-check.mjs",
+    "node --test contract suites (apex-guard, audit-blueprint-css, check-auth-invariant, navigation-drawer, workspace-accessibility-contract, mind-endpoints, sidebar-icons)",
+    "Full stack git apply --check / git apply / git apply -R --check (main @ 41dffde -> Phase 0-1 -> Phase 2 -> Phase 3 -> Phase 3.5)"
+  ],
+  "risks": "Sandbox runs Node v18.20.4 without node_modules or headless Chromium/Playwright. Full tsc --noEmit, npm run build, Node 20+/24 CI unit test shards, and live 5-viewport Dark/Daylight Playwright screenshots remain required in Antigravity/CI."
+}

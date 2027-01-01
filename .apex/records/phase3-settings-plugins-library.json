@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "objective": "Execute Phase 3 — Settings (26 Sub-Panes), Plugins, Research, Scheduled/Skills, Projects & Library reference-locked polish on Adrian's Mind OS (base main @ 41dffde0ad16625efea19889059bbf349ad369cc), strictly conflict-free with Phase 2 (zero edits to chat-pane.tsx, chat-empty-hero.tsx, composer-queue.*, command-app.tsx shell, vite.config.ts, mind-os-tokens.css, or mind-os-motion.css).",
+  "constraints": "Zero-Deletion Law (no removed features or controls). Zero fictional telemetry. Never use #root in Mind OS selectors (div#mind-workspace is direct child of body). US English spelling (catalog). Proper brand casing (GitHub, Adrian Social). >=44px mobile tap targets. Single focal cyan-violet glow per view. $0 budget, zero secret leaks. Do not push directly to main or modify production.",
+  "sourceOfTruth": "01-MASTER-IMPLEMENTATION-BLUEPRINT.md (1PyJwTTVjEYe0-3nwPSxyfBO-d89mXMn5FJlvBTy0lRs, Sections 6.4-6.9), 00-HANDOFF-PLAN.md (1bQ3nr3x8f8WEsb1aGLZxDcx9YJNPv3T7vycDPWwZQuY), Drive materials folder (1pqGhMqyaJw8WSGYaib3v8LHyLBegL7NJ, batches 01-08), and main @ 41dffde0ad16625efea19889059bbf349ad369cc.",
+  "scope": "Conflict-free Phase 3 pass across service-board.tsx, connector-directory.tsx, ai-provider-connections.tsx, kimi-device-connect.tsx, chat-controls.tsx, financial-controls.tsx, voice-provider-settings.tsx, research-library.tsx, project-workspace.tsx, and src/styles.css.",
+  "acceptanceCriteria": [
+    "Plugins & Connections (?section=connected) eliminates nested vertical scrollbars (single smooth scroll), preserves horizontal scrolling on narrow filter tabs without clipping, shortens truncated search placeholder, replaces blank ✦/⌘/◇/✧ glyphs with crisp Lucide icons, deduplicates Hyperbrowser at render time without breaking data tests, fixes pluralization (1 Needs setup / N Need setup), and uses US English (catalog).",
+    "All Phase 3 user-facing UI strings use US English spelling (catalog instead of catalogue) without altering internal API/type identifiers.",
+    "Research workbench adds focal cyan-violet composer styling, generous right padding on select controls, crisp [1] [2] [3] [4] citation badges in research-library.tsx, and hides stray gray skeleton shimmer inside empty states.",
+    "Settings hub (?section=settings) renders a balanced 3-col desktop / 2-col tablet / 1-col mobile grouped grid consuming Phase 1 --mind-* tokens with single focal search input and Daylight polarity.",
+    "Zero edits to Phase 2 locked files (chat-pane.tsx, chat-empty-hero.tsx, composer-queue.*, command-app.tsx, vite.config.ts, mind-os-tokens.css, mind-os-motion.css) and zero #root selectors introduced."
+  ],
+  "implementation": {
+    "summary": "Applied conflict-free Phase 3 upgrades across 10 engineering files covering Plugins single-scroll + icon + pluralization + deduplication fixes, US English catalog sweep across 7 components, Research citation badges + focal composer styling, Settings grouped grid styling, Projects/Library eager icon framing, and Daylight/reduced-motion CSS parity.",
+    "files": [
+      "src/components/mind/ai-provider-connections.tsx",
+      "src/components/mind/chat-controls.tsx",
+      "src/components/mind/connector-directory.tsx",
+      "src/components/mind/financial-controls.tsx",
+      "src/components/mind/kimi-device-connect.tsx",
+      "src/components/mind/project-workspace.tsx",
+      "src/components/mind/research-library.tsx",
+      "src/components/mind/service-board.tsx",
+      "src/components/mind/voice-provider-settings.tsx",
+      "src/styles.css"
+    ]
+  },
+  "verification": [
+    "node scripts/apex-guard.mjs --staged -> verified below",
+    "node scripts/css-parse-check.mjs -> verified below",
+    "node --test contract suites (apex-guard, audit-blueprint-css, check-auth-invariant, navigation-drawer, workspace-accessibility-contract, mind-endpoints) -> verified below",
+    "git apply --check and git apply -R --check against clean detached worktree at 41dffde0ad16625efea19889059bbf349ad369cc -> verified below"
+  ],
+  "risks": "Sandbox runs Node v18.20.4 without node_modules or headless Chromium/Playwright, so full npm run typecheck, npm run build, Node 24 unit tests, and 5-viewport Dark/Daylight visual diffs must run via Antigravity/Neon after merging with Phase 2. command-app.tsx shell JSX items (Settings quick pills bar, Back to Settings button styling, exact Media empty-state JSX card, and Research empty-state skeleton node removal in JSX) are documented in 03-PHASE3-STATUS.md for conflict-free follow-up once Phase 2 merges."
+}
