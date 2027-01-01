@@ -63,6 +63,11 @@ export async function blobToBase64(blob: Blob): Promise<string> {
   return btoa(binary);
 }
 
+/** Guards 0-byte or truncated recordings before uploading to STT. */
+export function isUsableAudioBlob(blob: Blob | null | undefined, minBytes = 32): boolean {
+  return Boolean(blob && blob.size >= minBytes);
+}
+
 /**
  * Create a MediaRecorder-backed capture session with optional RMS level reads.
  * Tests can inject getUserMedia / MediaRecorder factories.
@@ -134,14 +139,33 @@ export async function createDictationRecorder(options?: {
     stopResolve = null;
   };
 
+  const detachLifecycleCleanup = () => {
+    if (typeof window !== "undefined") window.removeEventListener("pagehide", onLifecycleHide);
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibilityChange);
+  };
+  const onLifecycleHide = () => {
+    try {
+      if (recorder.state !== "inactive") recorder.stop();
+    } catch { /* ignore */ }
+    try { stopAcquiredTracks(stream); } catch { /* ignore */ }
+    try { void audioCtx?.close().catch(() => undefined); } catch { /* ignore */ }
+    detachLifecycleCleanup();
+  };
+  const onVisibilityChange = () => {
+    if (typeof document !== "undefined" && document.hidden) onLifecycleHide();
+  };
+
   return {
     stream,
     start: async () => {
       chunks.length = 0;
+      if (typeof window !== "undefined") window.addEventListener("pagehide", onLifecycleHide);
+      if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibilityChange);
       recorder.start(250);
     },
     stop: () =>
       new Promise((resolve, reject) => {
+        detachLifecycleCleanup();
         const inactive = recorder.state === "inactive";
         if (!inactive) stopResolve = resolve;
         let failure: unknown;
@@ -152,6 +176,7 @@ export async function createDictationRecorder(options?: {
         if (inactive) resolve({ blob: new Blob([], { type: mimeType }), mime: mimeType });
       }),
     cancel: () => {
+      detachLifecycleCleanup();
       try {
         if (recorder.state !== "inactive") recorder.stop();
       } catch {

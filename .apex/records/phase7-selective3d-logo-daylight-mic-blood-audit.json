@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "objective": "Phase 7 pixel-perfect selective 3D parity: crystal-glass gold synaptic empty-state brain (photo-1.png), lazy 360-degree rotatable metallic-gold 3D A logo (photo-2.jpg), thickened grounded floor & surface shadows, complete Dark/Daylight contrast polarity with single-row desktop composer, Chat & Speak mobile/desktop microphone fixes, reusable adrians-mind-os-selective3d-and-qa skill bootstrap, and Blood 0.0.28 automated site auditor integration.",
+  "constraints": "Branch feat/chat-work-speak-locked-os off c9592e4 (base 41dffde0ad16625efea19889059bbf349ad369cc). Never commit/push to main. Zero edits to command-app.tsx or chat-pane.tsx. Never commit compiled nyx_gateway binary, .vercel/, Cargo.lock, or target/. Strict $0 free-first routing and honest device verification labels.",
+  "sourceOfTruth": "Owner reference uploads photo-1.png (crystal-glass gold brain) and photo-2.jpg (rotatable metallic-gold A emblem with confetti flecks & grounded shadow), plus live Playwright + Axe-Core + Blood 0.0.28 site_auditor.blood verification.",
+  "scope": "GEMINI.md, scripts/phase3-visual-audit.mjs, src/components/mind/chat-empty-hero.tsx, src/components/mind/empty-state-brain-3d.tsx, src/components/mind/rotatable-3d-logo.tsx, src/components/mind/speak-stage.tsx, src/lib/mind/voice/dictation.test.ts, src/lib/mind/voice/dictation.ts, src/lib/mind/voice/voice-input.test.ts, src/lib/mind/voice/voice-input.ts, src/styles/mind-os-phase3-selective3d.css",
+  "acceptanceCriteria": [
+    "Crystal-glass anatomical 3D brain glows warmly across both hemispheres with radial bokeh particles, hides on typing/queuing, restores on clear, and shows no rectangular halo edge.",
+    "Rotatable metallic-gold/platinum 3D A logo mounts lazily in a frameless floating stage with orbiting gold/silver confetti flecks, floor contact shadow, drag + keyboard rotation, and 0 KB added to initial entry JS.",
+    "Grounded multi-layer elevation shadows appear on composer dock, starter cards, Step 1 of 4 strip, silent edge router, and guided onboarding surfaces.",
+    "Daylight polarity achieves >=4.5:1 contrast across sidebar, topbar, mode strip, Ask Adrian active pill, and composer with Send on row 1 at 1440x900.",
+    "voice-input allows audio/aac -> .aac; dictation guards 0-byte blobs and tears down tracks on visibilitychange/pagehide; Speak center microphone stays enabled unless halted with SpeechRecognition/getUserMedia fallback.",
+    "fast-gate.sh --build --blood passes (71/71 tests, 0 CSS errors, typecheck, exact arch ceilings, 31/31 Blood tests) and live Playwright + Blood --audit-report passes SITE_AUDIT: PASS (60/60 matrix, 0 overflow/errors/bad responses/Axe violations, 16/16 button clicks)."
+  ],
+  "implementation": {
+    "summary": "Upgraded empty-state-brain-3d.tsx with warm gold synaptic filaments, Fresnel glass shader, cerebellum, brainstem, and bokeh CanvasTexture; added lazy rotatable-3d-logo.tsx (0 KB added to index-*.js) mounted in chat-empty-hero.tsx; refined mind-os-phase3-selective3d.css for frameless 3D logo stage, soft elliptical brain halo, grounded cast shadows, mobile bottom scroll clearance, desktop single-row composer specificity, and complete Daylight polarity overrides beating visual-system.css; added audio/aac STT allowlist, isUsableAudioBlob + lifecycle cleanup in dictation.ts, and enabled Speak center mic fallback in speak-stage.tsx; updated GEMINI.md bootstrap list and phase3-visual-audit.mjs with real routes, theme transition flush, splash wait fix, 16-click QA, Daylight/shadow/mic checks, and Blood nyx_gateway --audit-report enforcement.",
+    "files": [
+      "GEMINI.md",
+      "scripts/phase3-visual-audit.mjs",
+      "src/components/mind/chat-empty-hero.tsx",
+      "src/components/mind/empty-state-brain-3d.tsx",
+      "src/components/mind/rotatable-3d-logo.tsx",
+      "src/components/mind/speak-stage.tsx",
+      "src/lib/mind/voice/dictation.test.ts",
+      "src/lib/mind/voice/dictation.ts",
+      "src/lib/mind/voice/voice-input.test.ts",
+      "src/lib/mind/voice/voice-input.ts",
+      "src/styles/mind-os-phase3-selective3d.css"
+    ]
+  },
+  "verification": [
+    "fast-gate.sh --build --blood (task-1973): TESTS 71/71 PASS, CSS_PARSE_CHECK_PASS, visual:css 0 errors (5373 warnings), TYPECHECK PASS, ARCH command-app(hooks=191,eff=61,refs=93,deps=213) chat-pane(deps=28), BUILD PASS (8.27s, index-Gsfda_Vk.js 261.3 KB, command-app-CrjsuFe8.js 1732.8 KB), BLOOD 31/31 PASS & self-check ok.",
+    "Live Playwright + Blood site auditor (task-1979, 127.0.0.1:4184): SITE_AUDIT: PASS, matrixTotal=60, overflowFailures=0, pageErrors=0, badLocalResponses=0, axeCriticalSerious=0, buttonClicksTotal=16, buttonClicksFailed=0, daylightContrastOk=true (railRatio=17.06, compRatio=17.85, sendSameRowAsMic=true), shadowsPresent=true (all 4), brain/logo3d WebGL & rotatable=true, chatMicClickable=true, speakMicClickable=true.",
+    "Visual inspection verified home_dark_1440x900.png, home_light_1440x900.png, home_light_390x844.png, and speak_dark_1440x900.png; build_dark_1440x900.png splash capture noted honestly for Phase 8 verification."
+  ],
+  "risks": "build_dark_1440x900.png captured Verifying your account... splash before auth settled; tipVisibleOnFirstRun reported false on task-1979 after audit timing shift; Phase 8 active chat thread (#chat-thread), multi-provider Speak voice failover routing, cross-surface memory spine, Intelligence/Nuance AI, and Dashboard hierarchy remain queued; physical Windows/iOS/Android mic & AccessibilityService gates (HG-06..HG-10) require hardware; GitHub push HTTP 403 and unconnected Vercel plugin block direct VM deployment."
+}

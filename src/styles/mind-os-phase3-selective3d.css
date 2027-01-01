@@ -75,8 +75,13 @@ html #mind-workspace .chat-locked-hero__brain.chat-locked-hero__brain--3d {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
-  background: radial-gradient(circle at 50% 48%, var(--mind-gold-glow), transparent 68%);
+  background: radial-gradient(ellipse 46% 42% at 50% 48%, rgba(245, 201, 106, 0.22) 0%, rgba(245, 158, 11, 0.07) 44%, transparent 72%);
   outline: none;
+}
+
+html[data-theme="light"] .mind-brain-3d-stage,
+html[data-adrian-theme="daylight"] .mind-brain-3d-stage {
+  background: radial-gradient(ellipse 46% 42% at 50% 48%, rgba(217, 119, 6, 0.14) 0%, transparent 70%);
 }
 
 .mind-brain-3d-stage:active,
@@ -525,8 +530,391 @@ html[data-adrian-motion="reduce"] .mind-silent-router__pill {
 }
 
 /* The hero sits inside `.masthead`, whose legacy rule hides every canvas. The selective-3D
-   brain is an intentional canvas, so re-enable it with higher specificity. */
+   brain and rotatable 3D logo are intentional canvases, so re-enable both. */
 html .masthead .mind-brain-3d-stage canvas,
-html #mind-workspace .masthead .mind-brain-3d-stage > canvas {
+html #mind-workspace .masthead .mind-brain-3d-stage > canvas,
+html .masthead .mind-logo-3d-stage canvas,
+html #mind-workspace .masthead .mind-logo-3d-stage > canvas {
   display: block !important;
 }
+
+/* ==========================================================================
+   Phase 7 — Pixel-Perfect Selective 3D Depth, Rotatable Gold Logo,
+   Grounded Multi-Layer Cast Shadows & Complete Daylight Polarity Overhaul
+   ========================================================================== */
+
+/* Frameless floating 3D metallic-gold Mind OS `A` logo (photo-2.jpg) */
+html:not([data-p7-a]):not([data-p7-b]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__tile.chat-locked-hero__tile--3d,
+html #mind-workspace .chat-locked-hero__tile.chat-locked-hero__tile--3d {
+  position: relative !important;
+  width: 78px !important;
+  height: 78px !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  overflow: visible !important;
+  pointer-events: auto !important;
+  display: grid !important;
+  place-items: center !important;
+}
+
+@media (max-width: 767px) {
+  html:not([data-p7-a]):not([data-p7-b]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__tile.chat-locked-hero__tile--3d,
+  html #mind-workspace .chat-locked-hero__tile.chat-locked-hero__tile--3d {
+    width: 62px !important;
+    height: 62px !important;
+  }
+}
+
+.mind-logo-3d-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  outline: none;
+}
+
+.mind-logo-3d-stage:active,
+.mind-logo-3d-stage[data-dragging="true"] {
+  cursor: grabbing;
+}
+
+.mind-logo-3d-stage:focus-visible {
+  outline: 2px solid var(--mind-gold);
+  outline-offset: 4px;
+  border-radius: 14px;
+}
+
+/* Thickened grounded floor contact shadow directly beneath the 3D A emblem */
+.mind-logo-3d-stage::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -4px;
+  width: 58%;
+  height: 12px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.72) 0%, rgba(245, 198, 94, 0.16) 52%, transparent 78%);
+  filter: blur(5px);
+  pointer-events: none;
+  z-index: -1;
+}
+
+html[data-theme="light"] .mind-logo-3d-stage::after,
+html[data-adrian-theme="daylight"] .mind-logo-3d-stage::after {
+  background: radial-gradient(ellipse at center, rgba(15, 23, 42, 0.34) 0%, rgba(180, 83, 9, 0.18) 54%, transparent 80%);
+}
+
+.mind-logo-3d-fallback {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  filter: drop-shadow(0 10px 14px rgba(0, 0, 0, 0.45));
+}
+
+/* Bigger luminous crystal-glass gold brain stage with warm floor shadow (photo-1.png) */
+html:not([data-p3-a]):not([data-p3-b]):not([data-p3-c]):not([data-p3-d]):not([data-p7-a]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__brain.chat-locked-hero__brain--3d {
+  width: min(312px, 78vw) !important;
+  height: 174px !important;
+}
+
+@media (max-width: 767px) {
+  html:not([data-p3-a]):not([data-p3-b]):not([data-p3-c]):not([data-p3-d]):not([data-p7-a]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__brain.chat-locked-hero__brain--3d {
+    width: min(250px, 74vw) !important;
+    height: 142px !important;
+  }
+}
+
+.mind-brain-3d-stage::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  width: 62%;
+  height: 22px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: radial-gradient(ellipse at center, rgba(251, 191, 36, 0.34) 0%, rgba(0, 0, 0, 0.58) 58%, transparent 82%);
+  filter: blur(10px);
+  pointer-events: none;
+  z-index: -1;
+}
+
+html[data-theme="light"] .mind-brain-3d-stage::after,
+html[data-adrian-theme="daylight"] .mind-brain-3d-stage::after {
+  background: radial-gradient(ellipse at center, rgba(217, 119, 6, 0.24) 0%, rgba(15, 23, 42, 0.22) 55%, transparent 82%);
+}
+
+/* Remove square legacy amber halo box behind the brain on Dark & Daylight */
+html:not([data-p7-a]):not([data-p7-b]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero {
+  background: transparent !important;
+}
+
+html:not([data-p7-a]):not([data-p7-b]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-glow {
+  border-radius: 999px !important;
+  background: radial-gradient(ellipse 48% 42% at 50% 42%, rgba(245, 198, 94, 0.12), rgba(124, 58, 237, 0.05) 44%, transparent 72%) !important;
+  filter: blur(28px) !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-a]):not([data-p7-b]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-hero-glow {
+  background: radial-gradient(ellipse 48% 42% at 50% 42%, rgba(217, 119, 6, 0.10), transparent 70%) !important;
+}
+
+/* Grounded multi-layer elevation shadows so every surface visibly sits ON the canvas */
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 4px 10px rgba(0, 0, 0, 0.38),
+    0 18px 42px rgba(0, 0, 0, 0.52) !important;
+}
+
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters > button {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.10),
+    0 3px 8px rgba(0, 0, 0, 0.34),
+    0 12px 26px rgba(0, 0, 0, 0.44) !important;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters > button:hover {
+  transform: translateY(-2px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 8px 16px rgba(0, 0, 0, 0.40),
+    0 20px 38px rgba(0, 0, 0, 0.55) !important;
+}
+
+html #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .home-guide.home-guide--strip {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 4px 12px rgba(0, 0, 0, 0.36),
+    0 16px 32px rgba(0, 0, 0, 0.46) !important;
+}
+
+.mind-silent-router__trigger,
+.mind-silent-router__panel,
+.mind-guided-tip,
+.mind-guided-card {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 4px 10px rgba(0, 0, 0, 0.32),
+    0 18px 40px rgba(0, 0, 0, 0.44);
+}
+
+/* Desktop composer width + compact row-1 pills so Send never wraps onto row 2 (beats visual-system.css:4637-4715) */
+@media (min-width: 768px) {
+  html:not([data-p7-x]):not([data-p7-y]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock,
+  html:not([data-p7-x]):not([data-p7-y]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters,
+  html:not([data-p7-x]):not([data-p7-y]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters.gpt-starters.gpt-starters[data-testid="start-shelf"],
+  html:not([data-p7-x]):not([data-p7-y]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .home-guide.home-guide--strip {
+    width: min(648px, 100%) !important;
+    max-width: min(648px, 100%) !important;
+  }
+
+  html:not([data-p7-x]):not([data-p7-y]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock {
+    gap: 5px !important;
+  }
+
+  html:not([data-p7-x]):not([data-p7-y]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock :is([data-testid="browser-activity"] button, [data-testid="browser-activity"] summary, .composer-modes button, .composer-more > summary, .composer-queue button) {
+    padding: 0 7px !important;
+    font-size: 11px !important;
+    font-weight: 500 !important;
+    white-space: nowrap !important;
+  }
+
+  html:not([data-p7-x]):not([data-p7-y]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock .composer-send {
+    flex-shrink: 0 !important;
+  }
+}
+
+/* Clean mobile bottom scroll clearance past compact guided tip & silent router pill */
+@media (max-width: 767px) {
+  html #mind-workspace:has(#command-home .chat-locked-hero) #command-home {
+    padding-bottom: calc(116px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+}
+
+/* Complete Daylight Polarity Overhaul (beats visual-system.css specificity cleanly) */
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) aside.gpt-rail,
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace aside.gpt-rail,
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace aside.gpt-rail :is(.gpt-rail-head, nav, .gpt-rail-foot) {
+  background: rgba(248, 250, 252, 0.98) !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.10) !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace aside.gpt-rail {
+  border-right: 1px solid rgba(15, 23, 42, 0.10) !important;
+  box-shadow: 4px 0 24px rgba(15, 23, 42, 0.08) !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace .gpt-rail :is(a, button, span, p) {
+  color: #0f172a !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace .gpt-rail :is(h2, h3, .meta-label, [class*="section"], [class*="label"]) {
+  color: #475569 !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace .gpt-rail svg {
+  color: #334155 !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace .gpt-rail .gpt-chat-pill {
+  background: #6d28d9 !important;
+  color: #ffffff !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace .gpt-rail .gpt-chat-pill :is(span, svg) {
+  color: #ffffff !important;
+}
+
+/* Daylight .topbar (beats visual-system.css:3291) */
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) .topbar,
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace .topbar {
+  background: rgba(255, 255, 255, 0.96) !important;
+  color: #0f172a !important;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.10) !important;
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.06) !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) .topbar :is(a, button, summary, span),
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace .topbar :is(a, button, summary, span) {
+  color: #0f172a !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) .topbar svg,
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace .topbar svg {
+  color: #334155 !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) .topbar .os-contexts-trigger,
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) .topbar > button[aria-label="Speak"],
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) .topbar > button[data-testid="alerts-toggle"],
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) .topbar > button[aria-label^="Account menu"],
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) .topbar .command-search,
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace .topbar .os-contexts-trigger,
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace .topbar > button[aria-label="Speak"],
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace .topbar > button[data-testid="alerts-toggle"],
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace .topbar > button[aria-label^="Account menu"] {
+  background: #f1f5f9 !important;
+  border: 1px solid rgba(15, 23, 42, 0.14) !important;
+  color: #0f172a !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace .topbar .command-search input {
+  background: #ffffff !important;
+  border: 1px solid rgba(15, 23, 42, 0.14) !important;
+  color: #0f172a !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace .topbar .command-search input::placeholder {
+  color: #64748b !important;
+}
+
+/* Daylight Chat | Work mode strip */
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace nav.workspace-mode-strip > div {
+  background: rgba(255, 255, 255, 0.96) !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08) !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace nav.workspace-mode-strip button {
+  color: #0f172a !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace nav.workspace-mode-strip button:is([aria-pressed="true"], [aria-current="page"], .bg-accent) {
+  background: #6d28d9 !important;
+  color: #ffffff !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock {
+  background: rgba(255, 255, 255, 0.97) !important;
+  border: 1px solid rgba(15, 23, 42, 0.13) !important;
+  color: #0f172a !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 3px 8px rgba(15, 23, 42, 0.07),
+    0 18px 40px rgba(15, 23, 42, 0.12) !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock textarea {
+  color: #0f172a !important;
+  background: transparent !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock textarea::placeholder {
+  color: #64748b !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock :is([data-testid="browser-activity"] button, [data-testid="browser-activity"] summary, .composer-modes button, .composer-more > summary, .composer-queue button) {
+  background: rgba(241, 245, 249, 0.95) !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+  color: #0f172a !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]):not([data-p7-l1]):not([data-p7-l2]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock .composer-modes button:is([aria-pressed="true"], [data-active="true"], .active, .tile-active, .bg-accent) {
+  background: #6d28d9 !important;
+  border-color: #6d28d9 !important;
+  color: #ffffff !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .composer-dock :is(.gpt-voice, .composer-mic-dictate) {
+  color: #334155 !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters > button {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(241, 245, 249, 0.96)) !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+  color: #0f172a !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 2px 6px rgba(15, 23, 42, 0.06),
+    0 12px 26px rgba(15, 23, 42, 0.10) !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters > button svg {
+  color: #334155 !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .gpt-starters > button:nth-child(1) {
+  border-color: rgba(124, 58, 237, 0.45) !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .home-guide.home-guide--strip {
+  background: rgba(255, 255, 255, 0.96) !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+  color: #0f172a !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 2px 6px rgba(15, 23, 42, 0.06),
+    0 12px 26px rgba(15, 23, 42, 0.10) !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) #command-home > .home-guide.home-guide--strip :is(.home-guide__step-label, .home-guide__title, .home-guide__body, .home-guide__action-ghost) {
+  color: #0f172a !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace:has(#command-home .chat-locked-hero) .home-guide__action-primary {
+  background: #ede9fe !important;
+  border-color: rgba(109, 40, 217, 0.35) !important;
+  color: #4c1d95 !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace .chat-locked-hero__greeting {
+  color: #0f172a !important;
+}
+
+:is(html[data-theme="light"], html[data-adrian-theme="daylight"]) #mind-workspace .chat-locked-hero__subtitle {
+  color: #475569 !important;
+}
+
+

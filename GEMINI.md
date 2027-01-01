@@ -10,7 +10,7 @@ Preserve project safeguards. Do not merge, deploy, mutate production, change cre
 
 Before ANY code edit, design pass, architecture decision, or command execution:
 1. Call `lookup_skills` ONCE in parallel for the active task set:
-   - Always: `adrians-mind-os-master`, `antigravity-skill-enforcer-and-credit-router`
+   - Always: `adrians-mind-os-master`, `antigravity-skill-enforcer-and-credit-router`, `adrians-mind-os-selective3d-and-qa`
    - If touching `.blood` / gateway / Wasm: add `blood`
    - Inside `adrians-mind-command-os`: also load `.agents/skills/apex-engineering/SKILL.md` and `.agents/skills/adrian-free-model-routing/SKILL.md`
 2. Read only the targeted `references/*.md` file or line range needed for the current phase (never bulk-read unrelated docs).

@@ -100,4 +100,12 @@ describe("recorder track cleanup", () => {
     try { const recorder = await createDictationRecorder({ getUserMedia: async () => stream, mimeType: "audio/webm" }); await assert.rejects(recorder.stop(), /recorder stop failed/); assert.deepEqual(calls, ["first", "second"]); }
     finally { globalThis.MediaRecorder = previous; }
   });
+
+  it("rejects 0-byte and truncated audio blobs via isUsableAudioBlob", async () => {
+    const { isUsableAudioBlob } = await import("./dictation.ts");
+    assert.equal(isUsableAudioBlob(null), false);
+    assert.equal(isUsableAudioBlob(new Blob([], { type: "audio/aac" })), false);
+    assert.equal(isUsableAudioBlob(new Blob([new Uint8Array(12)], { type: "audio/aac" })), false);
+    assert.equal(isUsableAudioBlob(new Blob([new Uint8Array(64)], { type: "audio/aac" })), true);
+  });
 });

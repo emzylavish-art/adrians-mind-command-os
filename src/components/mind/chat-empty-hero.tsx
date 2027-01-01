@@ -5,6 +5,7 @@ import { Cpu, LayoutDashboard, Search, Sparkles } from "lucide-react";
 import { openOsCommandPalette } from "./os-shell-events";
 
 const EmptyStateBrain3D = lazy(() => import("./empty-state-brain-3d"));
+const Rotatable3DLogo = lazy(() => import("./rotatable-3d-logo"));
 const LOCKED_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
 const actionsContainerVariants: Variants = {
@@ -65,8 +66,25 @@ export function ChatEmptyHero(props: { title: string; subtitle?: string; hideBra
       <div className="chat-hero-brand-stack">
         <div className="chat-locked-hero__header chat-hero-fade-header">
           <div className="chat-hero-logo">
-            <div className="chat-locked-hero__tile" aria-hidden="true">
-              {!crystalFallback ? (
+            <div className="chat-locked-hero__tile chat-locked-hero__tile--3d">
+              {clientMounted ? (
+                <Suspense
+                  fallback={
+                    <img
+                      src="/assets/adrian-a-crystal.webp"
+                      alt=""
+                      width={56}
+                      height={56}
+                      loading="eager"
+                      decoding="sync"
+                      className="chat-locked-hero__mark mind-crystal-a-img"
+                      onError={() => setCrystalFallback(true)}
+                    />
+                  }
+                >
+                  <Rotatable3DLogo />
+                </Suspense>
+              ) : !crystalFallback ? (
                 <img
                   src="/assets/adrian-a-crystal.webp"
                   alt=""
@@ -78,32 +96,27 @@ export function ChatEmptyHero(props: { title: string; subtitle?: string; hideBra
                   onError={() => setCrystalFallback(true)}
                 />
               ) : (
-              <svg className="chat-locked-hero__mark" viewBox="0 0 80 80" focusable="false" aria-hidden="true">
-                <defs>
-                  <linearGradient id="crystal-cyan" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#67e8f9" />
-                    <stop offset="100%" stopColor="#22d3ee" />
-                  </linearGradient>
-                  <linearGradient id="crystal-white" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#f0f9ff" />
-                    <stop offset="100%" stopColor="#dbeafe" />
-                  </linearGradient>
-                  <linearGradient id="crystal-violet" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#a78bfa" />
-                    <stop offset="100%" stopColor="#7c3aed" />
-                  </linearGradient>
-                </defs>
-                {/* Left Bevel Plane */}
-                <path d="M40 10 L15 70 L32 70 L40 30 Z" fill="url(#crystal-cyan)" fillOpacity="0.85" />
-                {/* Right Bevel Plane */}
-                <path d="M40 10 L65 70 L48 70 L40 30 Z" fill="url(#crystal-violet)" fillOpacity="0.85" />
-                {/* Inner Crossbar Plane */}
-                <path d="M28 50 L52 50 L50 58 L30 58 Z" fill="url(#crystal-violet)" />
-                {/* Luminous Top Highlight */}
-                <path d="M40 10 L35 22 L45 22 Z" fill="url(#crystal-white)" fillOpacity="0.9" />
-                {/* Crisp Edge Accent */}
-                <path d="M40 10 L41 30 L40 31 L39 30 Z" fill="url(#crystal-white)" fillOpacity="0.6" />
-              </svg>
+                <svg className="chat-locked-hero__mark" viewBox="0 0 80 80" focusable="false" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="crystal-cyan" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stopColor="#67e8f9" />
+                      <stop offset="100%" stopColor="#22d3ee" />
+                    </linearGradient>
+                    <linearGradient id="crystal-white" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stopColor="#f0f9ff" />
+                      <stop offset="100%" stopColor="#dbeafe" />
+                    </linearGradient>
+                    <linearGradient id="crystal-violet" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stopColor="#a78bfa" />
+                      <stop offset="100%" stopColor="#7c3aed" />
+                    </linearGradient>
+                  </defs>
+                  <path d="M40 10 L15 70 L32 70 L40 30 Z" fill="url(#crystal-cyan)" fillOpacity="0.85" />
+                  <path d="M40 10 L65 70 L48 70 L40 30 Z" fill="url(#crystal-violet)" fillOpacity="0.85" />
+                  <path d="M28 50 L52 50 L50 58 L30 58 Z" fill="url(#crystal-violet)" />
+                  <path d="M40 10 L35 22 L45 22 Z" fill="url(#crystal-white)" fillOpacity="0.9" />
+                  <path d="M40 10 L41 30 L40 31 L39 30 Z" fill="url(#crystal-white)" fillOpacity="0.6" />
+                </svg>
               )}
             </div>
           </div>
