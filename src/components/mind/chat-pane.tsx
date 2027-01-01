@@ -671,7 +671,7 @@ export function ChatPane({
             <div className="grid min-h-64 place-items-center text-center">
               <ChatEmptyHero
                 title={chatRoute.fromBot ? `${presentationRouteLabel} · ${chatRoute.modelTier}` : presentationRouteLabel}
-                subtitle={active?.agentId ? "This conversation belongs to the bot." : undefined}
+                subtitle={active?.agentId ? "This conversation belongs to the bot." : undefined} hideBrain={Boolean(draft.trim() || stagedName || pendingImages.length > 0 || cue.length > 0 || busy || active?.messages.length)}
               />
             </div>
           )}

@@ -1,0 +1,216 @@
+import { useEffect, useId, useRef, useState } from "react";
+import { useRouterState } from "@tanstack/react-router";
+import { HelpCircle, Link2, RefreshCw, ShieldCheck, Smartphone, X } from "lucide-react";
+import {
+  INITIAL_GATEWAY_PROBE,
+  INITIAL_PHONE_PAIRING,
+  normalizeGatewayProbe,
+  normalizePairingProbe,
+  shouldRenderSilentRouter,
+  SILENT_ROUTER_EVENTS,
+  type GatewayProbeSummary,
+  type PhonePairingSummary,
+} from "@/lib/mind/silent-edge-router";
+
+/**
+ * Silent, non-blocking edge module router anchored at the bottom-right corner.
+ * Collapsed to a whisper pill by default so it never covers chat, composer, or the 3D brain.
+ * Lazily probes Nyx routing and separate Phone Control App pairing manifest only when opened.
+ */
+export function SilentEdgeRouter() {
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const [open, setOpen] = useState(false);
+  const [gateway, setGateway] = useState<GatewayProbeSummary>(INITIAL_GATEWAY_PROBE);
+  const [pairing, setPairing] = useState<PhonePairingSummary>(INITIAL_PHONE_PAIRING);
+  const [probing, setProbing] = useState(false);
+  const [checkingPairing, setCheckingPairing] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+  const visible = shouldRenderSilentRouter(pathname);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    const onPointerDown = (event: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("mousedown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("mousedown", onPointerDown);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || !visible) return;
+    const controller = new AbortController();
+    setProbing(true);
+    fetch("/api/mind/gateway-router", {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          setGateway({ status: "unavailable", activeRouteLabel: "Unavailable (HTTP " + res.status + ")", freeProviders: [] });
+          return;
+        }
+        const json = (await res.json().catch(() => null)) as unknown;
+        setGateway(normalizeGatewayProbe(json));
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setGateway({ status: "unavailable", activeRouteLabel: "Unavailable", freeProviders: [] });
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setProbing(false);
+      });
+    return () => controller.abort();
+  }, [open, visible]);
+
+  if (!visible) return null;
+
+  const checkPairing = async () => {
+    setCheckingPairing(true);
+    try {
+      const res = await fetch("/api/mind/pairing/manifest", {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        setPairing({ ...INITIAL_PHONE_PAIRING, state: "unavailable", label: "Pairing manifest unavailable (HTTP " + res.status + ")" });
+        return;
+      }
+      const json = (await res.json().catch(() => null)) as unknown;
+      setPairing(normalizePairingProbe(json));
+    } catch {
+      setPairing({ ...INITIAL_PHONE_PAIRING, state: "unavailable", label: "Pairing manifest unavailable" });
+    } finally {
+      setCheckingPairing(false);
+    }
+  };
+
+  const openGuide = () => {
+    setOpen(false);
+    window.dispatchEvent(new CustomEvent(SILENT_ROUTER_EVENTS.OPEN_GUIDE, { detail: { mode: "tour" } }));
+  };
+
+  const dotClass =
+    gateway.status === "ready"
+      ? "mind-silent-router__dot mind-silent-router__dot--ready"
+      : gateway.status === "degraded"
+        ? "mind-silent-router__dot mind-silent-router__dot--degraded"
+        : "mind-silent-router__dot";
+
+  return (
+    <div ref={rootRef} className="mind-silent-router" data-testid="silent-edge-router">
+      {open ? (
+        <div
+          id={panelId}
+          role="dialog"
+          aria-modal="false"
+          aria-label="Nyx router and Phone Control App"
+          className="mind-silent-router__panel"
+        >
+          <div className="mind-silent-router__header">
+            <span className="mind-silent-router__title">Nyx · Module Router</span>
+            <button
+              type="button"
+              className="mind-silent-router__close"
+              aria-label="Close router panel"
+              onClick={() => {
+                setOpen(false);
+                triggerRef.current?.focus();
+              }}
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="mind-silent-router__section">
+            <p className="mind-silent-router__label">Active Free Route</p>
+            <p className="mind-silent-router__value" data-testid="silent-router-status">
+              {probing ? "Checking…" : gateway.activeRouteLabel}
+            </p>
+            {gateway.freeProviders.length > 1 ? (
+              <p className="mind-silent-router__hint">Available: {gateway.freeProviders.join(", ")}</p>
+            ) : (
+              <p className="mind-silent-router__hint">Free-first policy · zero paid fallback.</p>
+            )}
+          </div>
+
+          <div className="mind-silent-router__section">
+            <p className="mind-silent-router__label">
+              <Smartphone size={12} aria-hidden="true" className="inline-block mr-1 align-[-1px]" />
+              Phone Control App
+            </p>
+            <p className="mind-silent-router__value">{pairing.label}</p>
+            <p className="mind-silent-router__hint">{pairing.platformHint}</p>
+            <p className="mind-silent-router__hint">
+              <ShieldCheck size={12} aria-hidden="true" className="inline-block mr-1 align-[-1px]" />
+              3 safety tiers + local emergency stop. Mind OS never taps your phone directly.
+            </p>
+            <div className="mind-silent-router__actions">
+              <button
+                type="button"
+                className="mind-silent-router__action"
+                disabled={checkingPairing}
+                onClick={() => void checkPairing()}
+              >
+                <RefreshCw size={12} aria-hidden="true" />
+                {checkingPairing ? "Checking…" : "Check pairing manifest"}
+              </button>
+              <a
+                href="/?section=connected"
+                className="mind-silent-router__action"
+                onClick={() => setOpen(false)}
+              >
+                <Link2 size={12} aria-hidden="true" />
+                Connections
+              </a>
+            </div>
+          </div>
+
+          <div className="mind-silent-router__footer">
+            <button
+              type="button"
+              className="mind-silent-router__help"
+              data-testid="silent-router-how-it-works"
+              onClick={openGuide}
+            >
+              <HelpCircle size={13} aria-hidden="true" />
+              How does this part work?
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      <button
+        ref={triggerRef}
+        type="button"
+        className="mind-silent-router__pill"
+        aria-expanded={open}
+        aria-controls={panelId}
+        aria-label="Open quiet Nyx router and Phone Control App panel"
+        data-testid="silent-edge-router-trigger"
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <span className={dotClass} aria-hidden="true" />
+        <span>Nyx · Phone</span>
+      </button>
+    </div>
+  );
+}

@@ -7780,7 +7780,7 @@ const controlsPopoverAnchor = useCallback(() => {
               <div className="masthead flex w-full items-center gap-3">
                 <div className="flex w-full flex-wrap items-end justify-between gap-3">
                   <div className="w-full min-w-0">
-                    <ChatEmptyHero title="Adrian’s Mind OS" subtitle={`${greet}, Adrian`} />
+                    <ChatEmptyHero title="Adrian’s Mind OS" subtitle={`${greet}, Adrian`} hideBrain={Boolean(draft.trim() || staged || pendingImages.length > 0 || queuedRows.length > 0 || busy)} />
                     <ModuleSuggestions draft={draft} onPick={pickModule} />
                     {ws.chats.length > 0 ? (
                       <div className="mt-3 w-full" aria-label="Recent">

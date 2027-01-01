@@ -4,11 +4,14 @@ import { PreviewHostBridge } from "@/components/preview-host-bridge";
 import { AppleMotionHost } from "@/components/mind/apple-motion-host";
 import { OsCommandPalette } from "@/components/mind/os-command-palette";
 import { OsNetworkBanner } from "@/components/mind/os-network-banner";
+import { SilentEdgeRouter } from "@/components/mind/silent-edge-router";
+import { GuidedOnboardingHost } from "@/components/mind/guided-onboarding";
 import "@/components/mind/os-design-tokens.css";
 import "@/styles/mind-os-tokens.css";
 import "@/styles/mind-os-motion.css";
 import "@/styles/mind-os-phase2.css";
 import "@/styles/mind-os-phase3-5.css";
+import "@/styles/mind-os-phase3-selective3d.css";
 import appCss from "../styles.css?url";
 
 export const Route = createRootRoute({
@@ -82,6 +85,8 @@ export const Route = createRootRoute({
         <AuthProvider>
           <OsCommandPalette />
           <OsNetworkBanner />
+          <SilentEdgeRouter />
+          <GuidedOnboardingHost />
           <Outlet />
         </AuthProvider>
         <Scripts />

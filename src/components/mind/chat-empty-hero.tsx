@@ -1,9 +1,10 @@
-import { type ReactNode, useState } from "react";
+import { lazy, Suspense, type ReactNode, useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { motion, useReducedMotion, type Variants } from "motion/react";
 import { Cpu, LayoutDashboard, Search, Sparkles } from "lucide-react";
 import { openOsCommandPalette } from "./os-shell-events";
 
+const EmptyStateBrain3D = lazy(() => import("./empty-state-brain-3d"));
 const LOCKED_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
 const actionsContainerVariants: Variants = {
@@ -30,79 +31,36 @@ const actionItemVariants: Variants = {
   },
 };
 
-const BRAIN_PARTICLES = (() => {
-  let seed = 20261230;
-  const rand = () => {
-    seed = (seed * 16807) % 2147483647;
-    return seed / 2147483647;
-  };
-  const anchors = [
-    { cx: 7, cy: 11 },
-    { cx: 92, cy: 13 },
-    { cx: 4, cy: 45 },
-    { cx: 96, cy: 49 },
-    { cx: 9, cy: 86 },
-    { cx: 90, cy: 85 },
-    { cx: 24, cy: 4 },
-    { cx: 77, cy: 95 },
-  ];
-  return anchors.map((anchor, index) => ({
-    key: index,
-    cx: Number((anchor.cx + (rand() - 0.5) * 3).toFixed(2)),
-    cy: Number((anchor.cy + (rand() - 0.5) * 3).toFixed(2)),
-    r: Number((0.14 + rand() * 0.12).toFixed(2)),
-    twinkle: index < 4,
-    duration: Number((4.6 + rand() * 2.8).toFixed(2)),
-    delay: Number((-rand() * 6).toFixed(2)),
-  }));
-})();
-
-export function ChatEmptyHero(props: { title: string; subtitle?: string; children?: ReactNode }) {
+export function ChatEmptyHero(props: { title: string; subtitle?: string; hideBrain?: boolean; children?: ReactNode }) {
   const prefersReduced = useReducedMotion();
   const reduced = Boolean(prefersReduced);
   const [crystalFallback, setCrystalFallback] = useState(false);
+  const [clientMounted, setClientMounted] = useState(false);
+  const showBrain = !props.hideBrain;
+
+  useEffect(() => {
+    setClientMounted(true);
+  }, []);
 
   return (
-    <div className="os-chat-hero chat-locked-hero" data-testid="chat-empty">
+    <div
+      className="os-chat-hero chat-locked-hero"
+      data-testid="chat-empty"
+      data-brain-visible={showBrain ? "true" : "false"}
+    >
       <div className="chat-hero-glow" aria-hidden="true" />
 
-      <div className="chat-locked-hero__brain" aria-hidden="true">
-        <div className="chat-hero-brain__enter">
-          <div className="chat-hero-brain__float">
-            <div className="chat-hero-halo" />
-            <img
-              src="/assets/brain-side-view.png"
-              alt=""
-              className="chat-locked-hero__brain-img"
-              aria-hidden="true"
-            />
-            <svg
-              className="chat-hero-particles"
-              viewBox="0 0 100 100"
-              focusable="false"
-              aria-hidden="true"
-            >
-              {BRAIN_PARTICLES.map((particle) => (
-                <circle
-                  key={particle.key}
-                  cx={particle.cx}
-                  cy={particle.cy}
-                  r={particle.r}
-                  className={particle.twinkle ? "chat-hero-particle chat-hero-particle--twinkle" : "chat-hero-particle"}
-                  style={
-                    particle.twinkle
-                      ? {
-                          animationDuration: `${particle.duration}s`,
-                          animationDelay: `${particle.delay}s`,
-                        }
-                      : undefined
-                  }
-                />
-              ))}
-            </svg>
-          </div>
+      {showBrain ? (
+        <div className="chat-locked-hero__brain chat-locked-hero__brain--3d">
+          {clientMounted ? (
+            <Suspense fallback={<div className="mind-brain-3d-stage mind-brain-3d-placeholder" aria-hidden="true" />}>
+              <EmptyStateBrain3D />
+            </Suspense>
+          ) : (
+            <div className="mind-brain-3d-stage mind-brain-3d-placeholder" aria-hidden="true" />
+          )}
         </div>
-      </div>
+      ) : null}
 
       <div className="chat-hero-brand-stack">
         <div className="chat-locked-hero__header chat-hero-fade-header">

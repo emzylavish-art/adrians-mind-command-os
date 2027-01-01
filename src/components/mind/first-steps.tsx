@@ -103,6 +103,14 @@ export function FirstSteps({
           >
             Dismiss
           </button>
+          <button
+            type="button"
+            className="home-guide__action-ghost"
+            data-testid="first-steps-show-me"
+            onClick={() => window.dispatchEvent(new CustomEvent("amcos:open-guide", { detail: { mode: "tour" } }))}
+          >
+            Show me around
+          </button>
         </div>
       </div>
     </section>

@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "objective": "Phase 3: selective 3D rotatable gold/glass empty-state brain, near-invisible right/left chat turns, silent edge router, and non-developer Guided Onboarding, with Daylight support and a 5-viewport Playwright/Axe audit.",
+  "constraints": "Branch feat/chat-work-speak-locked-os, never main. Zero-Deletion Law; prop-only edits in command-app.tsx and chat-pane.tsx (stateHooks=191, effects=61, refs=93, deps=213; chat-pane deps=28). Three.js lazy chunk only. No fictional telemetry.",
+  "sourceOfTruth": "Selective 3D Nyx Phone App Blueprint and adrians-mind-os-antigravity-master-306-blueprint.pdf.",
+  "scope": "New lazy WebGL brain with SVG fallback, silent edge router, guided onboarding host, Phase 3 CSS overrides of legacy visual-system hero rules and the .masthead canvas hide rule, hideBrain prop wiring, first-steps Show me around action, audit script.",
+  "acceptanceCriteria": [
+    "Brain appears only when chat is empty, hides on typing, restores on clear, rotates by drag/keyboard.",
+    "Router and guided cards are non-blocking and dismissible with Escape.",
+    "0 overflow, 0 page errors and 0 Axe violations across the audit matrix.",
+    "Architecture ceilings unchanged; three stays a lazy chunk."
+  ],
+  "implementation": {
+    "summary": "Added lazy Three.js brain, silent edge router, guided onboarding, Phase 3 CSS with specificity overrides, hideBrain prop wiring and a hardened 5-viewport audit script.",
+    "files": [
+      "scripts/phase3-visual-audit.mjs",
+      "src/components/mind/chat-empty-hero.tsx",
+      "src/components/mind/chat-pane.tsx",
+      "src/components/mind/command-app.tsx",
+      "src/components/mind/empty-state-brain-3d.tsx",
+      "src/components/mind/empty-state-brain-state.ts",
+      "src/components/mind/first-steps.tsx",
+      "src/components/mind/guided-onboarding.tsx",
+      "src/components/mind/silent-edge-router.tsx",
+      "src/lib/mind/guided-onboarding.ts",
+      "src/lib/mind/phase3-selective3d-onboarding.test.ts",
+      "src/lib/mind/silent-edge-router.ts",
+      "src/routes/__root.tsx",
+      "src/styles/mind-os-phase3-selective3d.css"
+    ]
+  },
+  "verification": [
+    "42/42 targeted node tests pass.",
+    "css-parse-check PASS; visual:css 0 errors; typecheck PASS; build PASS.",
+    "phase3-visual-audit: 0 overflow, 0 page errors, Axe 0 violations, brain visible/hidden/restored true (SwiftShader software WebGL only)."
+  ],
+  "risks": "No real iOS/Android/Windows device verification; mobile guided tip can overlap lower content until dismissed; silent router probes return 401 for guests."
+}

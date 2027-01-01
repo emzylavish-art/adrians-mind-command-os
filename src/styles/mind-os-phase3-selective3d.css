@@ -1,0 +1,508 @@
+/* Phase 3 — Selective 3D Brain, Gold Accents, Near-Invisible Chat Containers,
+ * Silent Edge Module Router & Non-Developer Guided Onboarding (Dark + Daylight).
+ * Never prefix Mind OS selectors with #root (div#mind-workspace is a direct child of body).
+ */
+
+:root,
+html[data-theme="dark"],
+html[data-adrian-theme="obsidian"] {
+  --mind-gold: #f5c96a;
+  --mind-gold-deep: #d4a017;
+  --mind-gold-glow: rgba(245, 201, 106, 0.34);
+  --mind-turn-user-bg: rgba(255, 255, 255, 0.025);
+  --mind-turn-user-border: rgba(255, 255, 255, 0.055);
+  --mind-edge-bg: rgba(10, 14, 26, 0.84);
+  --mind-edge-border: rgba(255, 255, 255, 0.14);
+  --mind-edge-text: #f8fafc;
+  --mind-edge-muted: #cbd5e1;
+}
+
+html[data-theme="light"],
+html[data-adrian-theme="daylight"] {
+  --mind-gold: #a16207;
+  --mind-gold-deep: #854d0e;
+  --mind-gold-glow: rgba(161, 98, 7, 0.22);
+  --mind-turn-user-bg: rgba(15, 23, 42, 0.03);
+  --mind-turn-user-border: rgba(15, 23, 42, 0.07);
+  --mind-edge-bg: rgba(255, 255, 255, 0.96);
+  --mind-edge-border: rgba(15, 23, 42, 0.18);
+  --mind-edge-text: #0f172a;
+  --mind-edge-muted: #334155;
+}
+
+/* --- Selective 3D Empty-State Brain Stage (interactive, gold-accented) --- */
+html #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero,
+html #mind-workspace .chat-locked-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.375rem;
+}
+
+html:not([data-p3-a]):not([data-p3-b]):not([data-p3-c]):not([data-p3-d]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__brain.chat-locked-hero__brain--3d,
+html #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__brain.chat-locked-hero__brain--3d,
+html #mind-workspace .chat-locked-hero__brain.chat-locked-hero__brain--3d {
+  position: relative !important;
+  top: auto !important;
+  left: auto !important;
+  transform: none !important;
+  width: min(260px, 72vw) !important;
+  height: 152px !important;
+  aspect-ratio: auto !important;
+  margin: 0 auto 0.25rem !important;
+  z-index: 3 !important;
+  pointer-events: auto !important;
+  display: grid;
+  place-items: center;
+}
+
+@media (max-width: 767px) {
+  html:not([data-p3-a]):not([data-p3-b]):not([data-p3-c]):not([data-p3-d]) #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__brain.chat-locked-hero__brain--3d,
+  html #mind-workspace:has(#command-home .chat-locked-hero) .chat-locked-hero__brain.chat-locked-hero__brain--3d,
+  html #mind-workspace .chat-locked-hero__brain.chat-locked-hero__brain--3d {
+    width: min(220px, 68vw) !important;
+    height: 124px !important;
+  }
+}
+
+.mind-brain-3d-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  background: radial-gradient(circle at 50% 48%, var(--mind-gold-glow), transparent 68%);
+  outline: none;
+}
+
+.mind-brain-3d-stage:active,
+.mind-brain-3d-stage[data-dragging="true"] {
+  cursor: grabbing;
+}
+
+.mind-brain-3d-stage:focus-visible {
+  outline: 2px solid var(--mind-gold);
+  outline-offset: 4px;
+}
+
+.mind-brain-3d-placeholder {
+  opacity: 0.55;
+}
+
+.mind-brain-3d-fallback {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  transition: transform 80ms linear;
+}
+
+.mind-brain-3d-fallback-svg {
+  width: 100%;
+  max-width: 210px;
+  height: auto;
+  filter: drop-shadow(0 0 14px var(--mind-gold-glow));
+}
+
+/* Subtle gold specular rim exclusively on the hero 3D crystal tile */
+html #mind-workspace .chat-locked-hero__tile {
+  border-color: color-mix(in srgb, var(--mind-gold) 36%, transparent) !important;
+}
+
+/* --- Near-Invisible Right/Left Chat Containers (Dark + Daylight) --- */
+html #mind-workspace #chat-thread .chat-reading-column {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+html #mind-workspace #chat-thread .chat-reading-column > article.turn.turn-user {
+  align-self: flex-end !important;
+  margin-inline-start: auto !important;
+  margin-inline-end: 0 !important;
+  width: fit-content !important;
+  max-width: min(76%, 44rem) !important;
+  padding: 0.55rem 0.9rem !important;
+  border-radius: 14px 14px 4px 14px !important;
+  background: var(--mind-turn-user-bg) !important;
+  border: 1px solid var(--mind-turn-user-border) !important;
+  box-shadow: none !important;
+  color: var(--mind-text-primary, #f8fafc) !important;
+}
+
+@media (max-width: 767px) {
+  html #mind-workspace #chat-thread .chat-reading-column > article.turn.turn-user {
+    max-width: 88% !important;
+  }
+}
+
+html[data-theme="light"] #mind-workspace #chat-thread .chat-reading-column > article.turn.turn-user,
+html[data-adrian-theme="daylight"] #mind-workspace #chat-thread .chat-reading-column > article.turn.turn-user {
+  background: rgba(15, 23, 42, 0.03) !important;
+  border: 1px solid rgba(15, 23, 42, 0.07) !important;
+  box-shadow: none !important;
+  color: #0f172a !important;
+}
+
+html #mind-workspace #chat-thread .chat-reading-column > article.turn.turn-assistant {
+  align-self: flex-start !important;
+  margin-inline-start: 0 !important;
+  margin-inline-end: auto !important;
+  max-width: min(90%, 50rem) !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+/* Quiet whisper styling on in-thread route bar */
+html #mind-workspace #chat-thread .chat-route-indicator {
+  background: transparent;
+  border-color: transparent;
+  opacity: 0.78;
+  padding-block: 0.25rem;
+}
+
+/* --- Silent Edge Module Router (bottom-right, collapsed whisper pill) --- */
+.mind-silent-router {
+  position: fixed;
+  right: max(0.75rem, env(safe-area-inset-right, 0px));
+  bottom: max(0.65rem, env(safe-area-inset-bottom, 0px));
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.5rem;
+  pointer-events: none;
+}
+
+.mind-silent-router > * {
+  pointer-events: auto;
+}
+
+.mind-silent-router__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--mind-edge-border);
+  background: var(--mind-edge-bg);
+  color: var(--mind-edge-text);
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1;
+  backdrop-filter: blur(14px) saturate(135%);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+  opacity: 0.88;
+  cursor: pointer;
+  transition: opacity 150ms ease, border-color 150ms ease;
+}
+
+.mind-silent-router__pill:hover,
+.mind-silent-router__pill:focus-visible,
+.mind-silent-router__pill[aria-expanded="true"] {
+  opacity: 1;
+  border-color: var(--mind-gold);
+}
+
+.mind-silent-router__pill:focus-visible {
+  outline: 2px solid var(--mind-gold);
+  outline-offset: 2px;
+}
+
+@media (max-width: 767px) {
+  .mind-silent-router__pill {
+    height: 44px;
+    min-height: 44px;
+    padding: 0 0.85rem;
+    font-size: 0.78rem;
+  }
+}
+
+.mind-silent-router__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--mind-gold);
+  flex: 0 0 7px;
+}
+
+.mind-silent-router__dot--ready {
+  background: #22c55e;
+}
+
+.mind-silent-router__dot--degraded {
+  background: #f59e0b;
+}
+
+.mind-silent-router__panel {
+  width: min(312px, calc(100vw - 1.5rem));
+  max-height: min(70dvh, 26rem);
+  overflow-y: auto;
+  border-radius: 14px;
+  border: 1px solid var(--mind-edge-border);
+  background: var(--mind-edge-bg);
+  color: var(--mind-edge-text);
+  padding: 0.85rem;
+  backdrop-filter: blur(20px) saturate(145%);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.36);
+}
+
+.mind-silent-router__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--mind-edge-border);
+}
+
+.mind-silent-router__title {
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.mind-silent-router__close {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--mind-edge-text);
+  cursor: pointer;
+}
+
+.mind-silent-router__close:hover,
+.mind-silent-router__close:focus-visible {
+  border-color: var(--mind-edge-border);
+}
+
+.mind-silent-router__section {
+  padding: 0.65rem 0;
+  border-bottom: 1px solid var(--mind-edge-border);
+}
+
+.mind-silent-router__label {
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mind-edge-muted);
+  margin: 0 0 0.25rem;
+}
+
+.mind-silent-router__value {
+  font-size: 0.82rem;
+  font-weight: 600;
+  margin: 0;
+  color: var(--mind-edge-text);
+}
+
+.mind-silent-router__hint {
+  font-size: 0.74rem;
+  line-height: 1.4;
+  color: var(--mind-edge-muted);
+  margin: 0.25rem 0 0;
+}
+
+.mind-silent-router__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.55rem;
+}
+
+.mind-silent-router__action,
+.mind-silent-router__help {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 34px;
+  padding: 0 0.65rem;
+  border-radius: 8px;
+  border: 1px solid var(--mind-edge-border);
+  background: transparent;
+  color: var(--mind-edge-text);
+  font-size: 0.75rem;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.mind-silent-router__action:hover,
+.mind-silent-router__help:hover {
+  border-color: var(--mind-gold);
+}
+
+.mind-silent-router__footer {
+  padding-top: 0.6rem;
+}
+
+.mind-silent-router__help {
+  width: 100%;
+  justify-content: center;
+}
+
+/* --- Non-Developer Guided Onboarding (bottom-left, non-blocking) --- */
+.mind-guided-tip,
+.mind-guided-card {
+  position: fixed;
+  left: calc(var(--adrian-sidebar-width, 236px) + 1rem);
+  bottom: max(5.5rem, env(safe-area-inset-bottom, 0px));
+  z-index: 44;
+  max-width: min(330px, calc(100vw - 8.5rem));
+  border-radius: 14px;
+  border: 1px solid var(--mind-edge-border);
+  background: var(--mind-edge-bg);
+  color: var(--mind-edge-text);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.32);
+}
+
+@media (max-width: 767px) {
+  .mind-guided-tip,
+  .mind-guided-card {
+    left: max(0.75rem, env(safe-area-inset-left, 0px));
+    right: max(0.75rem, env(safe-area-inset-right, 0px));
+    max-width: none;
+    bottom: calc(max(0.65rem, env(safe-area-inset-bottom, 0px)) + 52px);
+  }
+}
+
+.mind-guided-tip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.7rem 0.85rem;
+}
+
+.mind-guided-tip__text {
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: var(--mind-edge-text);
+}
+
+.mind-guided-tip__actions,
+.mind-guided-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.mind-guided-card {
+  padding: 0.85rem;
+}
+
+.mind-guided-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.mind-guided-card__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--mind-edge-muted);
+}
+
+.mind-guided-card__close {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--mind-edge-text);
+  cursor: pointer;
+}
+
+.mind-guided-card__title {
+  margin: 0.4rem 0 0.25rem;
+  font-size: 0.9rem;
+  font-weight: 650;
+  color: var(--mind-edge-text);
+}
+
+.mind-guided-card__body {
+  margin: 0 0 0.65rem;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--mind-edge-muted);
+}
+
+.mind-guided-btn {
+  min-height: 34px;
+  padding: 0 0.7rem;
+  border-radius: 8px;
+  border: 1px solid var(--mind-edge-border);
+  background: transparent;
+  color: var(--mind-edge-text);
+  font-size: 0.76rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.mind-guided-btn--primary {
+  background: #6d28d9;
+  border-color: #7c3aed;
+  color: #ffffff;
+}
+
+@media (max-width: 767px) {
+  .mind-silent-router__close,
+  .mind-silent-router__action,
+  .mind-silent-router__help,
+  .mind-guided-card__close,
+  .mind-guided-btn {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+/* Reduced-motion safety */
+@media (prefers-reduced-motion: reduce) {
+  .mind-brain-3d-fallback,
+  .mind-silent-router__pill {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+html[data-motion="reduced"] .mind-brain-3d-fallback,
+html[data-motion="reduced"] .mind-silent-router__pill,
+html[data-adrian-motion="reduce"] .mind-brain-3d-fallback,
+html[data-adrian-motion="reduce"] .mind-silent-router__pill {
+  transition: none !important;
+  animation: none !important;
+}
+
+/* The locked-home progress strip has a fixed 100px height; the tour entry lives in the
+   bottom guided tip there, so the extra button must not squeeze the step copy. */
+#mind-workspace:has(#command-home .chat-locked-hero) #command-home > .home-guide.home-guide--strip [data-testid="first-steps-show-me"] {
+  display: none !important;
+}
+
+/* The hero sits inside `.masthead`, whose legacy rule hides every canvas. The selective-3D
+   brain is an intentional canvas, so re-enable it with higher specificity. */
+html .masthead .mind-brain-3d-stage canvas,
+html #mind-workspace .masthead .mind-brain-3d-stage > canvas {
+  display: block !important;
+}
