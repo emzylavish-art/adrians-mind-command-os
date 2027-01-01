@@ -1,5 +1,8 @@
 use base64::{engine::general_purpose::STANDARD_NO_PAD, Engine as _};
-use provider_brain_vault::{OsKeyringKeyProvider, ProviderVaultStore, VaultError};
+use provider_brain_vault::{
+    scrub::{volatile_zero, ZeroizingBytes},
+    OsKeyringKeyProvider, ProviderVaultStore, VaultError,
+};
 use serde::{Deserialize, Serialize};
 use std::{io::{self, Read}, path::PathBuf};
 
@@ -26,20 +29,29 @@ fn vault_root() -> Result<PathBuf, String> {
     Ok(base.join("AdriansMindOS").join("provider-vault"))
 }
 
-fn execute(request: Request) -> Result<Option<String>, String> {
+fn execute(mut request: Request) -> Result<Option<String>, String> {
     let root = vault_root()?;
     let store = ProviderVaultStore::new(root, OsKeyringKeyProvider).map_err(|_| "Native credential store or vault directory is unavailable.".to_string())?;
     match request.operation.as_str() {
         "write" => {
-            let encoded = request.plaintext_base64.ok_or_else(|| "Vault payload is missing.".to_string())?;
-            if encoded.len() > 14_000_000 { return Err("Vault payload exceeds the size limit.".into()); }
-            let bytes = STANDARD_NO_PAD.decode(encoded).map_err(|_| "Vault payload encoding is invalid.".to_string())?;
-            store.write(&request.provider_id, &bytes).map_err(|_| "Secure vault write failed.".to_string())?;
+            let mut encoded = request.plaintext_base64.take().ok_or_else(|| "Vault payload is missing.".to_string())?;
+            if encoded.len() > 14_000_000 {
+                // SAFETY: zeroing ASCII/UTF-8 bytes in place before immediate drop.
+                unsafe { volatile_zero(encoded.as_bytes_mut()) };
+                return Err("Vault payload exceeds the size limit.".into());
+            }
+            let decoded = STANDARD_NO_PAD.decode(encoded.as_bytes()).map_err(|_| "Vault payload encoding is invalid.".to_string());
+            unsafe { volatile_zero(encoded.as_bytes_mut()) };
+            let bytes = ZeroizingBytes::new(decoded?);
+            store.write(&request.provider_id, bytes.as_slice()).map_err(|_| "Secure vault write failed.".to_string())?;
             Ok(None)
         }
         "read" => {
             match store.read(&request.provider_id) {
-                Ok(bytes) => Ok(Some(STANDARD_NO_PAD.encode(bytes))),
+                Ok(raw) => {
+                    let bytes = ZeroizingBytes::new(raw);
+                    Ok(Some(STANDARD_NO_PAD.encode(bytes.as_slice())))
+                }
                 Err(VaultError::Missing) => Err("Provider vault does not exist.".into()),
                 Err(VaultError::KeyMissing) => Err("Provider vault key is missing; encrypted data was preserved.".into()),
                 Err(_) => Err("Secure vault read failed.".into()),
@@ -65,5 +77,6 @@ fn main() {
         },
         Err(_) => Response { ok: false, plaintext_base64: None, error: Some("Native vault input could not be read.".into()) },
     };
+    unsafe { volatile_zero(input.as_bytes_mut()) };
     if let Ok(output) = serde_json::to_string(&response) { println!("{output}"); }
 }
