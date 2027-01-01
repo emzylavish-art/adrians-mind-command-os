@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { createFileRoute, isRedirect, Link } from "@tanstack/react-router";
 import {
   getSupabaseAuthUser,
@@ -22,10 +22,7 @@ import {
 import { resolveLoginEntryView } from "@/lib/auth/login-entry-state";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { SignInGuide } from "@/components/mind/first-steps";
-
-const LazyMonoMotion = lazy(() =>
-  import("@/components/mind/motion/MonoMotionGraphic").then((m) => ({ default: m.MonoMotionGraphic })),
-);
+import "@/styles/mind-os-phase4.css";
 
 type LoginSearch = {
   next?: string;
@@ -58,7 +55,10 @@ const inputClassName =
 
 function AuthCard({ children }: { children: ReactNode }) {
   return (
-    <div className="w-full max-w-[22.5rem] rounded-panel border border-line bg-surface p-7 shadow-[0_24px_64px_rgb(0_0_0_/_0.45)]">
+    <div
+      data-phase4-auth="true"
+      className="mind-p4-gate-card w-full max-w-[25rem] p-7 sm:p-8"
+    >
       {children}
     </div>
   );
@@ -67,13 +67,23 @@ function AuthCard({ children }: { children: ReactNode }) {
 function AuthBrand({ title, subtitle }: { title: string; subtitle?: string }) {
   return (
     <header className="flex flex-col gap-3">
-      <img src="/brand/logo-mark.jpg" alt="" width={44} height={44} className="size-11 rounded-2xl" />
-      <Suspense fallback={null}>
-        <LazyMonoMotion className="mt-1" />
-      </Suspense>
+      <div className="mind-p4-emblem-tile size-12 rounded-2xl" aria-hidden="true">
+        <img
+          src="/assets/adrian-a-crystal.webp"
+          alt=""
+          width={36}
+          height={36}
+          loading="eager"
+          decoding="sync"
+          className="size-9 object-contain"
+          onError={(event) => {
+            event.currentTarget.style.display = "none";
+          }}
+        />
+      </div>
       <div>
-        <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted">
-          Adrian&apos;s Mind
+        <p className="mind-p4-eyebrow">
+          Adrian&apos;s Mind OS
         </p>
         <h1 className="mt-1.5 font-display text-[1.75rem] font-bold leading-tight tracking-tight">
           {title}
@@ -214,7 +224,7 @@ function LoginEntry() {
     }
   }, [authenticated, next, passwordRecovery, search.error]);
 
-  if (recoveryConfigured && passwordRecovery) return <PasswordRecovery token={recoveryToken} back={() => {
+  if (passwordRecovery) return <PasswordRecovery token={recoveryConfigured ? recoveryToken : ""} recoveryConfigured={recoveryConfigured} back={() => {
     setRecoveryToken("");
     setPasswordRecovery(false);
   }} />;
@@ -224,7 +234,7 @@ function LoginEntry() {
     sessionError: session.error,
   });
   if (entryView !== "form") {
-    return <main className="grid min-h-screen place-items-center bg-bg p-4"><AuthCard>
+    return <main className="mind-p4-stage mind-p4-grid grid min-h-screen place-items-center p-4"><AuthCard>
       {entryView === "signed-in" ? <><AuthBrand title="Signed in" subtitle={search.error ? loginErrorBannerFromSearch(search.error) ?? "Your existing session is active." : "Opening your workspace…"} />
         <a className="mt-3 block min-h-11 underline" href={next}>Continue to workspace</a></> :
         <p role="status">Checking your account…</p>}
@@ -232,10 +242,11 @@ function LoginEntry() {
   }
   return <Login authenticatorChallenge={authenticatorChallenge} setAuthenticatorChallenge={setAuthenticatorChallenge}
     openRecovery={recoveryConfigured ? () => setPasswordRecovery(true) : undefined}
+    openResetView={() => setPasswordRecovery(true)}
     sessionError={session.error} retrySession={session.retry} />;
 }
 
-function PasswordRecovery({ token, back }: { token: string; back: () => void }) {
+function PasswordRecovery({ token, recoveryConfigured = true, back }: { token: string; recoveryConfigured?: boolean; back: () => void }) {
   const [input, setInput] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -245,6 +256,10 @@ function PasswordRecovery({ token, back }: { token: string; back: () => void }) 
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy || done) return;
+    if (!recoveryConfigured) {
+      setError("Email password recovery is not configured on this instance yet. Sign in with Google, GitHub, or ask the workspace owner to configure recovery email.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -263,29 +278,39 @@ function PasswordRecovery({ token, back }: { token: string; back: () => void }) 
     }
   }
 
-  return <main className="grid min-h-screen place-items-center bg-bg p-4"><AuthCard>
-    <AuthBrand title={token ? "Set a new password" : "Recover your password"} />
-    {!done && <form className="mt-4 grid gap-3" onSubmit={submit}>
+  return <main className="mind-p4-stage mind-p4-grid grid min-h-screen place-items-center p-4"><AuthCard>
+    <AuthBrand
+      title={token ? "Set a new password" : "Reset your password"}
+      subtitle={token ? "Choose a strong password for your owner account." : "Enter your email to receive a password reset link when email recovery is configured."}
+    />
+    {!recoveryConfigured && !done && (
+      <p role="status" className="mind-p4-pill-amber mt-4 rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed">
+        Email recovery is not configured yet on this deployment.
+      </p>
+    )}
+    {!done && <form className="mt-5 grid gap-3.5" onSubmit={submit}>
       <label className="grid gap-1 text-sm">
-        {token ? "New password" : "Verified account email"}
+        <span className="text-[13px] font-medium text-muted">{token ? "New password" : "Email"}</span>
         <input required className={inputClassName} type={token ? "password" : "email"} value={input}
           autoComplete={token ? "new-password" : "email"} minLength={token ? 8 : undefined} maxLength={token ? 128 : 254}
+          placeholder={token ? "At least 8 characters" : "you@example.com"}
           disabled={busy} onChange={event => setInput(event.target.value)} />
       </label>
-      <button type="submit" className="min-h-11 rounded-panel bg-accent px-4 font-semibold text-accent-ink" disabled={busy}>
-        {token ? "Change password" : "Request a reset link"}
+      <button type="submit" className="mind-p4-cta-violet w-full" disabled={busy}>
+        {token ? "Change password" : "Send reset link"}
       </button>
     </form>}
-    {message && <p role="status" className="mt-3">{message}</p>}
-    {error && <p role="alert" className="mt-3">{error}</p>}
-    <button type="button" className="mt-2 min-h-11 underline" disabled={busy} onClick={back}>Back to sign in</button>
+    {message && <p role="status" className="mt-3 text-sm text-fg">{message}</p>}
+    {error && <p role="alert" className="mt-3 text-sm text-danger">{error}</p>}
+    <button type="button" className="mt-4 inline-flex min-h-11 items-center text-sm font-medium text-muted underline-offset-4 hover:text-fg hover:underline" disabled={busy} onClick={back}>← Back to Sign in</button>
   </AuthCard></main>;
 }
 
-function Login({ authenticatorChallenge, setAuthenticatorChallenge, openRecovery, sessionError, retrySession }: {
+function Login({ authenticatorChallenge, setAuthenticatorChallenge, openRecovery, openResetView, sessionError, retrySession }: {
   authenticatorChallenge: boolean;
   setAuthenticatorChallenge: (pending: boolean) => void;
   openRecovery?: () => void;
+  openResetView?: () => void;
   sessionError?: string | null;
   retrySession?: () => void;
 }) {
@@ -494,7 +519,7 @@ function Login({ authenticatorChallenge, setAuthenticatorChallenge, openRecovery
   }
 
   return (
-    <main className="grid min-h-screen place-items-center bg-bg px-4 py-10 text-fg sm:px-6">
+    <main className="mind-p4-stage mind-p4-grid grid min-h-screen place-items-center px-4 py-10 text-fg sm:px-6">
       <AuthCard>
         <AuthBrand
           title={mode === "sign-in" ? "Sign in" : "Create account"}
@@ -673,7 +698,7 @@ function Login({ authenticatorChallenge, setAuthenticatorChallenge, openRecovery
             disabled={busy}
             aria-busy={busy}
             data-testid="login-password-submit"
-            className="mt-1 inline-flex min-h-11 items-center justify-center gap-2 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink transition-[opacity,transform] hover:opacity-95 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-55"
+            className="mind-p4-cta-violet mt-1 w-full"
           >
             {busy ? (
               <>
@@ -688,7 +713,9 @@ function Login({ authenticatorChallenge, setAuthenticatorChallenge, openRecovery
           </button>
         </form>}
         {!authenticatorChallenge && mode === "sign-in" && openRecovery &&
-          <button type="button" onClick={openRecovery} disabled={busy} className="mt-2 min-h-11 text-sm underline">Forgot password?</button>}
+          <button type="button" onClick={openRecovery} disabled={busy} className="mt-2 min-h-11 text-sm font-medium text-muted underline-offset-4 hover:text-fg hover:underline">Forgot password?</button>}
+        {!authenticatorChallenge && mode === "sign-in" && !openRecovery && openResetView &&
+          <button type="button" onClick={openResetView} disabled={busy} className="mt-2 min-h-11 text-sm font-medium text-muted underline-offset-4 hover:text-fg hover:underline">Forgot password?</button>}
 
         <div className="my-5 flex items-center gap-3 text-[11px] font-medium uppercase tracking-[0.12em] text-muted">
           <span className="h-px flex-1 bg-line" />

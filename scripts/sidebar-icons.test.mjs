@@ -42,7 +42,7 @@ describe("sidebar icon set", () => {
     }
     const sidebar = app.slice(app.indexOf('<aside id="workspace-sidebar"'));
     const section = sidebar.slice(0, sidebar.indexOf("</aside>"));
-    for (const alias of ["NewChat", "TemporaryChat", "Dashboard", "Explore", "ResearchWeb", "Frontier", "Social", "GptWrapper", "Pinned", "Chat", "Settings"]) {
+    for (const alias of ["NewChat", "TemporaryChat", "Dashboard", "Explore", "Frontier", "Social", "GptWrapper", "Pinned", "Chat", "Settings"]) {
       assert.ok(section.includes("<Sidebar" + alias + " "), alias);
     }
     for (const id of ["command", "speak", "dashboard", "controls", "social"]) {

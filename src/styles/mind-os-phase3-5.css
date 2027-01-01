@@ -1,0 +1,293 @@
+/* Mind OS Phase 3.5 — Deferred command-app.tsx JSX & Remaining Overlay Polish
+ * Scoped exclusively inside div#mind-workspace / dialog overlays (no root-ID prefixes).
+ * Zero fictional telemetry; Dark & Daylight parity; dual reduced-motion; >=44px tap targets.
+ */
+
+/* 1. Settings quick pills bar */
+#mind-workspace .mind-settings-quick-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.25rem;
+}
+
+#mind-workspace .mind-settings-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 44px;
+  padding: 0 0.875rem;
+  border-radius: 999px;
+  border: 1px solid var(--mind-border, rgba(255, 255, 255, 0.12));
+  background: var(--mind-surface-glass, rgba(16, 18, 28, 0.72));
+  color: var(--mind-text, #f4f6fb);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+#mind-workspace .mind-settings-pill:hover {
+  border-color: var(--mind-border-strong, rgba(139, 92, 246, 0.45));
+}
+
+#mind-workspace .mind-settings-pill--accent {
+  background: rgba(124, 58, 237, 0.2);
+  border-color: rgba(139, 92, 246, 0.5);
+  color: #ede9fe;
+}
+
+html[data-theme="light"] #mind-workspace .mind-settings-pill {
+  background: rgba(255, 255, 255, 0.86);
+  border-color: rgba(15, 23, 42, 0.14);
+  color: #0f172a;
+}
+
+html[data-theme="light"] #mind-workspace .mind-settings-pill--accent {
+  background: rgba(124, 58, 237, 0.1);
+  border-color: rgba(124, 58, 237, 0.38);
+  color: #5b21b6;
+}
+
+/* 2. Back to Settings button across all 26 sub-panes */
+#mind-workspace .mind-back-settings-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  padding: 0 1rem;
+  margin-bottom: 0.75rem;
+  border-radius: 999px;
+  border: 1px solid var(--mind-border, rgba(255, 255, 255, 0.12));
+  background: var(--mind-surface-glass, rgba(16, 18, 28, 0.72));
+  color: var(--mind-text, #f4f6fb);
+  font-size: 0.875rem;
+  font-weight: 500;
+  transition: border-color 160ms ease, background-color 160ms ease, transform 160ms ease;
+}
+
+#mind-workspace .mind-back-settings-btn:hover {
+  border-color: var(--mind-border-strong, rgba(56, 189, 248, 0.45));
+  background: rgba(255, 255, 255, 0.08);
+}
+
+html[data-theme="light"] #mind-workspace .mind-back-settings-btn {
+  background: rgba(255, 255, 255, 0.9);
+  border-color: rgba(15, 23, 42, 0.14);
+  color: #0f172a;
+}
+
+/* 3. Library Media empty-state JSX card */
+#mind-workspace .mind-media-empty-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 0.75rem;
+  min-height: 220px;
+  padding: 2rem 1.25rem;
+  border-radius: 1rem;
+  border: 1px dashed var(--mind-border-strong, rgba(148, 163, 184, 0.28));
+  background: var(--mind-surface-glass, rgba(16, 18, 28, 0.55));
+}
+
+html[data-theme="light"] #mind-workspace .mind-media-empty-card {
+  background: rgba(248, 250, 252, 0.9);
+  border-color: rgba(15, 23, 42, 0.2);
+}
+
+/* 4. Research clean empty state (no skeleton DOM nodes) */
+#mind-workspace .mind-research-empty-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  margin-top: 1rem;
+  padding: 1.25rem;
+  border-radius: 1rem;
+  border: 1px solid var(--mind-border, rgba(255, 255, 255, 0.12));
+  background: var(--mind-surface-glass, rgba(16, 18, 28, 0.6));
+}
+
+html[data-theme="light"] #mind-workspace .mind-research-empty-card {
+  background: rgba(255, 255, 255, 0.88);
+  border-color: rgba(15, 23, 42, 0.12);
+}
+
+/* 5a. Contexts popover enhancements */
+#mind-workspace .os-contexts-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.625rem 0.375rem;
+  border-bottom: 1px solid var(--mind-border, rgba(255, 255, 255, 0.08));
+  font-size: 0.75rem;
+  color: var(--mind-text-muted, #94a3b8);
+}
+
+#mind-workspace .os-contexts-new-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 44px;
+  padding: 0 0.625rem;
+  border-radius: 0.5rem;
+  color: #c4b5fd;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+#mind-workspace .os-contexts-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 44px;
+  padding: 0 0.625rem;
+  border-top: 1px solid var(--mind-border, rgba(255, 255, 255, 0.08));
+  font-size: 0.75rem;
+  color: var(--mind-text, #f4f6fb);
+  cursor: pointer;
+}
+
+#mind-workspace .os-contexts-footer-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 0.625rem;
+  border-top: 1px solid var(--mind-border, rgba(255, 255, 255, 0.08));
+  font-size: 0.75rem;
+  color: var(--mind-text-muted, #94a3b8);
+  text-align: left;
+}
+
+#mind-workspace .os-contexts-footer-link:hover {
+  color: var(--mind-text, #f4f6fb);
+}
+
+html[data-theme="light"] #mind-workspace .os-contexts-new-btn {
+  color: #6d28d9;
+}
+
+/* 5b. Spaces modal 2x2 tile grid */
+.mind-spaces-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+@media (max-width: 480px) {
+  .mind-spaces-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mind-space-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-height: 92px;
+  padding: 0.875rem;
+  border-radius: 0.875rem;
+  border: 1px solid var(--mind-border, rgba(255, 255, 255, 0.12));
+  background: var(--mind-surface-glass, rgba(16, 18, 28, 0.72));
+  color: var(--mind-text, #f4f6fb);
+  text-align: left;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.mind-space-tile:hover {
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+html[data-theme="light"] .mind-space-tile {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(15, 23, 42, 0.12);
+  color: #0f172a;
+}
+
+/* 5c. Guest Profile popover */
+.mind-guest-profile-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.375rem 0.5rem 0.625rem;
+}
+
+.mind-guest-monogram {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.24), rgba(124, 58, 237, 0.28));
+  border: 1px solid rgba(139, 92, 246, 0.42);
+  color: #f8fafc;
+  font-weight: 700;
+  font-size: 0.95rem;
+  flex-shrink: 0;
+}
+
+html[data-theme="light"] .mind-guest-monogram {
+  color: #312e81;
+}
+
+.mind-guest-status-dot {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: #22c55e;
+  border: 2px solid #0d101b;
+}
+
+html[data-theme="light"] .mind-guest-status-dot {
+  border-color: #ffffff;
+}
+
+.mind-guest-cta-violet {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 1rem;
+  border-radius: 0.75rem;
+  background: #7c3aed;
+  color: #ffffff;
+  font-size: 0.875rem;
+  font-weight: 600;
+  box-shadow: 0 0 0 1px rgba(167, 139, 250, 0.35), 0 8px 20px rgba(124, 58, 237, 0.28);
+  transition: background-color 160ms ease, transform 160ms ease;
+}
+
+.mind-guest-cta-violet:hover {
+  background: #6d28d9;
+}
+
+/* Dual reduced-motion */
+@media (prefers-reduced-motion: reduce) {
+  #mind-workspace .mind-settings-pill,
+  #mind-workspace .mind-back-settings-btn,
+  .mind-space-tile,
+  .mind-guest-cta-violet {
+    transition: none !important;
+  }
+}
+
+[data-motion="reduced"] #mind-workspace .mind-settings-pill,
+[data-motion="reduced"] #mind-workspace .mind-back-settings-btn,
+[data-motion="reduced"] .mind-space-tile,
+[data-motion="reduced"] .mind-guest-cta-violet {
+  transition: none !important;
+}

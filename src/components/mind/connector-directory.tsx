@@ -158,18 +158,18 @@ function ComponentResults({query,choose,openProvider,oauthAction}: {query:string
       lastRefreshAt.current=Date.now();
       setCatalog(result.catalog);
       setSourceState({status:result.status,checkedAt:result.checkedAt,warning:result.warning});
-    }).catch(error=>{if(active){lastRefreshAt.current=Date.now();setError(error instanceof Error?error.message:"The live component catalogue is unavailable.")}});
+    }).catch(error=>{if(active){lastRefreshAt.current=Date.now();setError(error instanceof Error?error.message:"The live component catalog is unavailable.")}});
     return ()=>{active=false};
   },[retry]);
   const categories = useMemo(()=>[...new Set(catalog?.entries.map(row=>row.category)||[])].sort(),[catalog]);
   const matches = useMemo(()=>filterComponents(catalog?.entries||[],deferredQuery,category,supportedOnly),[catalog,deferredQuery,category,supportedOnly]);
   const page = catalogPage(matches,paging.query===deferredQuery&&paging.category===category&&paging.supportedOnly===supportedOnly?paging.page:0);
-  if(error&&!catalog)return <p role="status" className="text-sm text-muted">The component catalogue could not be loaded: {error} <button type="button" className="min-h-11 text-accent" onClick={refreshNow}>Retry live catalogue</button></p>;
+  if(error&&!catalog)return <p role="status" className="text-sm text-muted">The component catalog could not be loaded: {error} <button type="button" className="min-h-11 text-accent" onClick={refreshNow}>Retry live catalog</button></p>;
   if(!catalog)return <p role="status" className="text-sm text-muted">Loading source-backed component library…</p>;
   return <div className="space-y-3 min-w-0">
-    {error&&<p role="status" className="text-xs text-muted">Refresh failed; the previously loaded catalogue remains available. {error}</p>}
-    <div className="flex flex-wrap items-center justify-between gap-2"><p role="status" className="text-sm text-muted">{matches.length.toLocaleString()} of {catalog.entries.length.toLocaleString()} component packages · {sourceState?.status==="live"?"Live source":sourceState?.status==="cached"?"Cached source":"Bundled fallback"} · checked {sourceState?new Date(sourceState.checkedAt).toLocaleString():"unknown"}</p><button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={refreshNow}>Refresh catalogue</button></div>
-    {sourceState?.warning&&<p role="status" className="text-xs text-muted">Live refresh could not be completed. Showing the last verified catalogue snapshot: {sourceState.warning}</p>}
+    {error&&<p role="status" className="text-xs text-muted">Refresh failed; the previously loaded catalog remains available. {error}</p>}
+    <div className="flex flex-wrap items-center justify-between gap-2"><p role="status" className="text-sm text-muted">{matches.length.toLocaleString()} of {catalog.entries.length.toLocaleString()} component packages · {sourceState?.status==="live"?"Live source":sourceState?.status==="cached"?"Cached source":"Bundled fallback"} · checked {sourceState?new Date(sourceState.checkedAt).toLocaleString():"unknown"}</p><button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={refreshNow}>Refresh catalog</button></div>
+    {sourceState?.warning&&<p role="status" className="text-xs text-muted">Live refresh could not be completed. Showing the last verified catalog snapshot: {sourceState.warning}</p>}
     <label className="flex flex-wrap items-center gap-2 text-sm">Component category <select className="min-h-11 max-w-full rounded-panel border border-line bg-surface px-3" value={category} onChange={event=>setCategory(event.target.value)}><option value="">All categories</option>{categories.map(name=><option key={name}>{name}</option>)}</select></label>
     <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={supportedOnly} onChange={event=>{setSupportedOnly(event.target.checked);setPaging({query:deferredQuery,category,supportedOnly:event.target.checked,page:0});}}/>Show only supported native setups</label>
     {!matches.length && <p className="text-sm text-muted">No matching component packages.</p>}
@@ -235,10 +235,10 @@ function ApiResults({ query }: { query: string }) {
   const matches=useMemo(()=>rows.filter(item=>(!category||apiCategoryNames(item.category).includes(category))&&directoryMatches(deferredQuery,item.id,item.title,item.category,item.description||"",item.version||"")),[rows,category,deferredQuery]);
   const groups=useMemo(()=>groupApiListings(matches),[matches]);
   const page=catalogPage(groups,paging.query===deferredQuery&&paging.category===category?paging.page:0,pageSize);
-  if (failed&&!rows.length) return <p role="status" className="text-sm text-muted">The API directory could not be loaded: {failed} <button type="button" className="min-h-11 text-accent" onClick={() => {setFailed("");refreshNow();}}>Retry live catalogue</button></p>;
+  if (failed&&!rows.length) return <p role="status" className="text-sm text-muted">The API directory could not be loaded: {failed} <button type="button" className="min-h-11 text-accent" onClick={() => {setFailed("");refreshNow();}}>Retry live catalog</button></p>;
   if (!rows.length) return <p role="status">Loading API directory…</p>;
   return <div className="space-y-3">
-    {failed&&<p role="status" className="text-xs text-muted">Refresh failed; the last loaded API catalogue remains available. {failed}</p>}
+    {failed&&<p role="status" className="text-xs text-muted">Refresh failed; the last loaded API catalog remains available. {failed}</p>}
     <label className="flex flex-wrap items-center gap-2 text-sm">API category
       <select className="min-h-11 max-w-full rounded-panel border border-line bg-surface px-3" value={category} onChange={event => setCategory(event.target.value)}>
         <option value="">All categories</option>
@@ -271,7 +271,8 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
   useEffect(() => { setMode(query.trim() ? "All" : "Featured"); }, [query]);
   const needle = normalizeDirectoryQuery(query);
   const featured = curatedConnectors.filter(item => (category === "All" || category === featuredCategory(item.title)) && directoryMatches(needle, item.title, item.keywords, item.description));
-  const publishers = publisherConnectors.filter(item => (category === "All" || category === item.category) && directoryMatches(needle, item.title, item.keywords, item.description));
+  const featuredTitles = new Set(featured.map(item => item.title.toLowerCase()));
+  const publishers = publisherConnectors.filter(item => !featuredTitles.has(item.title.toLowerCase()) && (category === "All" || category === item.category) && directoryMatches(needle, item.title, item.keywords, item.description));
   return <section className="intelligence-group min-w-0 space-y-4 connector-directory-viewport" aria-label="Connector directory">
     <header className="space-y-2">
       <div><h3>Integration marketplace</h3><p className="mt-1 max-w-3xl text-sm text-muted">Discover integrations across providers and public registries. Listings are discovery records; saved connection state, authentication and callable tools are checked separately.</p></div>

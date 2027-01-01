@@ -27,31 +27,37 @@ type InboxProps = {
 };
 
 export function NotificationInbox({ notices, read, dismissed = [], onRead, onDismiss, onOpen, syncError }: InboxProps) {
-  const [filter, setFilter] = useState<"All" | "Unread" | "Urgent">("Unread");
+  const [filter, setFilter] = useState<"All" | "Runs" | "Alerts">("All");
   const [count, setCount] = useState(30);
   const readIds = new Set(read);
   const dismissedIds = new Set(dismissed);
   const active = notices.filter(notice => !dismissedIds.has(notice.id));
   const unread = active.filter(notice => !readIds.has(notice.id));
-  const urgent = active.filter(notice => notice.urgent);
-  const groups = { Unread: unread, Urgent: urgent, All: notices };
+  const runs = active.filter(notice => notice.view === "runs");
+  const alerts = active.filter(notice => notice.urgent || !readIds.has(notice.id));
+  const groups = { All: notices, Runs: runs, Alerts: alerts };
   const rows = groups[filter];
-  return <section className="space-y-3 p-3" aria-label="Notification inbox">
+  return <section className="mind-notif-popover space-y-3 p-3" aria-label="Notification inbox">
     <header className="flex items-center gap-2">
       <Bell size={20} aria-hidden="true" />
       <h2 className="font-display text-lg font-semibold">Notifications</h2>
       <button type="button" disabled={!unread.length} className="ml-auto flex min-h-11 items-center gap-1 px-1 text-xs disabled:opacity-50" onClick={() => onRead(unread.map(notice => notice.id))}>
-        <CheckCheck size={16} aria-hidden="true" />Mark all as read
+        <CheckCheck size={16} aria-hidden="true" />Mark all read
       </button>
     </header>
     {syncError && <p className="text-sm text-muted" role="status">{syncError}</p>}
     <div className="flex flex-wrap gap-1 rounded-panel bg-surface-2 p-1" aria-label="Notification filters" role="group">
-      {(["Unread", "Urgent", "All"] as const).map(value => <button key={value} type="button" aria-pressed={filter === value}
+      {(["All", "Runs", "Alerts"] as const).map(value => <button key={value} type="button" aria-pressed={filter === value}
         className="min-h-11 flex-1 rounded-panel px-2 text-xs font-medium aria-pressed:bg-fg aria-pressed:text-bg"
         onClick={() => { setFilter(value); setCount(30); }}>{value} <span>{groups[value].length}</span></button>)}
     </div>
     <p className="sr-only" role="status">{rows.length} {filter.toLowerCase()} notifications</p>
-    {rows.length === 0 && <p className="rounded-panel border border-line p-4 text-sm text-muted">No {filter === "All" ? "recorded" : filter.toLowerCase()} notifications.</p>}
+    {rows.length === 0 && (
+      <div className="rounded-panel border border-line p-4 text-center">
+        <p className="text-sm font-medium text-fg">All caught up</p>
+        <p className="mt-1 text-xs text-muted">Alerts for scheduled runs, research reports, and connectors will appear here.</p>
+      </div>
+    )}
     <ul className="max-h-80 divide-y divide-line overflow-y-auto">
       {rows.slice(0, count).map(notice => {
         const [Icon, category] = categories[notice.view];

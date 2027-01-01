@@ -68,8 +68,8 @@ export function KimiDeviceConnect() {
     setOfficial([]);setOfficialState("loading");setOfficialPage(0);
     const token=getBearerToken();
     void fetch("/api/mind/kimi/providers?view=kimi",{credentials:"include",cache:"no-store",signal:controller.signal,headers:{accept:"application/json",...(token?{authorization:`Bearer ${token}`}:{})}})
-      .then(async response=>{const body=await response.json();if(!current)return;if(!response.ok||body.ok!==true||body.pluginError){setOfficialState(typeof body.pluginError==="string"?body.pluginError:"Kimi catalogue unavailable.");return}if(body.state!=="connected"){setOfficialState("Connect Kimi Code to browse its account catalogue.");return}setOfficial(Array.isArray(body.plugins)?body.plugins:[]);setOfficialState("ready");})
-      .catch(()=>{if(current)setOfficialState("Kimi catalogue unavailable.");});
+      .then(async response=>{const body=await response.json();if(!current)return;if(!response.ok||body.ok!==true||body.pluginError){setOfficialState(typeof body.pluginError==="string"?body.pluginError:"Kimi catalog unavailable.");return}if(body.state!=="connected"){setOfficialState("Connect Kimi Code to browse its account catalog.");return}setOfficial(Array.isArray(body.plugins)?body.plugins:[]);setOfficialState("ready");})
+      .catch(()=>{if(current)setOfficialState("Kimi catalog unavailable.");});
     return()=>{current=false;controller.abort()};
   },[tab,storage,officialRetry]);
 
@@ -80,16 +80,16 @@ export function KimiDeviceConnect() {
   function addPlugin(plugin: (typeof CURATED)[number]) {
     try {
       if (!added.some(item => item.id === plugin.id)) remember([...added, { id: plugin.id, enabled: true }]);
-      if (plugin.kind === "mcp") { setBinding(plugin.id); setTab("custom"); setNotice(`${plugin.name} added to this account's catalogue. Select or configure its connection; nothing is operational yet.`); }
+      if (plugin.kind === "mcp") { setBinding(plugin.id); setTab("custom"); setNotice(`${plugin.name} added to this account's catalog. Select or configure its connection; nothing is operational yet.`); }
       else { setTab("added"); setNotice(`${plugin.name} bookmarked. Open its source to review instructions, then use Skills for explicit activation. External software was not installed.`); }
-    } catch { setNotice("The catalogue change could not be saved. Existing selections were preserved."); }
+    } catch { setNotice("The catalog change could not be saved. Existing selections were preserved."); }
   }
   async function manage(selection: PluginSelection, action: "disable" | "enable" | "remove") {
     if (busy) return;
     setBusy(true);
     try {
       if (selection.connectionId) {
-        // Disable/remove in the catalogue also disables the bound account registry
+        // Disable/remove in the catalog also disables the bound account registry
         // entry. Existing dispatch gates re-read that entry before any call.
         await authed("/api/mind/mcp/servers", { action: "toggle", id: selection.connectionId, enabled: action === "enable" });
       }
@@ -146,14 +146,14 @@ export function KimiDeviceConnect() {
             <div className="plugin-link__action flex flex-wrap gap-2">{selection ? <>
               {plugin.kind === "mcp" && <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => { setBinding(plugin.id); setTab("custom"); }}>Configure</button>}
               <button type="button" disabled={busy} className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => void manage(selection, selection.enabled ? "disable" : "enable")}>{selection.enabled ? "Disable" : "Enable"}</button>
-              <button type="button" disabled={busy} className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => void manage(selection, "remove")}>Remove from catalogue</button>
+              <button type="button" disabled={busy} className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => void manage(selection, "remove")}>Remove from catalog</button>
             </> : <button type="button" className="min-h-11 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink" onClick={() => addPlugin(plugin)}>{plugin.kind === "instructions" ? "Bookmark" : "Add and configure"}</button>}</div>
           </article>;
         })}
         {(tab === "added" || tab === "curated") && <p className="plugin-catalog__legend text-xs text-muted">Guidance is reviewable reference material. Connected tools are separately authorized MCP services. A card is never treated as live until its readiness state proves it.</p>}
-        {tab === "added" && added.length === 0 && <div className="plugin-empty"><p className="text-sm text-muted">No account catalogue entries added yet.</p><button type="button" className="mt-2 min-h-11 rounded-panel border border-line px-3" onClick={() => { setTab("curated"); curatedTab.current?.focus(); }}>Browse curated plugins</button></div>}
+        {tab === "added" && added.length === 0 && <div className="plugin-empty"><p className="text-sm text-muted">No account catalog entries added yet.</p><button type="button" className="mt-2 min-h-11 rounded-panel border border-line px-3" onClick={() => { setTab("curated"); curatedTab.current?.focus(); }}>Browse curated plugins</button></div>}
       </div>
-      {tab==="official"&&<section className="mt-3 space-y-2 min-w-0" aria-label="Kimi official catalogue">
+      {tab==="official"&&<section className="mt-3 space-y-2 min-w-0" aria-label="Kimi official catalog">
         {officialState==="ready"?(()=>{
           const matches=official.filter(item=>(item.name+" "+item.id+" "+item.description).toLowerCase().includes(officialQuery.toLowerCase().trim()));
           const max=Math.max(0,Math.ceil(matches.length/12)-1),page=Math.min(max,officialPage);
@@ -161,10 +161,10 @@ export function KimiDeviceConnect() {
           {matches.slice(page*12,page*12+12).map(item=><article className="flex min-w-0 items-start gap-3 rounded-panel border border-line p-3" key={item.id}><PluginLogo source={item.source} label={item.name}/><div className="min-w-0"><strong className="block break-words">{item.name}</strong><p className="text-xs text-muted break-words">{item.description}</p><p className="text-xs text-muted">Catalogue listing only · runtime authorization is separate</p>{item.source&&<a href={item.source} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center text-accent text-sm">Review source ↗</a>}</div></article>)}
           {!matches.length&&<p className="text-xs text-muted">No matching published plugins.</p>}
           {max>0&&<div className="flex justify-between items-center gap-2"><button className="min-h-11 text-accent" disabled={!page} onClick={()=>setOfficialPage(page-1)}>Previous</button><span className="text-xs">{page+1}/{max+1}</span><button className="min-h-11 text-accent" disabled={page===max} onClick={()=>setOfficialPage(page+1)}>Next</button></div>}</>;
-        })():<p role="status" className="text-sm text-muted">{officialState==="loading"?"Loading Kimi catalogue…":officialState} {officialState!=="loading"&&<button type="button" className="min-h-11 text-accent" onClick={()=>setOfficialRetry(n=>n+1)}>Retry</button>}</p>}
+        })():<p role="status" className="text-sm text-muted">{officialState==="loading"?"Loading Kimi catalog…":officialState} {officialState!=="loading"&&<button type="button" className="min-h-11 text-accent" onClick={()=>setOfficialRetry(n=>n+1)}>Retry</button>}</p>}
       </section>}
       {tab === "custom" && <div className="mt-3 space-y-3">
-        <p className="text-sm text-muted">Selected catalogue entry: {CURATED.find(item => item.id === binding)?.name || "independent custom connection"}. Each external tool action requires its existing confirmation. Changing the catalogue never installs external software.</p>
+        <p className="text-sm text-muted">Selected catalog entry: {CURATED.find(item => item.id === binding)?.name || "independent custom connection"}. Each external tool action requires its existing confirmation. Changing the catalog never installs external software.</p>
         {binding && <label className="grid gap-1 text-sm">Use an existing account connection<select className="min-h-11 rounded-panel border border-line bg-bg px-3" value={added.find(item => item.id === binding)?.connectionId || ""} onChange={event => bindExisting(event.target.value)}><option value="">Choose the exact connection</option>{connections.map(connection => <option key={connection.id} value={connection.id}>{connection.label} · {connection.host} · {connection.state}</option>)}</select></label>}
         <form className="flex flex-wrap gap-2" onSubmit={event => { event.preventDefault(); void saveMcp(); }}><input id="kimi-mcp-url" aria-label="Custom plugin server URL" value={mcpUrl} onChange={event => setMcpUrl(event.target.value)} placeholder="https://your-mcp.example/mcp" className="min-h-11 min-w-0 flex-1 rounded-panel border border-line bg-bg px-3 text-sm" /><button type="submit" className="min-h-11 rounded-panel border border-line px-3 text-sm" disabled={busy}>Connect MCP</button></form>
         <button type="button" disabled={busy} className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => void refreshConnections().then(() => setNotice("Saved connection metadata refreshed. No external tool was executed.")).catch(error => setNotice(error.message))}>Refresh saved connections</button>

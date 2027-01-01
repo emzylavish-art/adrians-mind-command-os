@@ -160,6 +160,9 @@ export function OsCommandPalette() {
   const items = useMemo<PaletteItem[]>(
     () => [
       { id: "nav-chat", group: "Navigate", label: "Command Chat", subtitle: "Primary dual-mode EVE workbench", keywords: "home chat command eve", shortcut: "G C", Icon: MessageSquare, run: () => void navigate({ to: "/" }) },
+      { id: "nav-new-chat", group: "Navigate", label: "New chat", subtitle: "Start a fresh conversation in Adrian's Mind OS", keywords: "new chat conversation fresh", Icon: MessageSquare, run: () => void navigate({ to: "/", search: { section: "command" } }) },
+      { id: "nav-temp-chat", group: "Navigate", label: "Temporary chat", subtitle: "Open an ephemeral chat session", keywords: "temporary chat ephemeral incognito", Icon: Sparkles, run: () => void navigate({ to: "/", search: { section: "command" } }) },
+      { id: "nav-social", group: "Navigate", label: "Adrian Social", subtitle: "Community feed and local social bridge", keywords: "adrian social community feed", Icon: Users, run: () => void navigate({ to: "/", search: { section: "social" } }) },
       { id: "nav-dash", group: "Navigate", label: "Command Nexus", subtitle: "3D spatial topology, split deck & telemetry", keywords: "dashboard nexus 3d topology split", shortcut: "G N", Icon: LayoutDashboard, run: () => void navigate({ to: "/dashboard" }) },
       { id: "nav-frontier", group: "Navigate", label: "Frontier Observatory", subtitle: "11-tab intelligence lab & Scientific Spine", keywords: "frontier lab scientific spine ltl3 conformal dca", shortcut: "G F", Icon: Zap, run: () => void navigate({ to: "/frontier" }) },
       { id: "nav-memory", group: "Navigate", label: "Memory Manager", subtitle: "Contradiction resolver & RAW-LOCK durability", keywords: "memory notes knowledge contradiction", shortcut: "G M", Icon: Cpu, run: () => void navigate({ to: "/memory" }) },

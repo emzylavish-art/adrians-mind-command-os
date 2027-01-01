@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "objective": "Execute Phase 0 (blockers, CI triage, preview redirect guard, Vite motion/react pre-bundle, mobile/rail 44px touch targets, and 4 P2 gateway router bugs) and Phase 1 (canonical Dark + Daylight tokens, GPU-composited motion engine, 236px collapsible sidebar, eager crystal sparkle logo, single active rail border, duplicate Research removal, violet Chat pill, and single-row 56px desktop top bar) on main @ 41dffde0ad16625efea19889059bbf349ad369cc.",
+  "constraints": "Do not push directly to main or modify production. Zero-Deletion Law (preserve all live features and relocated controls). Evolved-Route Protection (skin-only on Dashboard, GPT wrapper, Trading, Intelligence). Zero fictional telemetry. Never use #root in Mind OS selectors (div#mind-workspace is direct child of body). Keep ModalOverlay (Dialog.Portal) intact. Strict $0 budget and zero secrets exposed.",
+  "sourceOfTruth": "00-HANDOFF-PLAN.md (1bQ3nr3x8f8WEsb1aGLZxDcx9YJNPv3T7vycDPWwZQuY), 01-MASTER-IMPLEMENTATION-BLUEPRINT.md (1PyJwTTVjEYe0-3nwPSxyfBO-d89mXMn5FJlvBTy0lRs), materials folder (1pqGhMqyaJw8WSGYaib3v8LHyLBegL7NJ), and main @ 41dffde0ad16625efea19889059bbf349ad369cc.",
+  "scope": "Phase 0 fixes in workspace-layout.css, gpt-shell.css, vite.config.ts, public/mind-theme.js, chat-gateway-route.ts, gateway-router.ts, and gateway-auto-router.server.ts; Phase 1 canonical tokens (src/styles/mind-os-tokens.css), motion engine (src/styles/mind-os-motion.css), global root imports (src/routes/__root.tsx), unified shell alignment (src/components/mind/command-app.tsx, src/components/mind/workspace-layout.css), and sidebar icon test update (scripts/sidebar-icons.test.mjs).",
+  "acceptanceCriteria": [
+    "Mobile <=430px topbar renders at 56px height with overflow-x: auto, overflow-y: hidden, safe-area inset padding, and >=44x44px touch targets.",
+    "Desktop >=768px empty-home rail compaction preserves min-height: 44px on nav buttons and links.",
+    "vite.config.ts includes motion/react in optimizeDeps.include while keeping resolve.dedupe ['react', 'react-dom'] and optimizeDeps.exclude ['@nuancelabs/js-sdk'].",
+    "public/mind-theme.js no longer redirects non-prod adrians-mind*.vercel.app preview hosts to production.",
+    "Gateway router returns null on 5th+ or invalid images, rethrows AbortError when caller signal is aborted, omits keyEnv from GET JSON payload, and forwards request.signal into routeGatewayRequest.",
+    "Canonical Dark and genuine Daylight CSS custom properties (src/styles/mind-os-tokens.css) and GPU-composited motion engine (src/styles/mind-os-motion.css) with OS prefers-reduced-motion and [data-motion='reduced'] support are imported globally in src/routes/__root.tsx.",
+    "Desktop shell aligns to 236px collapsible sidebar, OS group label, duplicate CONNECT Research link removed (kept in OS group), violet Chat pill footer CTA, single active border, eager /assets/adrian-sparkle.webp, and single-row 56px top bar with nowrap Ctrl+K / ⌘K badge."
+  ],
+  "implementation": {
+    "summary": "Applied Phase 0 blocker/hygiene/gateway fixes and Phase 1 canonical tokens, motion engine, and locked shell alignment across 12 tracked engineering files without deleting any live features or using #root selectors.",
+    "files": [
+      "public/mind-theme.js",
+      "scripts/sidebar-icons.test.mjs",
+      "src/components/mind/command-app.tsx",
+      "src/components/mind/gpt-shell.css",
+      "src/components/mind/workspace-layout.css",
+      "src/lib/mind/chat-gateway-route.ts",
+      "src/lib/mind/gateway-auto-router.server.ts",
+      "src/routes/__root.tsx",
+      "src/routes/api/mind/gateway-router.ts",
+      "src/styles/mind-os-motion.css",
+      "src/styles/mind-os-tokens.css",
+      "vite.config.ts"
+    ]
+  },
+  "verification": [
+    "node scripts/apex-guard.mjs --staged -> passed covering all 12 engineering files",
+    "node scripts/css-parse-check.mjs -> brace-balance OK, postcss OK, CSS_PARSE_CHECK_PASS",
+    "node --test scripts/apex-guard.test.mjs scripts/audit-blueprint-css.test.mjs scripts/check-auth-invariant.test.mjs scripts/navigation-drawer.test.mjs scripts/workspace-accessibility-contract.test.mjs scripts/mind-endpoints.test.mjs scripts/sidebar-icons.test.mjs -> 50/50 passed",
+    "git apply --check / git apply / git apply -R --check against clean detached worktree at 41dffde0ad16625efea19889059bbf349ad369cc -> passed",
+    "npm audit --package-lock-only --json -> reproduced exact 8 transitive advisories (2 high: js-yaml, ws; 6 moderate: @isaacs/nonrecursive-glob-match, @sentry/bundler-plugins, @sentry/node, glob, lighthouse, minimatch)"
+  ],
+  "risks": "This sandbox runs Node v18.20.4 without node_modules or headless Chromium/Playwright installed; therefore full npm run typecheck, npm run build, Node 24 CI unit-tests shard 0, npm audit fix lockfile regeneration, and live Playwright screenshot diffs across 1440x900/1280x720/1024x768/768x1024/390x844 (Dark & Daylight) must be executed in a Node 20+/24 environment with Playwright before opening/merging the PR."
+}

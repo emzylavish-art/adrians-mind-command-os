@@ -2,6 +2,35 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import { previewPathPrefix } from "@/lib/preview-path-prefix";
 import { applySocialConnectionOwner } from "../../../scripts/sign-out-plan.mjs";
+import "@/styles/mind-os-phase4.css";
+
+const SOCIAL_EMBED_OVERRIDES = `
+:host{position:relative;display:block;min-height:70dvh;overflow:auto;transform:translateZ(0);-webkit-text-fill-color:currentColor;font-weight:450;background:transparent}
+:host .sidebar{position:sticky;top:0;inset:auto;width:100%;height:auto;padding:10px 14px;border-right:0;border-bottom:1px solid rgba(255,255,255,0.08);background:rgba(8,10,18,0.82);backdrop-filter:blur(18px) saturate(140%);-webkit-backdrop-filter:blur(18px) saturate(140%);display:flex;flex-direction:row;align-items:center;gap:8px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;z-index:6}
+:host .sidebar::-webkit-scrollbar{display:none}
+:host .sidebar .brand,:host #theme-toggle{display:none!important}
+:host .sidebar nav{display:flex;flex-direction:row;flex-wrap:nowrap;align-items:center;gap:4px;margin:0;flex:0 0 auto}
+:host .sidebar nav a,:host .rail-bottom>a{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 13px;border-radius:999px;border:1px solid transparent;white-space:nowrap;font-size:12.5px;font-weight:550;color:#94a3b8;text-decoration:none}
+:host .sidebar nav a[aria-current="page"],:host .rail-bottom>a[aria-current="page"]{color:#f8fafc;border-color:rgba(139,92,246,0.48);background:linear-gradient(135deg,rgba(99,102,241,0.24),rgba(124,58,237,0.3))}
+:host .rail-bottom{margin:0 0 0 auto;display:flex;flex-direction:row;align-items:center;gap:8px;position:static;flex-shrink:0}
+:host .rail-bottom p{margin:0;padding:4px 10px;border-radius:999px;border:1px solid rgba(245,158,11,0.36);background:rgba(245,158,11,0.12);color:#fcd34d;font-size:11px;font-weight:600;white-space:nowrap}
+:host #workspace{margin-left:0!important;padding:20px clamp(14px,3vw,28px) calc(40px + env(safe-area-inset-bottom,0px));max-width:79rem;margin-inline:auto!important}
+:host .top{align-items:center;margin-bottom:14px;gap:12px;flex-wrap:wrap}
+:host h1{font-size:clamp(22px,3vw,30px);letter-spacing:-0.03em}
+:host #refresh{min-height:40px;padding:0 14px;border-radius:999px;border:1px solid rgba(255,255,255,0.13);background:rgba(15,20,36,0.68);color:#f8fafc;font-size:12px;font-weight:600}
+:host .status-line{border-color:rgba(245,158,11,0.32);background:rgba(245,158,11,0.08);color:#fcd34d;border-radius:999px;padding:6px 12px;font-size:12px;min-height:0}
+:host .metrics>a{background:rgba(15,20,36,0.58);border:1px solid rgba(255,255,255,0.08);border-radius:14px;backdrop-filter:blur(14px)}
+:host .list,:host .review-list,:host .campaign-card,:host .editor,:host .digest,:host .platform{background:rgba(15,20,36,0.58);border:1px solid rgba(255,255,255,0.08);border-radius:14px}
+@media(max-width:800px){
+  :host .sidebar{position:sticky;padding:8px 10px}
+  :host .sidebar nav a,:host .rail-bottom>a,:host #refresh{min-height:44px;padding:0 12px}
+  :host .rail-bottom{margin-left:0}
+  :host #workspace{padding:16px 12px calc(44px + env(safe-area-inset-bottom,0px))}
+}
+@media(prefers-reduced-motion:reduce){
+  :host *{animation:none!important;transition:none!important}
+}
+`;
 
 export default function SocialWorkspace({ onReturn, returnHref, ownerId = null }: { onReturn: () => void; returnHref?: string; ownerId?: string | null }) {
   const content = useRef<HTMLDivElement>(null);
@@ -48,8 +77,9 @@ export default function SocialWorkspace({ onReturn, returnHref, ownerId = null }
       // the app's dark surfaces. Reset the three inherited paint channels on
       // the host so the app styles itself (currentcolor keeps per-element
       // colors working inside the shadow root).
-      style.textContent = ":host{position:relative;display:block;min-height:70dvh;overflow:auto;transform:translateZ(0);-webkit-text-fill-color:currentColor;font-weight:450}\n:host .sidebar{position:absolute}\n@media(max-width:800px){:host .sidebar{position:relative}}\n"
-        + (await cssResult.text()).replaceAll(":root", ":host").replaceAll("body{", ":host{").replace(/\bmain(?=\s*\{)/g, "#workspace");
+      style.textContent = (await cssResult.text()).replaceAll(":root", ":host").replaceAll("body{", ":host{").replace(/\bmain(?=\s*\{)/g, "#workspace")
+        + "\n"
+        + SOCIAL_EMBED_OVERRIDES;
       shadow.append(style, ...panel.childNodes);
       const script = document.createElement("script");
       script.src = directory + "app.js";
@@ -79,16 +109,18 @@ export default function SocialWorkspace({ onReturn, returnHref, ownerId = null }
   }, [attempt, ownerId]);
   const exitClass = "inline-flex min-h-11 items-center gap-2 rounded-panel px-3 text-sm text-muted hover:text-fg";
   const exitLabel = <><ArrowLeft aria-hidden="true" size={16} /> Back to workspace</>;
-  return <section data-testid="adrian-social-workspace" aria-label="Adrian Social workspace">
-    <div className="mx-auto max-w-[79rem] px-3 pt-2 md:px-5">
+  return <section data-testid="adrian-social-workspace" aria-label="Adrian Social workspace" className="mind-p4-stage">
+    <div className="mx-auto flex max-w-[79rem] flex-wrap items-center justify-between gap-2 px-3 pt-2 pb-1 md:px-5">
       {returnHref ? <a className={exitClass} href={returnHref}>{exitLabel}</a>
         : <button type="button" className={exitClass} onClick={onReturn}>{exitLabel}</button>}
-      <p className="max-w-3xl py-2 text-sm text-muted">A phone cannot reach 127.0.0.1:8765. Live platform connections are unverified.</p>
+      <p className="mind-p4-pill mind-p4-pill-amber text-xs" role="status">
+        A phone cannot reach 127.0.0.1:8765. Live platform connections are unverified.
+      </p>
     </div>
-    {status === "loading" && <p role="status" className="px-5 py-3">Loading Adrian Social…</p>}
+    {status === "loading" && <p role="status" className="px-5 py-3 text-sm text-muted">Loading Adrian Social…</p>}
     {status === "failed" && <div className="px-5 py-3" role="alert">
-      <p>Adrian Social could not load.</p>
-      <button type="button" className="min-h-11 underline" onClick={() => retry(value => value + 1)}>Retry</button>
+      <p className="text-sm text-fg">Adrian Social could not load.</p>
+      <button type="button" className="mt-2 min-h-11 underline text-sm" onClick={() => retry(value => value + 1)}>Retry</button>
     </div>}
     <div ref={content} />
   </section>;

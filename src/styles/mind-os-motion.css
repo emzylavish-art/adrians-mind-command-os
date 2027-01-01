@@ -1,0 +1,130 @@
+/* Canonical Adrian's Mind OS Motion Engine — GPU-Composited Only
+ * Blueprint Section 2: Animate strictly transform and opacity.
+ * Primary curve: cubic-bezier(0.22, 1, 0.36, 1) (--mind-ease-apple).
+ * Zero scale(0) pops; 65ms stagger step; calm 6s breathing glow sync.
+ * Honors BOTH OS prefers-reduced-motion: reduce AND in-app [data-motion="reduced"] / [data-adrian-motion="reduce"].
+ */
+
+@keyframes mind-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes mind-rise-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes mind-chrome-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes mind-breathe-glow {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.015);
+  }
+}
+
+.mind-enter-fade {
+  animation: mind-fade-in 320ms var(--mind-ease-apple, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.mind-enter-chrome {
+  animation: mind-chrome-in 380ms var(--mind-ease-apple, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.mind-enter-rise {
+  animation: mind-rise-in 420ms var(--mind-ease-apple, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.mind-breathe {
+  animation: mind-breathe-glow 6s ease-in-out infinite;
+}
+
+/* 65ms stagger helpers for coordinated grid/card entrances */
+.mind-stagger-1 { animation-delay: 65ms; }
+.mind-stagger-2 { animation-delay: 130ms; }
+.mind-stagger-3 { animation-delay: 195ms; }
+.mind-stagger-4 { animation-delay: 260ms; }
+.mind-stagger-5 { animation-delay: 325ms; }
+.mind-stagger-6 { animation-delay: 390ms; }
+.mind-stagger-7 { animation-delay: 455ms; }
+.mind-stagger-8 { animation-delay: 520ms; }
+
+/* Tactile press feedback — zero sticky hover states on touch */
+.mind-press {
+  transition: transform 120ms var(--mind-ease-apple, cubic-bezier(0.22, 1, 0.36, 1)), opacity 120ms ease;
+}
+
+.mind-press:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .mind-hover-lift {
+    transition: transform 160ms var(--mind-ease-apple, cubic-bezier(0.22, 1, 0.36, 1)), opacity 160ms ease;
+  }
+  .mind-hover-lift:hover {
+    transform: translate3d(0, -1px, 0);
+  }
+}
+
+/* Reduced motion: OS preference */
+@media (prefers-reduced-motion: reduce) {
+  .mind-enter-fade,
+  .mind-enter-chrome,
+  .mind-enter-rise,
+  .mind-breathe {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+  .mind-press,
+  .mind-press:active,
+  .mind-hover-lift,
+  .mind-hover-lift:hover {
+    transition: none !important;
+    transform: none !important;
+  }
+}
+
+/* Reduced motion: in-app preference ([data-motion="reduced"] & [data-adrian-motion="reduce"]) */
+html[data-motion="reduced"] *,
+html[data-motion="reduced"] *::before,
+html[data-motion="reduced"] *::after,
+[data-motion="reduced"] .mind-enter-fade,
+[data-motion="reduced"] .mind-enter-chrome,
+[data-motion="reduced"] .mind-enter-rise,
+[data-motion="reduced"] .mind-breathe,
+html[data-adrian-motion="reduce"] .mind-enter-fade,
+html[data-adrian-motion="reduce"] .mind-enter-chrome,
+html[data-adrian-motion="reduce"] .mind-enter-rise,
+html[data-adrian-motion="reduce"] .mind-breathe {
+  animation: none !important;
+  transition-duration: 0.01ms !important;
+  transform: none !important;
+  scroll-behavior: auto !important;
+}

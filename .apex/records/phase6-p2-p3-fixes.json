@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "objective": "Execute Phase 6: verify main drift against 41dffde0ad16625efea19889059bbf349ad369cc, fix P2 (companion-cancel.test.mjs:86 Node 18 module-detection failure), and wire P3 (includeOpenFilesInContext) into the live policy-validated projectContext turn payload.",
+  "constraints": "Zero-Deletion Law. Zero fictional telemetry. Never use root-ID CSS selectors (div#mind-workspace is direct child of body). Preserve existing API/type contracts and validateProjectPassages/validateMemoryDispatch invariants. US English spelling. No direct push to main, no production changes, no secret leaks.",
+  "sourceOfTruth": "phase5-all-phases-cumulative.patch (1goJaux4A6KHLi5ySmingww3c0pQ9y7v6, SHA-256 0b8ecfd893de220839044546e88270e3568218320c8e62cf4082ed1ad3f0e498), 05-PHASE5-FINAL-STATUS.md (1eGaaenraWMRY6g2cbu5SkCJEIqyXhtFtcrCBvsOO8PI), and 00-HANDOFF-PLAN.md (1bQ3nr3x8f8WEsb1aGLZxDcx9YJNPv3T7vycDPWwZQuY).",
+  "scope": "scripts/companion-cancel.test.mjs (Node 18/20+/22+/24 ESM fixture extension), src/lib/mind/knowledge.ts (includeOpenFilePassage helper), src/components/mind/command-app.tsx (wire includeOpenFilesInContext + openFileId into projectContext in deliver()), and scripts/include-open-files-context.test.mjs (contract test).",
+  "acceptanceCriteria": [
+    "main HEAD SHA checked and verified unchanged at 41dffde0ad16625efea19889059bbf349ad369cc.",
+    "scripts/companion-cancel.test.mjs uses fake-kimi.mjs so Node 18 parses the ESM fixture cleanly and all cancel-receipt assertions pass without weakening test intent.",
+    "includeOpenFilePassage enforces effectiveContextPolicy(chat).projectDocuments, projectId scoping, non-archived/non-retrievalDisabled checks, SHA-256 revision, PDF evidence validation, MAX_PROJECT_PASSAGES, and MAX_PROJECT_CONTEXT_CHARS.",
+    "command-app.tsx wires includeOpenFilesInContext + openFileId through includeOpenFilePassage into projectContext inside deliver() before chatTurnBody(), preserving privacy revision clearing on revision mismatch."
+  ],
+  "implementation": {
+    "summary": "Renamed the ESM fixture in scripts/companion-cancel.test.mjs from fake-kimi to fake-kimi.mjs for Node 18 compatibility, added includeOpenFilePassage to src/lib/mind/knowledge.ts, wired includeOpenFilesInContext into projectContext inside deliver() in src/components/mind/command-app.tsx, and added scripts/include-open-files-context.test.mjs.",
+    "files": [
+      "scripts/companion-cancel.test.mjs",
+      "scripts/include-open-files-context.test.mjs",
+      "src/components/mind/command-app.tsx",
+      "src/lib/mind/knowledge.ts"
+    ]
+  },
+  "verification": [
+    "node --test scripts/companion-cancel.test.mjs",
+    "node --test scripts/include-open-files-context.test.mjs",
+    "node scripts/apex-guard.mjs --staged",
+    "node scripts/css-parse-check.mjs",
+    "git apply --check and git apply -R --check for phase6-p2-p3-fixes.patch"
+  ],
+  "risks": "Sandbox runs Node v18.20.4 without node_modules or headless Chromium/Playwright. Full tsc --noEmit, npm run build, Node 20+/24 CI unit test shards (including knowledge.test.ts), and live 5-viewport Dark/Daylight Playwright checks remain required in Antigravity/CI."
+}

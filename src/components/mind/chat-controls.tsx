@@ -90,7 +90,7 @@ function OrchestratorModuleControls({
           : item.cost === "local" ? "Local model route · runs on the configured local runner."
           : "Connected provider · usage may incur provider charges.",
       }))} choice={consultModel} onChoose={(id) => onConsultModel?.(id)} />
-      {connected.length === 0 ? <p className="mt-2 text-xs text-muted">No model is connected right now. Connect a provider and refresh its catalogue before selecting it.</p> : null}
+      {connected.length === 0 ? <p className="mt-2 text-xs text-muted">No model is connected right now. Connect a provider and refresh its catalog before selecting it.</p> : null}
     </section>
     <fieldset className="min-w-0 rounded-xl border border-line p-3">
       <legend className="px-1 text-xs font-semibold">Helper modules · optional</legend>
@@ -165,7 +165,7 @@ export function ModelTierPicker({
         const blocked = readiness && !["unverified", "catalogued"].includes(readiness.availability);
         return <label key={item} className="flex items-start gap-2 text-sm" title={readiness?.note || "Model availability and inference are unverified."}>
           <input type="radio" name={name} checked={logicRoute == null && tier === item} disabled={Boolean(blocked)} onChange={() => { if (!blocked) onChoose(item); }} className="mt-1" />
-          <span className="font-medium">{item}{readiness?.model ? ` · ${readiness.model}` : ""}<span className="block text-xs font-normal text-muted">{blocked ? readiness.note : readiness?.availability === "catalogued" ? "Listed in current catalogue; inference unverified" : "Availability checked before sending; inference unverified"}</span></span>
+          <span className="font-medium">{item}{readiness?.model ? ` · ${readiness.model}` : ""}<span className="block text-xs font-normal text-muted">{blocked ? readiness.note : readiness?.availability === "catalogued" ? "Listed in current catalog; inference unverified" : "Availability checked before sending; inference unverified"}</span></span>
         </label>;
       })}
     </fieldset>

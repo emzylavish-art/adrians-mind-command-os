@@ -29,7 +29,7 @@ import { ResourceState } from "./resource-state";
 import { GeneratedArtifactWorkspace } from "@/components/mind/generated-artifact-workspace";
 import { saveGeneratedArtifact } from "@/lib/mind/generated-artifacts";
 import { accountImageStore } from "@/lib/mind/media/blob-store";
-import { retrieveProjectPassages, MAX_CHAT_MESSAGE_TEXT_CHARS, LONG_TEXT_PASTE_THRESHOLD, captureAndStageLongTextPaste, exportStagedLongText } from "@/lib/mind/knowledge";
+import { includeOpenFilePassage, retrieveProjectPassages, MAX_CHAT_MESSAGE_TEXT_CHARS, LONG_TEXT_PASTE_THRESHOLD, captureAndStageLongTextPaste, exportStagedLongText } from "@/lib/mind/knowledge";
 import { effectiveContextPolicy } from "@/lib/mind/memory/context-policy";
 import { conversationRecall, memoryPolicyRevision, validateMemoryDispatch } from "@/lib/mind/memory/dispatch-policy";
 import { DataRetentionCenter } from "@/components/mind/data-retention-center";
@@ -461,7 +461,6 @@ const SidebarFrontier = WorkspaceShortcuts.icons["frontier"];
 const SidebarGptWrapper = WorkspaceShortcuts.icons["gpt-wrapper"];
 const SidebarNewChat = WorkspaceShortcuts.icons["new-chat"];
 const SidebarPinned = WorkspaceShortcuts.icons["pinned"];
-const SidebarResearchWeb = WorkspaceShortcuts.icons["research-web"];
 const SidebarSettings = WorkspaceShortcuts.icons["settings"];
 const SidebarSocial = WorkspaceShortcuts.icons["social"];
 const SidebarTemporaryChat = WorkspaceShortcuts.icons["temporary-chat"];
@@ -1541,6 +1540,10 @@ const controlsPopoverAnchor = useCallback(() => {
   const [projectName, setProjectName] = useState("");
   const [projectAbout, setProjectAbout] = useState("");
   const [projectOpen, setProjectOpen] = useState(false);
+  const [spacesModalOpen, setSpacesModalOpen] = useState(false);
+  const [spacesFilter, setSpacesFilter] = useState("");
+  const [includeOpenFilesInContext, setIncludeOpenFilesInContext] = useState(false);
+  const [motionPillMode, setMotionPillMode] = useState<"smooth" | "reduced">("smooth");
   const [includeTemporary, setIncludeTemporary] = useState(false);
   const [importPreview, setImportPreview] = useState<{ workspace: Workspace; name: string; memoryOnly: boolean } | null>(null);
   const messagePreview = importPreview ? archiveMessagePreview(ws, importPreview.workspace) : null;
@@ -3542,6 +3545,9 @@ const controlsPopoverAnchor = useCallback(() => {
           retrieveProjectPassages(source, chat, text),
           memoryPolicyRevision(source, chat),
         ]);
+        if (includeOpenFilesInContext && openFileId) {
+          projectContext = await includeOpenFilePassage(source, chat, openFileId, projectContext);
+        }
       }
       if (draftOwner && chat.knowledgeDocumentIds?.length) {
         const selectedKnowledge = await retrieveAccountKnowledge(draftOwner, chat.projectId, chat.knowledgeDocumentIds, text);
@@ -6967,11 +6973,11 @@ const controlsPopoverAnchor = useCallback(() => {
       {showGlobalMicrophoneBanner({ taskRecording, dictating: dictation.phase === "recording", voiceListening, voiceMuted }) && <p role="status" className="fixed top-2 right-3 z-[180] rounded-panel bg-surface px-3 py-2 text-sm">Microphone in use</p>}
       <MenuMotion />
       {navOpen ? <button type="button" className="fixed inset-0 md:hidden" aria-label="Close menu" style={{ zIndex: 150, background: "transparent" }} onClick={() => setNavOpen(false)} /> : null}
-      <aside id="workspace-sidebar" data-collapsed={compactRail} ref={(node) => { navDrawerRef.current = node; pinRailFrame(node); }} onMouseDown={closeNavFromBackdrop} role={navOpen ? "dialog" : undefined} aria-modal={navOpen ? true : undefined} aria-label={navOpen ? "Workspace navigation" : undefined} className={`rail gpt-rail ${navOpen ? "nav-drawer-open flex" : "hidden"} fixed inset-0 z-40 w-full flex-col overflow-hidden md:static md:flex md:h-dvh ${compactRail ? "md:w-[68px]" : "md:w-[240px]"} md:shrink-0`}>
+      <aside id="workspace-sidebar" data-collapsed={compactRail} ref={(node) => { navDrawerRef.current = node; pinRailFrame(node); }} onMouseDown={closeNavFromBackdrop} role={navOpen ? "dialog" : undefined} aria-modal={navOpen ? true : undefined} aria-label={navOpen ? "Workspace navigation" : undefined} className={`rail gpt-rail ${navOpen ? "nav-drawer-open flex" : "hidden"} fixed inset-0 z-40 w-full flex-col overflow-hidden md:static md:flex md:h-dvh ${compactRail ? "md:w-[68px]" : "md:w-[236px]"} md:shrink-0`}>
         <div className="gpt-rail-head flex items-center gap-3 px-4 py-4">
           {!compactRail && (
             <p className="flex min-w-0 flex-1 items-center gap-2 text-2xl font-semibold tracking-tight">
-              <Sparkles className="size-5 shrink-0" aria-hidden="true" />
+              <img src="/assets/adrian-sparkle.webp" alt="" width={22} height={22} loading="eager" decoding="sync" className="mind-brand-sparkle size-[22px] shrink-0" onError={(event) => { event.currentTarget.style.display = "none"; }} />
               <span className="truncate">Adrian</span>
             </p>
           )}
@@ -7050,15 +7056,6 @@ const controlsPopoverAnchor = useCallback(() => {
           >
             <SidebarExplore className="size-5 shrink-0" aria-hidden="true" />
             {!compactRail && "Explore"}
-          </Link>
-          <Link
-            to="/research"
-            data-testid="nav-route-research"
-            className={`nav-item flex min-h-11 items-center gap-3 rounded-2xl px-3 text-sm font-medium text-muted ${compactRail ? "justify-center" : ""}`}
-            onClick={() => setNavOpen(false)}
-          >
-            <SidebarResearchWeb className="size-5 shrink-0" aria-hidden="true" />
-            {!compactRail && "Research"}
           </Link>
           <Link
             to="/frontier"
@@ -7215,7 +7212,7 @@ const controlsPopoverAnchor = useCallback(() => {
         <div className={`gpt-rail-foot shrink-0 bg-bg p-3 ${compactRail ? "flex flex-col items-center gap-2" : "flex items-center justify-between gap-3"}`}>
           <button
             type="button"
-            className="gpt-chat-pill inline-flex min-h-11 items-center gap-2 rounded-full bg-[#2f6bff] px-4 text-sm font-semibold text-white"
+            className="gpt-chat-pill mind-press inline-flex min-h-11 items-center gap-2 rounded-full bg-gradient-to-r from-[#6366f1] to-[#7c3aed] px-4 text-sm font-semibold text-white"
             aria-label="Chat"
             onClick={() => {
               setView("command");
@@ -7254,7 +7251,7 @@ const controlsPopoverAnchor = useCallback(() => {
             <span aria-hidden="true" className="text-muted/60">/</span>
             <span className="max-w-48 truncate font-medium text-fg">{speakStageOpen && !speakMinimized ? "Speak / Controls" : (TITLES[view] ?? "Chat")}</span>
           </div>
-          <HeaderContextControls temporary={temporary} onToggleTemporary={() => setTemporary((on) => !on)} projectCount={ws.projects.filter((project) => !project.archived).length} memoryCount={ws.memories.length} activeModelLabel={controlsModelLabel} onOpenProjects={() => { setView("projects"); setNavOpen(false); closeMenus(); }} onOpenMemory={() => { setView("memory"); setNavOpen(false); closeMenus(); }} onOpenControls={() => { closeMenus("controls"); setControlsOpen(true); }} spacesActive={view === "projects"} onToggleSpaces={() => { setView(view === "projects" ? "command" : "projects"); setNavOpen(false); closeMenus(); }} />
+          <HeaderContextControls temporary={temporary} onToggleTemporary={() => setTemporary((on) => !on)} projectCount={ws.projects.filter((project) => !project.archived).length} memoryCount={ws.memories.length} activeModelLabel={controlsModelLabel} onOpenProjects={() => { setView("projects"); setNavOpen(false); closeMenus(); }} onOpenMemory={() => { setView("memory"); setNavOpen(false); closeMenus(); }} onOpenControls={() => { closeMenus("controls"); setControlsOpen(true); }} spacesActive={spacesModalOpen || view === "projects"} onToggleSpaces={() => { setSpacesModalOpen(true); setNavOpen(false); closeMenus(); }} onNewContext={() => { setProjectOpen(true); setNavOpen(false); closeMenus(); }} onManageContexts={() => { setSettingsPane("personalization"); setView("settings"); setNavOpen(false); closeMenus(); }} includeOpenFiles={includeOpenFilesInContext} onToggleIncludeOpenFiles={() => setIncludeOpenFilesInContext((on) => !on)} />
           <div className="command-search relative min-w-0 flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" />
             <input
@@ -7283,12 +7280,40 @@ const controlsPopoverAnchor = useCallback(() => {
               aria-haspopup="listbox"
               aria-activedescendant={paletteOpen && hits.length > 0 ? `palette-hit-${hits[Math.min(Math.max(paletteIndex, 0), hits.length - 1)]!.key}` : undefined}
             />
-            <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-muted">{typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K"}</span>
+            <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 shrink-0 whitespace-nowrap text-xs text-muted">{typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K"}</span>
             {paletteOpen && (
               <>
-              <button type="button" className="fixed inset-0 z-[145] cursor-default bg-black/55 backdrop-blur-[2px]" aria-label="Close Spotlight search" onClick={() => { setPaletteOpen(false); searchRef.current?.focus(); }} /><div id="command-palette" ref={finishMenu} className="command-palette floating-menu fixed left-1/2 top-[12dvh] z-[160] w-[min(560px,calc(100vw-2rem))] -translate-x-1/2" role="listbox" aria-label="Spotlight search results">
-                <label className="flex items-center gap-2 px-3 text-xs">Filter<select className="min-h-11 max-w-full bg-bg px-2" value={paletteFilter} onChange={(event) => { setPaletteFilter(event.target.value as typeof paletteFilter); setPaletteIndex(0); setPaletteLimit(50); }}><option value="all">All resources</option>{[["dashboard", "Dashboard worlds"], ["chat", "Chats"], ["projects", "Projects"], ["files", "Files"], ["memory", "Notes"], ["agents", "Agents"], ["runs", "Runs"], ["research", "Research"], ["scheduled", "Schedules"], ["connected", "Connections"], ["skills", "Skills"], ["activity", "Activity"]].map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
-                <p className="px-3 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">{hits.length} results</p>
+              <button type="button" className="fixed inset-0 z-[145] cursor-default bg-black/55 backdrop-blur-[2px]" aria-label="Close Spotlight search" onClick={() => { setPaletteOpen(false); searchRef.current?.focus(); }} /><div id="command-palette" ref={finishMenu} className="command-palette floating-menu fixed left-1/2 top-[10dvh] z-[160] w-[min(580px,calc(100vw-2rem))] -translate-x-1/2" role="listbox" aria-label="Spotlight search results">
+                <div className="flex items-center gap-2 border-b border-line/60 px-3 py-2">
+                  <Search className="size-4 shrink-0 text-muted" aria-hidden="true" />
+                  <input
+                    type="search"
+                    value={query}
+                    autoFocus
+                    onChange={(event) => {
+                      setQuery(event.target.value);
+                      setPaletteLimit(50);
+                      setPaletteIndex(0);
+                    }}
+                    onKeyDown={onPaletteKeyDown}
+                    placeholder="Search commands, chats, or jump…"
+                    aria-label="Search commands and workspace"
+                    className="min-h-11 min-w-0 flex-1 bg-transparent text-sm text-fg outline-none placeholder:text-muted"
+                  />
+                  <button
+                    type="button"
+                    className="grid size-11 shrink-0 place-items-center rounded-full text-muted hover:bg-white/8 hover:text-fg"
+                    aria-label="Close command palette"
+                    onClick={() => { setPaletteOpen(false); searchRef.current?.focus(); }}
+                  >
+                    <span aria-hidden="true">×</span>
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                  <label className="flex items-center gap-2 text-xs text-muted">Filter<select aria-label="Filter resources" className="mind-palette-filter-select min-h-11 max-w-full bg-bg text-fg" value={paletteFilter} onChange={(event) => { setPaletteFilter(event.target.value as typeof paletteFilter); setPaletteIndex(0); setPaletteLimit(50); }}><option value="all">All resources</option>{[["dashboard", "Dashboard worlds"], ["chat", "Chats"], ["projects", "Projects"], ["files", "Files"], ["memory", "Notes"], ["agents", "Agents"], ["runs", "Runs"], ["research", "Research"], ["scheduled", "Schedules"], ["connected", "Connections"], ["skills", "Skills"], ["activity", "Activity"]].map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">{hits.length} results</p>
+                </div>
+                <div className="mind-palette-results px-2 pb-2">
                 {palettePinKind(hits[paletteIndex]) && <button type="button" className="min-h-11 px-3 text-xs" aria-keyshortcuts="Alt+P" aria-pressed={selectedHitPinned} onClick={() => pinPaletteHit(hits[paletteIndex])}>{selectedHitPinned ? "Unpin" : "Pin"} selected result · Alt P</button>}
                 {hits.length === 0 && <p className="px-3 py-3 text-sm text-muted">No matches.</p>}
                 {hits.slice(0, paletteLimit).map((hit, index) => {
@@ -7332,6 +7357,14 @@ const controlsPopoverAnchor = useCallback(() => {
                   );
                 })}
                 {hits.length > paletteLimit ? <button type="button" className="min-h-11 w-full text-sm text-accent" onClick={() => setPaletteLimit((count) => count + 50)}>Show 50 more results</button> : null}
+                </div>
+                <div className="mind-palette-footer">
+                  <span>↑↓ Navigate · Enter Open</span>
+                  <button type="button" className="inline-flex min-h-9 items-center gap-1 rounded-md border border-line/60 px-2 text-xs text-fg hover:bg-white/8" onClick={() => { setPaletteOpen(false); searchRef.current?.focus(); }}>
+                    <kbd className="font-mono text-[10px]">Esc</kbd>
+                    <span>Close</span>
+                  </button>
+                </div>
               </div>
               </>
             )}
@@ -7557,12 +7590,22 @@ const controlsPopoverAnchor = useCallback(() => {
                 <UserButton />
                 {account.primaryEmail && !account.isDevFallback && <p className="break-all px-3 text-xs text-muted">{account.primaryEmail}</p>}
               </> : <>
-                <Link to="/login" search={{ next: loginReturnPath() }} className="flex min-h-11 items-center rounded-2xl px-3 text-sm" style={menuChip}>Sign in</Link>
-                <Link to="/login" search={{ next: loginReturnPath(), mode: "sign-up" }} className="flex min-h-11 items-center rounded-2xl px-3 text-sm" style={menuChip}>Sign up</Link>
+                <div className="mind-guest-profile-head">
+                  <span className="mind-guest-monogram" aria-hidden="true">G<span className="mind-guest-status-dot" /></span>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold">Guest</p>
+                    <p className="text-xs text-muted">Guest session · Local browser storage only</p>
+                  </div>
+                </div>
+                <Link to="/login" search={{ next: loginReturnPath() }} className="mind-guest-cta-violet">Sign in / Sign up</Link>
               </>}
               {account && <button type="button" className="min-h-11 px-3 text-left text-sm" onClick={() => { setSettingsPane("profile"); setView("settings"); closeMenus(); }}>Profile</button>}
+              <button type="button" className="min-h-11 px-3 text-left text-sm" onClick={() => { setSettingsPane("general"); setView("settings"); closeMenus(); }}>Appearance</button>
+              <button type="button" className="min-h-11 px-3 text-left text-sm" onClick={() => { setSettingsPane("data"); setView("settings"); closeMenus(); }}>Persistent mode</button>
+              <button type="button" className="min-h-11 px-3 text-left text-sm" onClick={() => { setSettingsPane("keys"); setView("settings"); closeMenus(); }}>Safe keys</button>
+              <button type="button" className="min-h-11 px-3 text-left text-sm" onClick={() => { setSettingsPane("keyboard"); setView("settings"); closeMenus(); }}>Keyboard shortcuts</button>
               <button type="button" className="min-h-11 px-3 text-left text-sm" onClick={() => { setSettingsPane("personalization"); setView("settings"); closeMenus(); }}>Personalization</button>
-              <button type="button" className="min-h-11 px-3 text-left text-sm" onClick={() => { setView("help"); closeMenus(); }}>Help</button>
+              <button type="button" className="min-h-11 px-3 text-left text-sm" onClick={() => { setView("help"); closeMenus(); }}>Help &amp; docs</button>
             </MenuCluster>
             <MenuCluster label="Safety">
               <button type="button" className="flex min-h-11 items-center rounded-2xl px-3 text-left text-sm" style={menuChip} onClick={() => { setView("settings"); closeMenus(); }}>
@@ -8358,7 +8401,7 @@ const controlsPopoverAnchor = useCallback(() => {
             <section className="page-shell">
               <div className="page-hero mb-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <img src="/brand/marks/projects.png" alt="" className="size-10 rounded-xl" />
+                  <img src="/brand/marks/projects.png" alt="" loading="eager" decoding="async" className="size-10 rounded-xl" />
                   <div>
                     <h2 className="font-display text-3xl font-bold">Projects</h2>
                     <p className="text-sm text-muted">Group this device’s chats, notes, and files by project.</p>
@@ -8946,7 +8989,10 @@ const controlsPopoverAnchor = useCallback(() => {
                 {researchReportQuestion && <h3 className="mt-3 font-semibold">{researchReportQuestion}</h3>}
                 {researchNote ? <div className="mt-3 flex flex-wrap items-start gap-2"><p className="min-w-0 flex-1 text-sm text-muted">{researchNote}</p><button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => { void speak(researchNote, "", undefined, undefined, false, researchFreeOnly); }}>Read aloud</button></div> : null}
                 {researchCitations.length === 0 && !researchNote ? (
-                  <ResourceState phase="empty" title="No research report open">Reports and their sources appear after a search. Saved reports remain in the archive.</ResourceState>
+                  <section className="mind-research-empty-card text-sm" data-resource-state="empty">
+                    <p className="font-semibold">No research report open</p>
+                    <p className="text-muted">Reports and their sources appear after a search. Saved reports remain in the archive.</p>
+                  </section>
                 ) : null}
                 {researchSteps?.some((step) => !step.ok) && (
                   <button type="button" disabled={researchPending || ws.halted || researchFreeOnly} className="min-h-11 text-sm text-accent" onClick={() => {
@@ -9109,7 +9155,7 @@ const controlsPopoverAnchor = useCallback(() => {
             <section className="page-shell">
               <div className="page-hero mb-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <img src="/brand/marks/library.png" alt="" className="size-8 rounded-lg" />
+                  <img src="/brand/marks/library.png" alt="" loading="eager" decoding="async" className="size-8 rounded-lg" />
                   <div>
                     <h2 className="font-display text-3xl font-bold">Library</h2>
                   <p className="text-sm text-muted">Read saved text, Markdown, CSV, JSON, and text extracted from PDFs.</p>
@@ -9188,8 +9234,15 @@ const controlsPopoverAnchor = useCallback(() => {
                   ))}
                 </div>
                 <div className="dense-card p-4 text-sm" hidden={libraryBand !== "media"} data-testid="library-media">
-                  {draftOwner && libraryBand === "media" && <GeneratedArtifactWorkspace ownerId={draftOwner} workspace={ws} onOpenChat={(id, messageId) => { setActiveId(id); setView("chat"); setCardFocus(messageId ? { id: `message-${messageId}` } : null); }} onEditImage={(source) => { void openImagineEditor(source.blobId || source.dataUrl, source.chatId); }} onSaveArtifact={(file) => { const saved = saveGeneratedArtifact(wsRef.current, file); if (saved.ok) setWs(saved.workspace); return saved; }} />}
-
+                  {draftOwner && libraryBand === "media" ? (
+                    <GeneratedArtifactWorkspace ownerId={draftOwner} workspace={ws} onOpenChat={(id, messageId) => { setActiveId(id); setView("chat"); setCardFocus(messageId ? { id: `message-${messageId}` } : null); }} onEditImage={(source) => { void openImagineEditor(source.blobId || source.dataUrl, source.chatId); }} onSaveArtifact={(file) => { const saved = saveGeneratedArtifact(wsRef.current, file); if (saved.ok) setWs(saved.workspace); return saved; }} />
+                  ) : (
+                    <div className="mind-media-empty-card">
+                      <p className="font-semibold">No media uploaded yet</p>
+                      <p className="text-xs text-muted">Supported formats: PNG, JPEG, WebP, SVG, and generated images stored locally.</p>
+                      <button type="button" className="min-h-11 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink" onClick={() => fileRef.current?.click()}>Upload file</button>
+                    </div>
+                  )}
                 </div>
               </div>
             </section>
@@ -9341,7 +9394,7 @@ const controlsPopoverAnchor = useCallback(() => {
             <section className="page-shell intelligence-main mx-auto w-full max-w-none">
               <div className="page-hero">
                 <div className="flex items-center gap-3">
-                  <img src="/brand/marks/settings.png" alt="" className="size-8 rounded-lg" />
+                  <img src="/brand/marks/settings.png" alt="" loading="eager" decoding="async" className="size-8 rounded-lg" />
                   <div>
                     <h2 id="settings-heading" tabIndex={-1} className="font-display text-3xl font-bold">Settings</h2>
                     <p className="text-sm text-muted">Manage this account, browser preferences and connected services.</p>
@@ -9350,6 +9403,37 @@ const controlsPopoverAnchor = useCallback(() => {
               </div>
               {interfaceSettings.saveError && <p role="alert">{interfaceSettings.saveError}</p>}
               <nav className="intelligence-main space-y-3" aria-label="Settings sections" hidden={settingsPane !== null}>
+                <div className="mind-settings-quick-pills" role="group" aria-label="Quick settings">
+                  <button
+                    type="button"
+                    className="mind-settings-pill"
+                    onClick={() => setTheme(theme === "dark" ? "light" : theme === "light" ? "system" : "dark")}
+                  >
+                    <span>Theme: {theme === "dark" ? "Dark" : theme === "light" ? "Light" : "System"}</span>
+                  </button>
+                  <span className="mind-settings-pill">Persistent: On</span>
+                  <button
+                    type="button"
+                    className="mind-settings-pill"
+                    aria-pressed={motionPillMode === "reduced"}
+                    onClick={() => {
+                      const next = motionPillMode === "reduced" ? "smooth" : "reduced";
+                      setMotionPillMode(next);
+                      document.documentElement.setAttribute("data-motion", next);
+                    }}
+                  >
+                    <span>Motion: {motionPillMode === "reduced" ? "Reduced" : "Smooth"}</span>
+                  </button>
+                  {!account ? (
+                    <button
+                      type="button"
+                      className="mind-settings-pill mind-settings-pill--accent"
+                      onClick={() => window.location.assign("/login?next=" + encodeURIComponent(loginReturnPath()))}
+                    >
+                      <span>Sign in</span>
+                    </button>
+                  ) : null}
+                </div>
                 <input type="search" className="input-glow min-h-11 w-full rounded-panel border border-line bg-surface px-3 text-sm" aria-label="Search settings" placeholder="Search settings" value={settingsQuery} onChange={event => setSettingsQuery(event.target.value)} />
                 {([
                   { group: "Account", items: [
@@ -9434,7 +9518,10 @@ const controlsPopoverAnchor = useCallback(() => {
                 </ActionOverlay>
               )}
               {settingsPane && (
-                <button type="button" className="text-sm text-muted" onClick={() => setSettingsPane(null)}>Back</button>
+                <button type="button" className="mind-back-settings-btn" onClick={() => setSettingsPane(null)}>
+                  <span aria-hidden="true">←</span>
+                  <span>Back to Settings</span>
+                </button>
               )}
               {settingsPane === "keyboard" && <KeyboardSettings {...interfaceSettings}/>}
               {settingsPane === "bits" && <div ref={setBitsPanel}/>}
@@ -9799,6 +9886,68 @@ const controlsPopoverAnchor = useCallback(() => {
           <div className="mt-3 flex gap-2">
             <button type="button" className="min-h-11 flex-1 rounded-panel border border-line" onClick={() => setVoiceSignInNotice(false)}>Cancel</button>
             <Link to="/login" search={{ next: loginReturnPath() }} className="min-h-11 flex-1 rounded-panel bg-accent text-center leading-[2.75rem] font-semibold text-accent-ink">Sign in</Link>
+          </div>
+        </Overlay>
+      )}
+      {spacesModalOpen && (
+        <Overlay labelledBy="spaces-modal-title" onDismiss={() => { setSpacesFilter(""); setSpacesModalOpen(false); }}>
+          <h3 id="spaces-modal-title" className="font-display text-2xl font-bold">Spaces</h3>
+          <input
+            type="search"
+            value={spacesFilter}
+            onChange={(event) => setSpacesFilter(event.target.value)}
+            placeholder="Filter spaces…"
+            aria-label="Filter spaces"
+            className="mt-3 min-h-11 w-full rounded-panel border border-line bg-bg px-3 text-sm"
+          />
+          <div className="mind-spaces-grid">
+            {ws.projects
+              .filter((project) => !project.archived && project.name.toLowerCase().includes(spacesFilter.trim().toLowerCase()))
+              .slice(0, 4)
+              .map((project) => (
+                <button
+                  key={project.id}
+                  type="button"
+                  className="mind-space-tile"
+                  onClick={() => {
+                    setChatProjectId(project.id);
+                    setProjectChoice(project.id);
+                    setSpacesModalOpen(false);
+                    setView("projects");
+                  }}
+                >
+                  <span className="truncate font-semibold">{project.name}</span>
+                  <span className="text-xs text-muted">{project.description || "Local space"}</span>
+                </button>
+              ))}
+            {ws.projects.filter((project) => !project.archived && project.name.toLowerCase().includes(spacesFilter.trim().toLowerCase())).length === 0 ? (
+              <div className="mind-space-tile col-span-2">
+                <span className="font-semibold">No matching spaces</span>
+                <span className="text-xs text-muted">Create a space to organize chats, notes, and files on this device.</span>
+              </div>
+            ) : null}
+          </div>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="min-h-11 flex-1 rounded-panel border border-line px-3 text-sm"
+              onClick={() => {
+                setSpacesModalOpen(false);
+                setProjectOpen(true);
+              }}
+            >
+              + Create space
+            </button>
+            <button
+              type="button"
+              className="min-h-11 flex-1 rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink"
+              onClick={() => {
+                setSpacesFilter("");
+                setSpacesModalOpen(false);
+              }}
+            >
+              Done
+            </button>
           </div>
         </Overlay>
       )}

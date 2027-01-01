@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "objective": "Execute Phase 2 — Core Surfaces & Zero-Deletion Overlays layered incrementally on top of Phase 0 + Phase 1 (phase0-1-tokens-shell-blockers.patch, SHA-256 69c7142a5a5dd492d51020b790704f51ef866645ca926b91ebb63fef28181ac0, base main @ 41dffde0ad16625efea19889059bbf349ad369cc).",
+  "constraints": "Do not push directly to main or modify production. Zero-Deletion Law (preserve all live features and relocated controls). Evolved-Route Protection (skin-only on Dashboard, GPT wrapper, Trading, Intelligence). Zero fictional telemetry. Never use #root in Mind OS selectors (div#mind-workspace is direct child of body). Keep ModalOverlay (Dialog.Portal) intact. Keep optimizeDeps.include (including motion/react) and resolve.dedupe intact. US English, proper brand casing, >=44px mobile tap targets, single focal cyan-violet glow per view, $0 budget, zero secret leaks.",
+  "sourceOfTruth": "01-MASTER-IMPLEMENTATION-BLUEPRINT.md (Sections 5, 6.1-6.3, 6.15), 00-HANDOFF-PLAN.md, Drive materials (batch-01, batch-08 including 3.80s Build entrance video and Chat Controls popover), and Phase 0+1 baseline.",
+  "scope": "Chat (/) eager crystal A tile with SVG fallback + single focal composer glow; Work / Adrian Build (?section=build) eager crystal A tile, staggered mind-enter-rise reveals, generous select chevron padding, single focal Task card border, daylight parity; Speak (?section=speak) 56px locked viewport height (calc(100dvh - 56px)), --mind-* token binding, >=44px mobile controls, daylight & dual reduced-motion; Command Palette (#command-palette) in-modal search input, explicit x close button, softened filter select, unclipped Esc Close footer; Global Omnibar (os-command-palette.tsx) adding New chat, Temporary chat, and Adrian Social routes; Notifications popover (All | Runs | Alerts, Mark all read, honest All caught up state, cyan-violet top hairline); scoped Phase 2 CSS (src/styles/mind-os-phase2.css) imported in __root.tsx.",
+  "acceptanceCriteria": [
+    "Chat (/) renders eager /assets/adrian-a-crystal.webp with faceted SVG fallback and applies the single focal cyan-violet border + violet glow to the composer dock.",
+    "Work / Adrian Build (?section=build) renders eager /assets/adrian-a-crystal.webp, staggered mind-enter-rise reveals, generous select chevron padding, single focal cyan-violet Task card, and >=44px mobile controls.",
+    "Speak (?section=speak) locks .speak-stage--in-shell to calc(100dvh - 56px) with zero overhang, binds --mind-* tokens, supports Daylight polarity and dual reduced-motion, and enforces >=44px mobile targets.",
+    "Ctrl+K / ⌘K Command Palette (#command-palette) hosts search input inside the modal (not blurred behind scrim), explicit close button, softened filter select with aria-label, and unclipped Esc Close footer.",
+    "Global Omnibar (os-command-palette.tsx) includes New chat, Temporary chat, and Adrian Social alongside Explore Personas and Frontier Observatory.",
+    "Notifications popover renders All | Runs | Alerts pills, Mark all read, honest All caught up empty state, and cyan-to-violet top hairline without deleting read/dismiss/sync controls."
+  ],
+  "implementation": {
+    "summary": "Implemented Phase 2 core surfaces and zero-deletion overlay refinements across 8 engineering files on top of the Phase 0 + Phase 1 patch stack.",
+    "files": [
+      "src/components/mind/build-workspace.tsx",
+      "src/components/mind/chat-empty-hero.tsx",
+      "src/components/mind/command-app.tsx",
+      "src/components/mind/notification-inbox.tsx",
+      "src/components/mind/os-command-palette.tsx",
+      "src/components/mind/speak-studio.css",
+      "src/routes/__root.tsx",
+      "src/styles/mind-os-phase2.css"
+    ]
+  },
+  "verification": [
+    "node scripts/apex-guard.mjs --staged -> passed covering all 8 Phase 2 engineering files",
+    "node scripts/css-parse-check.mjs -> brace-balance OK, postcss OK, CSS_PARSE_CHECK_PASS",
+    "node --test scripts/apex-guard.test.mjs scripts/audit-blueprint-css.test.mjs scripts/check-auth-invariant.test.mjs scripts/navigation-drawer.test.mjs scripts/workspace-accessibility-contract.test.mjs scripts/mind-endpoints.test.mjs scripts/sidebar-icons.test.mjs -> 50/50 passed",
+    "git apply --check / git apply / git apply -R --check of incremental Phase 2 patch on top of clean Phase 0+1 worktree -> passed",
+    "Zero #root CSS selectors introduced across modified/new stylesheets"
+  ],
+  "risks": "Sandbox runs Node v18.20.4 without node_modules or headless Chromium/Playwright. Full npm run typecheck, npm run build, Node 24 CI unit-tests shard 0 / repo-gates, npm audit fix, and live Playwright screenshot diffs across 1440x900, 1280x720, 1024x768, 768x1024, and 390x844 (Dark & Daylight) must run on Node 20+/24 before merging."
+}

@@ -1,0 +1,180 @@
+/* Phase 2 — Core Surfaces & Zero-Deletion Overlays (Dark + Daylight Polarity)
+ * Layered on top of mind-os-tokens.css and mind-os-motion.css.
+ * Never prefix Mind OS selectors with #root (div#mind-workspace is a direct child of body).
+ * Single-Focal-Glow Restraint: at most one cyan-to-violet focal border per view.
+ */
+
+/* --- Chat (/) --- */
+.mind-crystal-a-img {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+  border-radius: 14px;
+  background: radial-gradient(circle at 35% 30%, rgba(34, 211, 238, 0.25), rgba(139, 92, 246, 0.22) 65%, transparent 100%);
+}
+
+#mind-workspace:has(#command-home .chat-locked-hero) .composer-dock {
+  border-color: transparent;
+  background:
+    linear-gradient(var(--mind-glass-card-solid, #0f1424), var(--mind-glass-card-solid, #0f1424)) padding-box,
+    var(--mind-focal-gradient, linear-gradient(90deg, #22d3ee 0%, #8b5cf6 100%)) border-box;
+  box-shadow: var(--mind-shadow-violet, 0 0 0 1px rgba(167, 139, 250, 0.35), 0 8px 24px rgba(124, 58, 237, 0.34));
+}
+
+html[data-theme="light"] #mind-workspace:has(#command-home .chat-locked-hero) .composer-dock,
+html[data-adrian-theme="daylight"] #mind-workspace:has(#command-home .chat-locked-hero) .composer-dock {
+  background:
+    linear-gradient(#ffffff, #ffffff) padding-box,
+    var(--mind-focal-gradient, linear-gradient(90deg, #0284c7 0%, #6d28d9 100%)) border-box;
+}
+
+/* --- Work / Adrian Build (?section=build) --- */
+[data-testid="build-workspace"] .page-hero {
+  border: 1px solid var(--mind-border-subtle, rgba(255, 255, 255, 0.08));
+  background: var(--mind-glass-card, rgba(15, 20, 36, 0.58));
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border-radius: var(--mind-radius-panel, 16px);
+  box-shadow: var(--mind-shadow-glass);
+}
+
+[data-testid="build-workspace"] nav[aria-label="Build sections"] select {
+  padding-inline-end: 2rem;
+  border-color: var(--mind-border-crisp, rgba(255, 255, 255, 0.13));
+  background-color: var(--mind-glass-panel, rgba(13, 17, 30, 0.64));
+  color: var(--mind-text-primary, #f8fafc);
+}
+
+html[data-theme="light"] [data-testid="build-workspace"] nav[aria-label="Build sections"] select,
+html[data-adrian-theme="daylight"] [data-testid="build-workspace"] nav[aria-label="Build sections"] select {
+  background-color: #ffffff;
+  color: #0f172a;
+}
+
+[data-testid="build-workspace"] section.build-task-section {
+  border: 1px solid transparent;
+  border-radius: var(--mind-radius-panel, 16px);
+  background:
+    linear-gradient(var(--mind-glass-card-solid, #0f1424), var(--mind-glass-card-solid, #0f1424)) padding-box,
+    var(--mind-focal-gradient, linear-gradient(90deg, #22d3ee 0%, #8b5cf6 100%)) border-box;
+  box-shadow: var(--mind-shadow-glass);
+}
+
+html[data-theme="light"] [data-testid="build-workspace"] section.build-task-section,
+html[data-adrian-theme="daylight"] [data-testid="build-workspace"] section.build-task-section {
+  background:
+    linear-gradient(#ffffff, #ffffff) padding-box,
+    var(--mind-focal-gradient, linear-gradient(90deg, #0284c7 0%, #6d28d9 100%)) border-box;
+}
+
+@media (max-width: 767px) {
+  [data-testid="build-workspace"] {
+    padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+  }
+  [data-testid="build-workspace"] :is(button, summary, select) {
+    min-height: 44px;
+  }
+}
+
+/* --- Global Overlays: Controls, Notifications, Guest Profile & Command Palette --- */
+[data-testid="controls-menu"] {
+  min-width: min(310px, calc(100vw - 1.5rem));
+  max-width: calc(100vw - 1.5rem);
+  border: 1px solid var(--mind-border-crisp, rgba(255, 255, 255, 0.13));
+  background: var(--mind-glass-dock, rgba(16, 21, 38, 0.78));
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  border-radius: var(--mind-radius-panel, 16px);
+  box-shadow: var(--mind-shadow-glass);
+}
+
+@media (max-width: 767px) {
+  [data-testid="controls-menu"] {
+    max-height: min(75dvh, 32rem);
+  }
+  [data-testid="controls-menu"] :is(button, select, input, summary) {
+    min-height: 44px;
+  }
+}
+
+.mind-notif-popover {
+  position: relative;
+  border-radius: var(--mind-radius-panel, 16px);
+  border: 1px solid var(--mind-border-subtle, rgba(255, 255, 255, 0.08));
+  background: var(--mind-glass-dock, rgba(16, 21, 38, 0.78));
+  backdrop-filter: blur(20px) saturate(145%);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  overflow: hidden;
+}
+
+.mind-notif-popover::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  background: var(--mind-focal-gradient, linear-gradient(90deg, #22d3ee 0%, #8b5cf6 100%));
+  pointer-events: none;
+}
+
+#command-palette {
+  display: flex;
+  flex-direction: column;
+  max-height: min(76dvh, 38rem);
+  border-radius: var(--mind-radius-panel, 16px);
+  border: 1px solid var(--mind-border-crisp, rgba(255, 255, 255, 0.13));
+  background: var(--mind-glass-dock, rgba(16, 21, 38, 0.92));
+  backdrop-filter: blur(24px) saturate(150%);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  box-shadow: var(--mind-shadow-glass);
+  overflow: hidden;
+}
+
+#command-palette .mind-palette-results {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+#command-palette .mind-palette-filter-select {
+  border: 1px solid var(--mind-border-subtle, rgba(255, 255, 255, 0.12));
+  border-radius: 10px;
+  padding-inline: 0.625rem 1.75rem;
+}
+
+#command-palette .mind-palette-footer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border-top: 1px solid var(--mind-border-subtle, rgba(255, 255, 255, 0.08));
+  padding: 0.5rem 0.75rem;
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
+  font-size: 0.75rem;
+  color: var(--mind-text-muted, #94a3b8);
+}
+
+html[data-theme="light"] :is([data-testid="controls-menu"], .mind-notif-popover, #command-palette),
+html[data-adrian-theme="daylight"] :is([data-testid="controls-menu"], .mind-notif-popover, #command-palette) {
+  background: rgba(255, 255, 255, 0.96);
+  color: #0f172a;
+}
+
+/* Reduced motion safety for Phase 2 surfaces */
+@media (prefers-reduced-motion: reduce) {
+  [data-testid="build-workspace"] .page-hero,
+  [data-testid="build-workspace"] section.build-task-section,
+  .mind-crystal-a-img {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+html[data-motion="reduced"] [data-testid="build-workspace"] .page-hero,
+html[data-motion="reduced"] [data-testid="build-workspace"] section.build-task-section,
+html[data-adrian-motion="reduce"] [data-testid="build-workspace"] .page-hero,
+html[data-adrian-motion="reduce"] [data-testid="build-workspace"] section.build-task-section {
+  animation: none !important;
+  transition: none !important;
+}

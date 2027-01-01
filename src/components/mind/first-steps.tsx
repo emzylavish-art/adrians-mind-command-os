@@ -146,6 +146,10 @@ export function HeaderContextControls({
   onOpenControls,
   spacesActive,
   onToggleSpaces,
+  onNewContext,
+  onManageContexts,
+  includeOpenFiles = false,
+  onToggleIncludeOpenFiles,
 }: {
   temporary: boolean;
   onToggleTemporary: () => void;
@@ -157,6 +161,10 @@ export function HeaderContextControls({
   onOpenControls: () => void;
   spacesActive: boolean;
   onToggleSpaces: () => void;
+  onNewContext?: () => void;
+  onManageContexts?: () => void;
+  includeOpenFiles?: boolean;
+  onToggleIncludeOpenFiles?: () => void;
 }) {
   const close = (target: EventTarget & HTMLButtonElement) => {
     const details = target.closest("details");
@@ -180,6 +188,12 @@ export function HeaderContextControls({
           <span aria-hidden="true" className="text-[11px] opacity-80">▾</span>
         </summary>
         <div className="os-contexts-popover" role="group" aria-label="Chat contexts">
+          <div className="os-contexts-header">
+            <span>Active context · {temporary ? "Temporary" : "Workspace"}</span>
+            {onNewContext ? (
+              <button type="button" className="os-contexts-new-btn" onClick={(e) => { onNewContext(); close(e.currentTarget); }}>+ New</button>
+            ) : null}
+          </div>
           <button type="button" className="os-contexts-item" aria-pressed={temporary} onClick={(e) => { onToggleTemporary(); close(e.currentTarget); }}>
             <span>Temporary chat</span>
             <span className="os-contexts-meta">{temporary ? "On" : "Off"}</span>
@@ -196,6 +210,21 @@ export function HeaderContextControls({
             <span>Active model</span>
             <span className="os-contexts-meta truncate">{activeModelLabel}</span>
           </button>
+          <label className="os-contexts-toggle-row">
+            <span>Include open files in context</span>
+            <input
+              type="checkbox"
+              checked={includeOpenFiles}
+              onChange={() => onToggleIncludeOpenFiles?.()}
+              aria-label="Include open files in context"
+              className="size-4 accent-violet-500"
+            />
+          </label>
+          {onManageContexts ? (
+            <button type="button" className="os-contexts-footer-link" onClick={(e) => { onManageContexts(); close(e.currentTarget); }}>
+              <span>Manage contexts in Settings →</span>
+            </button>
+          ) : null}
         </div>
       </details>
       <button

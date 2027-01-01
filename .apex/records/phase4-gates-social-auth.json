@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "objective": "Execute Phase 4 — Unified Gates (Explore, Frontier, Memory), Adrian Social CRM, Auth (/login) & Evolved-Route Skin Checks on main @ 41dffde0ad16625efea19889059bbf349ad369cc.",
+  "constraints": "Do not push directly to main or modify production. Strictly scoped to Phase 4 routes/components/styles (zero edits to Phase 2 or Phase 3 files or __root.tsx). Zero-Deletion Law. Evolved-Route Protection (skin-only on Dashboard, GPT wrapper, Trading, Intelligence). Zero fictional telemetry. Never use #root in Mind OS selectors. US English, proper brand casing (GitHub, Adrian Social), >=44px mobile tap targets, single focal cyan-violet glow per view, $0 budget, zero secret leaks.",
+  "sourceOfTruth": "01-MASTER-IMPLEMENTATION-BLUEPRINT.md (1PyJwTTVjEYe0-3nwPSxyfBO-d89mXMn5FJlvBTy0lRs, Sections 0.2, 6.10-6.14), Drive materials (1pqGhMqyaJw8WSGYaib3v8LHyLBegL7NJ), and main @ 41dffde0ad16625efea19889059bbf349ad369cc.",
+  "scope": "Explore (/explore) single-row pill strip + frosted Guest gate card; Frontier Observatory (/frontier) unified shell + PRIVATE OBSERVATORY eyebrow + 5 capability pills + violet primary sign-in CTA; Adrian Social (?section=social) Shadow DOM horizontal tab strip replacing nested double sidebar; Memory (/memory) frosted glass Guest gate card with lock emblem; Auth (/login) frosted glass card, canonical 3D crystal A emblem, duplicate SignInGuide image hidden via CSS, working Forgot password? -> Reset your password flow; Evolved-route skin-only checks on GPT wrapper and Trading (Dashboard and Intelligence verified clean with zero edits).",
+  "acceptanceCriteria": [
+    "Explore (/explore) renders the 6-item single-row OsShellRail pill strip (Command, Nexus, Frontier, Memory, Research, Personas) and frosted Guest gate card with Sign in from Chat violet CTA and Back to Chat.",
+    "Frontier (/frontier) wraps bare unchromed states in the unified OS shell, shows PRIVATE OBSERVATORY eyebrow, exact live copy, 5 capability pills, and violet primary sign-in button.",
+    "Adrian Social (?section=social) eliminates the nested double-sidebar inside Shadow DOM via a single-row horizontal tab strip (Today | Leads | Campaigns | Pipeline | Review | Connections + Refresh + amber status pill) while passing all social-shell-contract.test.mjs invariants and preserving the 127.0.0.1:8765 notice.",
+    "Memory (/memory) replaces the raw solid-black Guest fallback with a centered frosted glass card, glowing lock emblem, exact Sign in to manage saved memory copy, Memory defaults to Off in Guest mode. note, violet Sign in CTA, and Back to Chat.",
+    "Auth (/login) renders centered frosted glass card with canonical /assets/adrian-a-crystal.webp emblem, removes duplicate SignInGuide preview graphic via scoped CSS, enables Forgot password? opening Reset your password (Email, Send reset link, <- Back to Sign in) with honest unconfigured notice when recovery is unavailable, and preserves signup-route.test.mjs invariants.",
+    "Evolved routes (GPT wrapper, Trading, Dashboard, Intelligence) receive skin-only token alignment with zero deleted components, hooks, or logic."
+  ],
+  "implementation": {
+    "summary": "Implemented Phase 4 unified gates, Adrian Social horizontal tab strip, Auth /login frosted card & recovery view, and evolved-route skin-only checks across 10 scoped files consuming Phase 1 --mind-* tokens with Obsidian/Daylight fallbacks.",
+    "files": [
+      "src/components/mind/embedded-workspace-page.tsx",
+      "src/components/mind/os-shell-rail.css",
+      "src/components/mind/os-shell-rail.tsx",
+      "src/components/mind/social-workspace.tsx",
+      "src/components/mind/trading-workspace.tsx",
+      "src/routes/explore.tsx",
+      "src/routes/frontier.tsx",
+      "src/routes/login.tsx",
+      "src/routes/memory.tsx",
+      "src/styles/mind-os-phase4.css"
+    ]
+  },
+  "verification": [
+    "node scripts/apex-guard.mjs --staged",
+    "node scripts/css-parse-check.mjs",
+    "node --test scripts/social-shell-contract.test.mjs scripts/signup-route.test.mjs scripts/apex-guard.test.mjs scripts/audit-blueprint-css.test.mjs scripts/check-auth-invariant.test.mjs scripts/workspace-accessibility-contract.test.mjs scripts/navigation-drawer.test.mjs",
+    "git apply --check and git apply -R --check against clean main @ 41dffde0ad16625efea19889059bbf349ad369cc"
+  ],
+  "risks": "Sandbox runs Node v18.20.4 without node_modules or headless Chromium/Playwright. Full npm run build, tsc --noEmit, Node 20+/24 CI suites, and live Playwright screenshot diffs across Desktop (1440x900, 1280x720), Tablet, and Mobile (390x844) in Dark & Daylight themes must be run by Antigravity/Neon."
+}

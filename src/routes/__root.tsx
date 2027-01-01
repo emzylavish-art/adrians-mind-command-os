@@ -5,6 +5,10 @@ import { AppleMotionHost } from "@/components/mind/apple-motion-host";
 import { OsCommandPalette } from "@/components/mind/os-command-palette";
 import { OsNetworkBanner } from "@/components/mind/os-network-banner";
 import "@/components/mind/os-design-tokens.css";
+import "@/styles/mind-os-tokens.css";
+import "@/styles/mind-os-motion.css";
+import "@/styles/mind-os-phase2.css";
+import "@/styles/mind-os-phase3-5.css";
 import appCss from "../styles.css?url";
 
 export const Route = createRootRoute({

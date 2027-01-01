@@ -1,4 +1,4 @@
-import { AudioLines, Image, Monitor, Search, Cpu } from "lucide-react";
+import { AudioLines, Compass, Cpu, Image, KeyRound, Monitor, Plug, Search, Terminal } from "lucide-react";
 import { ConnectorDirectory } from "./connector-directory";
 import { CloudBrowserSettings } from "./cloud-browser-settings";
 import { knownBrandLogo, officialFaviconUrl } from "@/lib/mind/connector-directory";
@@ -367,13 +367,13 @@ export function ServiceBoard({
           <div className="plugins-dashboard-main">
           <header className="plugins-discovery-hero">
             <div><p className="plugins-eyebrow">ADRIAN’S MIND OS · CONNECTION CENTER</p><h2>Discover your next integration</h2><p>Search trusted MCP servers, APIs, model providers and productivity tools. Review each connection before granting access.</p></div>
-            <div className="plugins-hero-mark" aria-hidden="true">✦</div>
+            <div className="plugins-hero-mark" aria-hidden="true"><Plug size={24} className="plugins-hero-mark__icon" /></div>
           </header>
           <div className="plugin-marketplace-toolbar">
             <button type="button" className="plugin-marketplace-browse min-h-11 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink" aria-expanded={browseOpen} aria-controls="adrian-connector-browse" onClick={() => setBrowseOpen(value => !value)}>{browseOpen ? "Close browse" : "Browse integrations"}</button>
             <label className="plugin-marketplace-search">
               <Search aria-hidden="true" className="plugin-marketplace-search__icon" size={17} />
-              <input aria-label="Search plugins" value={catalogQuery} onChange={(event) => { setCatalogQuery(event.target.value); if (event.target.value.trim()) setBrowseOpen(true); }} placeholder="Search any app, plugin, MCP server, API or capability" className="plugin-marketplace-search__input min-h-11 min-w-0 w-full rounded-panel border border-line bg-transparent px-3 text-sm" />
+              <input aria-label="Search plugins" value={catalogQuery} onChange={(event) => { setCatalogQuery(event.target.value); if (event.target.value.trim()) setBrowseOpen(true); }} placeholder="Search apps, plugins, MCP servers, or APIs..." className="plugin-marketplace-search__input min-h-11 min-w-0 w-full rounded-panel border border-line bg-transparent px-3 text-sm" />
             </label>
             <button type="button" className="plugin-marketplace-add min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => onOpenConnect?.("MCP")}>Add custom MCP</button>
           </div>
@@ -382,7 +382,7 @@ export function ServiceBoard({
             <span><strong>{configured.length}</strong><small>Configured · unverified</small></span>
             <span><strong>{savedMcp.length}</strong><small>MCP servers</small></span>
             <span><strong>{providers.length}</strong><small>Model providers</small></span>
-            <span><strong>{needsSetupCount}</strong><small>Needs setup</small></span>
+            <span><strong>{needsSetupCount}</strong><small>{needsSetupCount === 1 ? "Needs setup" : "Need setup"}</small></span>
           </div>
           {note && temporaryDraft && <p role="status" className="text-sm text-muted">{note.text}</p>}
           <section className="intelligence-group" aria-label="Connected" data-testid="connected-services">
@@ -419,7 +419,7 @@ export function ServiceBoard({
               <button className="min-h-11 text-accent" onClick={() => openSavedRow("provider-" + provider.id)}>Manage provider</button>
             </article>)}
             {showOpenRouterCard && <article className="plugin-link plugin-provider-row plugin-provider-row--featured" data-testid="openrouter-provider-choice">
-              <div className="plugin-link__main"><ConnectionMark host="openrouter.ai" label="OpenRouter" /><div className="min-w-0"><p className="font-semibold">OpenRouter</p><p className="text-sm text-muted">Connect your account to choose from its model catalogue, including free models where currently available. No API key is stored yet, and no model is selected for you.</p><span className="plugin-link__state" data-state="setup">Available to connect · inference not verified</span></div></div>
+              <div className="plugin-link__main"><ConnectionMark host="openrouter.ai" label="OpenRouter" /><div className="min-w-0"><p className="font-semibold">OpenRouter</p><p className="text-sm text-muted">Connect your account to choose from its model catalog, including free models where currently available. No API key is stored yet, and no model is selected for you.</p><span className="plugin-link__state" data-state="setup">Available to connect · inference not verified</span></div></div>
               <button className="min-h-11 font-semibold text-accent" onClick={() => { openSavedRow("owner-api-connect"); window.dispatchEvent(new CustomEvent("adrian-open-connect", { detail: { name: "OpenRouter" } })); }}>Connect OpenRouter</button>
             </article>}
             </div>
@@ -457,15 +457,15 @@ export function ServiceBoard({
             </section>
             <section className="plugins-rail-card" aria-label="Quick actions">
               <div className="plugins-rail-heading"><div><h3>Quick actions</h3><p>Configure your workspace</p></div><span aria-hidden="true">⚡</span></div>
-              <button type="button" className="plugins-quick-action" onClick={() => onOpenConnect?.("MCP")}><span className="plugins-quick-icon">⌘</span><span><strong>Add custom MCP</strong><small>Connect a supported MCP server</small></span><b aria-hidden="true">›</b></button>
-              <button type="button" className="plugins-quick-action" onClick={() => openSavedRow("owner-api-connect")}><span className="plugins-quick-icon">◇</span><span><strong>Add API key</strong><small>Connect a model provider</small></span><b aria-hidden="true">›</b></button>
-              <button type="button" className="plugins-quick-action" onClick={() => { setBrowseOpen(true); document.getElementById("adrian-connector-browse")?.scrollIntoView({behavior:"smooth",block:"start"}); }}><span className="plugins-quick-icon">✧</span><span><strong>Browse integrations</strong><small>Explore supported tools</small></span><b aria-hidden="true">›</b></button>
+              <button type="button" className="plugins-quick-action" onClick={() => onOpenConnect?.("MCP")}><span className="plugins-quick-icon" aria-hidden="true"><Terminal size={16} /></span><span><strong>Add custom MCP</strong><small>Connect a supported MCP server</small></span><b aria-hidden="true">›</b></button>
+              <button type="button" className="plugins-quick-action" onClick={() => openSavedRow("owner-api-connect")}><span className="plugins-quick-icon" aria-hidden="true"><KeyRound size={16} /></span><span><strong>Add API key</strong><small>Connect a model provider</small></span><b aria-hidden="true">›</b></button>
+              <button type="button" className="plugins-quick-action" onClick={() => { setBrowseOpen(true); document.getElementById("adrian-connector-browse")?.scrollIntoView({behavior:"smooth",block:"start"}); }}><span className="plugins-quick-icon" aria-hidden="true"><Compass size={16} /></span><span><strong>Browse integrations</strong><small>Explore supported tools</small></span><b aria-hidden="true">›</b></button>
             </section>
             <section className="plugins-rail-card" aria-label="Integration status">
               <div className="plugins-rail-heading"><div><h3>Integration status</h3><p>Based on current connection checks</p></div><span className="plugins-status-pulse" aria-hidden="true"/></div>
               <div className="plugins-status-total"><strong>{connected.length}</strong><span>of {rows.length} services connected</span></div>
               <div className="plugins-status-track"><span style={{width:`${rows.length?Math.min(100,connected.length/rows.length*100):0}%`}}/></div>
-              <div className="plugins-status-metrics"><span><strong>{savedMcp.length}</strong><small>MCP servers</small></span><span><strong>{providers.length}</strong><small>Model providers</small></span><span><strong>{needsSetupCount}</strong><small>Need setup</small></span></div>
+              <div className="plugins-status-metrics"><span><strong>{savedMcp.length}</strong><small>MCP servers</small></span><span><strong>{providers.length}</strong><small>Model providers</small></span><span><strong>{needsSetupCount}</strong><small>{needsSetupCount === 1 ? "Needs setup" : "Need setup"}</small></span></div>
             </section>
           </aside>
           </div>

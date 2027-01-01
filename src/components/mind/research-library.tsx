@@ -9,7 +9,7 @@ export function ResearchEvidence({ result }: { result: ResearchResult }) {
     const anchor = document.createElement("a"); anchor.href = url; anchor.download = `research-evidence-${result.persistence?.reportId ?? "unsaved"}.json`; anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  return <section aria-label="Research evidence" className="space-y-3 rounded-xl border border-white/10 p-4">
+  return <section aria-label="Research evidence" className="research-evidence-card space-y-3 rounded-xl border border-line p-4">
     <div className="flex flex-wrap gap-2 text-xs text-white/60">
       <span>{result.report?.depth ?? "quick"} research</span>
       <span>Route: {result.route?.provider ?? "Not recorded"}</span>
@@ -19,9 +19,9 @@ export function ResearchEvidence({ result }: { result: ResearchResult }) {
     {result.persistence?.saved === false && <p role="alert" className="text-sm text-amber-200">{result.persistence.error}</p>}
     <button onClick={exportEvidence} className="text-xs underline">Export complete evidence</button>
     {result.providerAnswer && <details><summary className="cursor-pointer text-sm">Provider synthesis · source support requires review</summary><p className="mt-2 whitespace-pre-wrap text-sm text-white/80">{result.providerAnswer}</p></details>}
-    {!!result.claims?.length && <details><summary className="cursor-pointer text-sm">Provider-cited claims · not independently fact-checked</summary><ul className="mt-2 space-y-2 text-sm">{result.claims.map((claim, index) => <li key={index}><p>{claim.text}</p>{[...new Set(claim.sourceUrls)].filter((url) => /^https?:\/\//i.test(url) && (result.citations.some((source) => source.url === url) || result.evidence?.some((source) => source.url === url))).map((url) => <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="block break-all text-xs underline">{url}</a>)}</li>)}</ul></details>}
-    {(result.evidence ?? []).map((source) => <details key={source.url} className="text-sm">
-      <summary className="cursor-pointer">{source.title} <span className="text-white/50">· {source.status}</span></summary>
+    {!!result.claims?.length && <details><summary className="cursor-pointer text-sm">Provider-cited claims · not independently fact-checked</summary><ul className="mt-2 space-y-2 text-sm">{result.claims.map((claim, index) => <li key={index} className="research-claim-row"><p><span className="research-cite-badge" aria-hidden="true">[{index + 1}]</span> {claim.text}</p>{[...new Set(claim.sourceUrls)].filter((url) => /^https?:\/\//i.test(url) && (result.citations.some((source) => source.url === url) || result.evidence?.some((source) => source.url === url))).map((url, citeIdx) => <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1.5 break-all text-xs underline"><span className="research-cite-badge" aria-hidden="true">[{citeIdx + 1}]</span>{url}</a>)}</li>)}</ul></details>}
+    {(result.evidence ?? []).map((source, index) => <details key={source.url} className="research-source-item text-sm">
+      <summary className="cursor-pointer"><span className="research-cite-badge" aria-hidden="true">[{index + 1}]</span> {source.title} <span className="text-muted">· {source.status}</span></summary>
       <div className="mt-2 space-y-2 pl-3 text-white/70">
         <a href={source.url} target="_blank" rel="noopener noreferrer" className="break-all underline">{source.url}</a>
         {source.excerpt && <blockquote className="border-l border-white/20 pl-3">{source.excerpt}</blockquote>}
@@ -79,21 +79,21 @@ export function ResearchLibrary({ ownerKey, accessToken, onOpen, refreshKey = 0 
     const anchor = document.createElement("a"); anchor.href = url; anchor.download = `research-${item.reportId}.json`; anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  return <section aria-label="Saved research library" className="space-y-3 rounded-xl border border-white/10 p-4">
+  return <section aria-label="Saved research library" className="research-library-rail space-y-3 rounded-xl border border-line p-4">
     <h3 className="font-medium">Research library</h3>
     <GithubRepositoryWatch ownerKey={ownerKey} accessToken={accessToken} onSaved={() => setVersion(value => value + 1)} />
     <p className="text-xs text-white/50">Saved to your account. Reports and their evidence remain until you delete them; archived reports remain searchable.</p>
     {!ownerKey ? <p className="text-sm">Sign in to load your reports.</p> : <>
       <form onSubmit={(event) => { event.preventDefault(); void load(); }} className="flex flex-wrap gap-2">
-        <input aria-label="Search saved research" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search questions" className="min-w-40 flex-1 rounded border border-white/15 bg-transparent px-3 py-2 text-sm" />
+        <input aria-label="Search saved research" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search questions" className="min-h-11 min-w-40 flex-1 rounded-panel border border-line bg-transparent px-3 pr-4 py-2 text-sm" />
         <input aria-label="Filter by research tag" value={tag} onChange={(event) => setTag(event.target.value)} placeholder="Tag" className="w-28 rounded border border-white/15 bg-transparent px-3 text-sm" />
         <input aria-label="Filter by project identity" value={project} onChange={(event) => setProject(event.target.value)} placeholder="Project ID" className="w-32 rounded border border-white/15 bg-transparent px-3 text-sm" />
         <button disabled={busy} type="submit" className="rounded border border-white/15 px-3 py-2 text-sm">Search</button>
       </form>
       <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={archived} onChange={(event) => setArchived(event.target.checked)} /> Show archived</label>
       {error && <p role="alert" className="text-sm text-amber-200">{error}</p>}
-      {items.map((item) => <article key={item.reportId} className="space-y-2 rounded-lg border border-white/10 p-3">
-        <button className="text-left text-sm font-medium underline" onClick={() => onOpen(item)}>{item.question}</button>
+      {items.map((item, idx) => <article key={item.reportId} className="research-saved-card space-y-2 rounded-lg border border-line p-3">
+        <button type="button" className="min-h-11 text-left text-sm font-medium underline" onClick={() => onOpen(item)}><span className="research-cite-badge" aria-hidden="true">[{idx + 1}]</span> {item.question}</button>
         <p className="text-xs text-white/50">Revision {item.revision} · {new Date(item.updatedAt).toLocaleString()} · {item.result.route?.provider ?? "Route not recorded"}</p>
         <div className="flex flex-wrap gap-2 text-xs">
           <button onClick={() => exportReport(item)} className="underline">Export evidence</button>

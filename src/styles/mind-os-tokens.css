@@ -1,0 +1,181 @@
+/* Canonical Adrian's Mind OS Design Tokens — Dark + Daylight Polarity
+ * Blueprint Section 1: Single-Focal-Glow Restraint Rule.
+ * One canonical sidebar width token (--adrian-sidebar-width: 236px).
+ * Never prefix Mind OS selectors with #root (div#mind-workspace is a direct child of body).
+ */
+
+:root,
+html[data-theme="dark"],
+html[data-adrian-theme="obsidian"] {
+  /* Canvas */
+  --mind-bg-obsidian: #05060a;
+  --mind-bg-canvas: #070912;
+  --mind-bg-midnight: #0b1022;
+
+  /* Glass surfaces */
+  --mind-glass-sidebar: rgba(8, 10, 18, 0.82);
+  --mind-glass-header: rgba(8, 10, 18, 0.72);
+  --mind-glass-panel: rgba(13, 17, 30, 0.64);
+  --mind-glass-card: rgba(15, 20, 36, 0.58);
+  --mind-glass-card-solid: #0f1424;
+  --mind-glass-dock: rgba(16, 21, 38, 0.78);
+
+  /* Borders & focal hairline */
+  --mind-border-subtle: rgba(255, 255, 255, 0.08);
+  --mind-border-crisp: rgba(255, 255, 255, 0.13);
+  --mind-focal-gradient: linear-gradient(90deg, #22d3ee 0%, #8b5cf6 100%);
+  --mind-cta-gradient: linear-gradient(135deg, #6366f1 0%, #7c3aed 100%);
+
+  /* Brand & semantic accents */
+  --mind-violet: #8b5cf6;
+  --mind-violet-bright: #a78bfa;
+  --mind-violet-deep: #6d28d9;
+  --mind-cyan: #22d3ee;
+  --mind-cyan-soft: #67e8f9;
+  --mind-online: #22c55e;
+  --mind-amber: #f59e0b;
+  --mind-danger: #ef4444;
+
+  /* Typography colors */
+  --mind-text-primary: #f8fafc;
+  --mind-text-secondary: #cbd5e1;
+  --mind-text-muted: #94a3b8;
+  --mind-text-dim: #64748b;
+
+  /* Interactive & disabled states */
+  --mind-focus-ring: #a78bfa;
+  --mind-disabled-bg: rgba(15, 20, 36, 0.45);
+  --mind-disabled-border: rgba(255, 255, 255, 0.06);
+  --mind-disabled-text: #64748b;
+
+  /* Layout, radii & shadows */
+  --adrian-sidebar-width: 236px;
+  --mind-header-height: 56px;
+  --mind-radius-card: 14px;
+  --mind-radius-panel: 16px;
+  --mind-radius-pill: 999px;
+  --mind-shadow-glass: 0 18px 46px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --mind-shadow-violet: 0 0 0 1px rgba(167, 139, 250, 0.35), 0 8px 24px rgba(124, 58, 237, 0.34);
+
+  /* Motion curve */
+  --mind-ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
+  --mind-ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+html[data-adrian-theme="graphite"] {
+  --mind-bg-obsidian: #0d0e11;
+  --mind-bg-canvas: #111318;
+  --mind-bg-midnight: #16181f;
+  --mind-glass-sidebar: rgba(16, 17, 22, 0.9);
+  --mind-glass-header: rgba(16, 17, 22, 0.82);
+  --mind-glass-panel: rgba(22, 24, 31, 0.84);
+  --mind-glass-card: rgba(26, 28, 36, 0.78);
+  --mind-glass-card-solid: #1a1c24;
+  --mind-glass-dock: rgba(22, 24, 31, 0.88);
+  --mind-border-subtle: rgba(255, 255, 255, 0.09);
+  --mind-border-crisp: rgba(255, 255, 255, 0.16);
+  --mind-text-primary: #f4f4f5;
+  --mind-text-secondary: #d4d4d8;
+  --mind-text-muted: #a1a1aa;
+  --mind-text-dim: #71717a;
+}
+
+/* Genuine Daylight Polarity — synced across data-theme="light" and data-adrian-theme="daylight" */
+html[data-theme="light"],
+html[data-adrian-theme="daylight"] {
+  --mind-bg-obsidian: #eef2f8;
+  --mind-bg-canvas: #f5f7fb;
+  --mind-bg-midnight: #e2e8f0;
+
+  --mind-glass-sidebar: rgba(255, 255, 255, 0.92);
+  --mind-glass-header: rgba(255, 255, 255, 0.88);
+  --mind-glass-panel: rgba(255, 255, 255, 0.9);
+  --mind-glass-card: #ffffff;
+  --mind-glass-card-solid: #ffffff;
+  --mind-glass-dock: rgba(255, 255, 255, 0.94);
+
+  --mind-border-subtle: rgba(15, 23, 42, 0.1);
+  --mind-border-crisp: rgba(15, 23, 42, 0.16);
+  --mind-focal-gradient: linear-gradient(90deg, #0284c7 0%, #6d28d9 100%);
+  --mind-cta-gradient: linear-gradient(135deg, #4f46e5 0%, #6d28d9 100%);
+
+  --mind-violet: #6d28d9;
+  --mind-violet-bright: #4f46e5;
+  --mind-violet-deep: #4338ca;
+  --mind-cyan: #0284c7;
+  --mind-cyan-soft: #0369a1;
+  --mind-online: #15803d;
+  --mind-amber: #b45309;
+  --mind-danger: #be123c;
+
+  --mind-text-primary: #0f172a;
+  --mind-text-secondary: #334155;
+  --mind-text-muted: #475569;
+  --mind-text-dim: #64748b;
+
+  --mind-focus-ring: #4f46e5;
+  --mind-disabled-bg: #e2e8f0;
+  --mind-disabled-border: #cbd5e1;
+  --mind-disabled-text: #64748b;
+
+  --mind-shadow-glass: 0 12px 32px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --mind-shadow-violet: 0 0 0 1px rgba(79, 70, 229, 0.28), 0 8px 20px rgba(79, 70, 229, 0.22);
+}
+
+/* Single-Focal-Glow Restraint Utilities */
+.mind-focal-border {
+  position: relative;
+  isolation: isolate;
+  border-radius: var(--mind-radius-panel);
+  border: 1px solid transparent;
+  background:
+    linear-gradient(var(--mind-glass-card-solid), var(--mind-glass-card-solid)) padding-box,
+    var(--mind-focal-gradient) border-box;
+}
+
+.mind-calm-card {
+  border-radius: var(--mind-radius-card);
+  border: 1px solid var(--mind-border-subtle);
+  background: var(--mind-glass-card);
+  backdrop-filter: blur(16px) saturate(135%);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
+  box-shadow: var(--mind-shadow-glass);
+}
+
+/* Subtle grid texture utility for Data / Auth / Memory gate surfaces */
+.mind-surface-grid {
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.06) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+/* Canonical sidebar brand sparkle fallback (light & dark safe) */
+.mind-brand-sparkle {
+  display: inline-block;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  border-radius: 6px;
+  object-fit: contain;
+  background: radial-gradient(circle at 35% 30%, rgba(34, 211, 238, 0.35), rgba(139, 92, 246, 0.28) 65%, transparent 100%);
+}
+
+html[data-theme="light"] .mind-brand-sparkle,
+html[data-adrian-theme="daylight"] .mind-brand-sparkle {
+  background: radial-gradient(circle at 35% 30%, rgba(2, 132, 199, 0.24), rgba(109, 40, 217, 0.2) 65%, transparent 100%);
+}
+
+/* Daylight focus ring & disabled state consistency */
+html[data-theme="light"] :where(button, a, input, select, textarea, summary):focus-visible,
+html[data-adrian-theme="daylight"] :where(button, a, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--mind-focus-ring);
+  outline-offset: 2px;
+}
+
+html[data-theme="light"] :where(button:disabled, input:disabled, select:disabled, textarea:disabled),
+html[data-adrian-theme="daylight"] :where(button:disabled, input:disabled, select:disabled, textarea:disabled) {
+  background-color: var(--mind-disabled-bg);
+  border-color: var(--mind-disabled-border);
+  color: var(--mind-disabled-text);
+}

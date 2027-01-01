@@ -1,4 +1,4 @@
-import { type ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { motion, useReducedMotion, type Variants } from "motion/react";
 import { Cpu, LayoutDashboard, Search, Sparkles } from "lucide-react";
@@ -60,6 +60,7 @@ const BRAIN_PARTICLES = (() => {
 export function ChatEmptyHero(props: { title: string; subtitle?: string; children?: ReactNode }) {
   const prefersReduced = useReducedMotion();
   const reduced = Boolean(prefersReduced);
+  const [crystalFallback, setCrystalFallback] = useState(false);
 
   return (
     <div className="os-chat-hero chat-locked-hero" data-testid="chat-empty">
@@ -107,6 +108,18 @@ export function ChatEmptyHero(props: { title: string; subtitle?: string; childre
         <div className="chat-locked-hero__header chat-hero-fade-header">
           <div className="chat-hero-logo">
             <div className="chat-locked-hero__tile" aria-hidden="true">
+              {!crystalFallback ? (
+                <img
+                  src="/assets/adrian-a-crystal.webp"
+                  alt=""
+                  width={56}
+                  height={56}
+                  loading="eager"
+                  decoding="sync"
+                  className="chat-locked-hero__mark mind-crystal-a-img"
+                  onError={() => setCrystalFallback(true)}
+                />
+              ) : (
               <svg className="chat-locked-hero__mark" viewBox="0 0 80 80" focusable="false" aria-hidden="true">
                 <defs>
                   <linearGradient id="crystal-cyan" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -133,6 +146,7 @@ export function ChatEmptyHero(props: { title: string; subtitle?: string; childre
                 {/* Crisp Edge Accent */}
                 <path d="M40 10 L41 30 L40 31 L39 30 Z" fill="url(#crystal-white)" fillOpacity="0.6" />
               </svg>
+              )}
             </div>
           </div>
         </div>

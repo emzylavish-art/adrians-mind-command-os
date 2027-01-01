@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { Compass, Cpu, Keyboard, LayoutDashboard, MessageSquare, Palette, Search, Users, X, Zap } from "lucide-react";
+import { Cpu, Keyboard, LayoutDashboard, MessageSquare, Palette, Search, Users, X, Zap } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { applyOsTheme, openOsCommandPalette, OS_THEME_EVENT, OS_THEME_KEY, readOsTheme, type OsThemeMode } from "./os-shell-events";
 import "./os-shell-rail.css";
@@ -47,7 +47,7 @@ export type OsRouteKey = "chat" | "dashboard" | "frontier" | "memory" | "researc
 
 const ITEMS: Array<{
   key: OsRouteKey;
-  to: "/" | "/dashboard" | "/frontier" | "/memory" | "/research" | "/personas" | "/explore";
+  to: "/" | "/dashboard" | "/frontier" | "/memory" | "/research" | "/personas";
   label: string;
   shortcut: string;
   Icon: typeof LayoutDashboard;
@@ -58,7 +58,6 @@ const ITEMS: Array<{
   { key: "memory", to: "/memory", label: "Memory", shortcut: "G M", Icon: Cpu },
   { key: "research", to: "/research", label: "Research", shortcut: "G R", Icon: Search },
   { key: "personas", to: "/personas", label: "Personas", shortcut: "G P", Icon: Users },
-  { key: "explore", to: "/explore", label: "Explore", shortcut: "G E", Icon: Compass },
 ];
 
 function formatUtcClock(date: Date = new Date()): string {
@@ -128,17 +127,29 @@ export function OsShellRail({ active }: { active: OsRouteKey }) {
     <>
       <nav className="os-shell-rail" aria-label="Adrian's Mind OS navigation" data-testid="os-shell-rail">
         <div className="os-shell-brand">
-          <span className="os-shell-orb" aria-hidden="true" />
-          <span className="os-shell-name">Adrian&apos;s Mind</span>
+          <img
+            src="/assets/adrian-sparkle.webp"
+            alt=""
+            width={20}
+            height={20}
+            loading="eager"
+            decoding="sync"
+            className="os-shell-sparkle"
+            onError={(event) => {
+              event.currentTarget.style.display = "none";
+            }}
+          />
+          <span className="os-shell-name">Adrian</span>
           <span className="os-shell-ver">OS</span>
         </div>
-        <div className="os-shell-links">
+        <div className="os-shell-links" role="list">
           {ITEMS.map(({ key, to, label, shortcut, Icon }) => {
-            const isCurrent = key === active;
+            const isCurrent = key === active || (active === "explore" && key === "personas");
             return (
               <Link
                 key={key}
                 to={to}
+                role="listitem"
                 aria-current={isCurrent ? "page" : undefined}
                 title={`${label} (${shortcut})`}
                 className="os-shell-link"
@@ -183,7 +194,7 @@ export function OsShellRail({ active }: { active: OsRouteKey }) {
           >
             <Search size={11} aria-hidden="true" />
             <span>Jump</span>
-            <kbd>⌘K</kbd>
+            <kbd>{typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl+K"}</kbd>
           </button>
           {clock && <span className="os-shell-clock">{clock}</span>}
         </div>

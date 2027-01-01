@@ -1526,10 +1526,10 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
 
   return (
     <section className="page-shell intelligence-main" data-testid="build-workspace" data-browser-scope>
-      <div className="page-hero">
+      <div className="page-hero mind-enter-rise">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-center gap-3">
-            <img src="/brand/logo-mark.jpg" alt="" className="size-8 rounded-lg" />
+            <img src="/assets/adrian-a-crystal.webp" alt="" width={40} height={40} loading="eager" decoding="sync" className="mind-crystal-a-img size-10 shrink-0 rounded-xl" onError={(event) => { event.currentTarget.style.display = "none"; }} />
             <div>
               <h2 className="font-display text-3xl font-bold">Adrian Build</h2>
               <p className="text-sm text-muted">Build uses its configured coding runtime. Open a workspace file to edit it, or submit a coding task.</p>
@@ -1548,10 +1548,10 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
         <span className="rounded-full border border-line px-2 py-1 text-xs">{companionStatus.badge}</span>
       </section>
 
-      <nav className="intelligence-group" aria-label="Build sections">
+      <nav className="intelligence-group mind-enter-rise mind-stagger-1" aria-label="Build sections">
         <h3>Sections</h3>
         {props.onSelectProject && <label className="mb-2 flex min-h-11 flex-wrap items-center gap-2 text-sm">Work project
-          <select aria-label="Work project" className="min-h-11 max-w-full rounded-panel border border-line bg-transparent px-2" value={projectId ?? ""} disabled={!draftHydrated || loading || fileBusy || props.recording}
+          <select aria-label="Work project" className="min-h-11 max-w-full rounded-panel border border-line bg-transparent pl-3 pr-8" value={projectId ?? ""} disabled={!draftHydrated || loading || fileBusy || props.recording}
             onChange={event => props.onSelectProject?.(event.target.value || null)}>
             <option value="">General Work</option>
             {props.workProjects?.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}

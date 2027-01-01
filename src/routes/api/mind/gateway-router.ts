@@ -30,7 +30,6 @@ export const Route = createFileRoute("/api/mind/gateway-router")({
           acc[cat] = gatewayCandidates(cat).map(c => ({
             provider: c.provider,
             model: c.model,
-            keyEnv: c.keyEnv,
             configured: c.keyEnv ? !!process.env[c.keyEnv] : true
           }));
           return acc;
@@ -89,7 +88,8 @@ export const Route = createFileRoute("/api/mind/gateway-router")({
           const { record, text: resultText } = await routeGatewayRequest({
             text,
             images,
-            forced: category
+            forced: category,
+            signal: request.signal
           });
 
           if (!record.ok) {
