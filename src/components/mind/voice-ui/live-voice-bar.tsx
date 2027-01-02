@@ -6,9 +6,11 @@
  * Pure chrome — no audio/stream/session logic.
  */
 
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
+import { GripVertical } from "lucide-react";
 import type { LiveSpeakState } from "./live-speak-control";
 import { finishMenu, pinShelf } from "@/components/mind/menu-material";
+import { useMovableFloating } from "@/components/mind/use-movable-floating";
 
 export type { LiveSpeakState };
 
@@ -54,23 +56,40 @@ const PLUS_ITEMS = [
 ];
 
 export function LiveVoiceBar(props: LiveVoiceBarProps) {
+  const barRef = useRef<HTMLDivElement>(null);
+  const movable = useMovableFloating(barRef, { id: "live-voice-bar" });
   const state = props.state;
   const level = clampLevel(props.level);
-  const style = { ["--live-level" as string]: String(level) };
+  const style = {
+    ["--live-level" as string]: String(level),
+    ...(movable.moved ? movable.positionStyle : {}),
+  };
   const muted = state === "muted";
   const status = STATUS[state];
 
   return (
     <div
-      className={`live-voice-bar live-voice-control ${props.className ?? ""}`.trim()}
+      ref={barRef}
+      className={`live-voice-bar live-voice-control mind-movable-widget${movable.dragging ? " is-dragging" : ""} ${props.className ?? ""}`.trim()}
       data-live-voice={state}
       data-state={state}
+      data-moved={movable.moved ? "true" : "false"}
       data-testid="live-voice-bar"
       role="region"
       aria-label={`Live voice bar — ${status}`}
       style={style}
     >
       <div className="live-voice-bar__glass" aria-hidden="true" />
+      <button
+        type="button"
+        data-drag-handle
+        className="mind-drag-handle-btn mind-live-voice-drag"
+        aria-label="Move live voice bar (drag, arrows, or double-click to reset)"
+        title="Drag to move · Double-click to reset"
+        {...movable.dragHandlers}
+      >
+        <GripVertical size={14} aria-hidden="true" />
+      </button>
 
       <div
         className="live-voice-bar__controls live-call-grid"

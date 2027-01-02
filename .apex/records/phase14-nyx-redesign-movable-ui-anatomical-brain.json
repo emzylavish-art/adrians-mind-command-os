@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "task": "phase14-nyx-redesign-movable-ui-anatomical-brain",
+  "objective": "Visually elevate Nyx · Module Router and Nyx · Phone toggle, make every floating widget/pet/Speak/Listen control freely movable with persistent coordinates, and upgrade EmptyStateBrain3D to an anatomically sculpted crystal-glass and radiant gold synaptic human brain.",
+  "constraints": "Preserve Zero-Deletion Law, Evolved-Route Protection, untouched command-app.tsx (191/61/93/213) and chat-pane.tsx (28), Obsidian & Daylight polarity, reduced-motion safety, and strict $0 free-first routing.",
+  "sourceOfTruth": "src/lib/mind/movable-floating.ts, src/components/mind/use-movable-floating.ts, src/components/mind/silent-edge-router.tsx, src/components/mind/chat-bits.tsx, src/components/mind/speak-float.tsx, src/components/mind/live-mic-auto-detect.tsx, src/components/mind/handy-dictation.tsx, src/components/mind/voice-ui/live-voice-bar.tsx, src/components/mind/guided-onboarding.tsx, src/components/mind/empty-state-brain-3d.tsx, and src/styles/mind-os-phase3-selective3d.css.",
+  "scope": "Universal pointer/touch/keyboard movable floating hook + tests; luxury Nyx · Module Router redesign (gold-violet glass deck, status pills, mono contract chip, emerald safety shield, 2x2 action grid, danger Emergency stop, drag grip, reset button, z-index 80); movable ChatBits pet (z-index 60), SpeakFloat, LiveMicAutoDetect, HandyDictation, LiveVoiceBar, GuidedOnboardingHost tip & tour card; anatomical dual-pass crystal-glass 3D human brain with domain-warped gyri/sulci, Sylvian/central fissures, twin folia-ribbed cerebellum, pons/medulla brainstem, corpus callosum, 30 golden axonal pathways, and clamped traveling action-potential pulses.",
+  "acceptanceCriteria": [
+    "All new movable-floating tests plus existing brain/router/onboarding tests pass.",
+    "CSS parse check, visual:css (0 errors), typecheck, Vite build, architecture ceilings, Blood 31/31 + self-check, and version contracts (22 checks) pass.",
+    "Playwright verifies real WebGL anatomical 3D brain in Obsidian & Daylight, zero page errors, zero mobile overflow, Nyx drag + reload persistence, and ChatBits pet drag.",
+    "command-app.tsx and chat-pane.tsx remain completely untouched."
+  ],
+  "implementation": {
+    "summary": "Added shared movable-floating utility/tests/hook, redesigned and mobilized Nyx · Module Router & Nyx · Phone pill, wired universal drag/reset/persistence onto ChatBits pet (raised to z-index 60), SpeakFloat, LiveMicAutoDetect, HandyDictation, LiveVoiceBar, and GuidedOnboardingHost, and rebuilt EmptyStateBrain3D with true human cerebral/cerebellar/brainstem anatomy, dual-pass Fresnel glass, Daylight slate-platinum calibration, and clamped traveling action-potential pulses.",
+    "files": [
+      "src/components/mind/chat-bits.tsx",
+      "src/components/mind/empty-state-brain-3d.tsx",
+      "src/components/mind/guided-onboarding.tsx",
+      "src/components/mind/handy-dictation.tsx",
+      "src/components/mind/live-mic-auto-detect.tsx",
+      "src/components/mind/silent-edge-router.tsx",
+      "src/components/mind/speak-float.tsx",
+      "src/components/mind/use-movable-floating.ts",
+      "src/components/mind/voice-ui/live-voice-bar.tsx",
+      "src/lib/mind/movable-floating.test.ts",
+      "src/lib/mind/movable-floating.ts",
+      "src/styles/mind-os-phase3-selective3d.css"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/movable-floating.test.ts src/components/mind/empty-state-brain-state.test.ts src/lib/mind/silent-edge-router.test.ts src/lib/mind/guided-onboarding.test.ts -> 7/7 PASS.",
+    "bash scripts/fast-gate.sh --build --blood -> CSS_PARSE_CHECK_PASS, visual:css 0 errors, TYPECHECK PASS, ARCH exact (191/61/93/213, 28), BUILD PASS (8.08s), BLOOD 31/31 + self-check ok.",
+    "node scripts/check-version-contracts.mjs -> PASS (22 checks).",
+    "phase14-audit.mjs -> PHASE14_AUDIT_PASS (0 pageErrors, 0 overflow, brainRenderer=webgl on Dark & Daylight, nyxMovedDist=316px, nyxMovedAfterReload=true, petMovedDist=233px, all 5 PNGs visually inspected)."
+  ],
+  "risks": "Direct git push from this VM remains blocked (HTTP 403); both incremental and cumulative Phase 13+14 bundles uploaded to Google Drive materials with round-trip SHA-256 verification. Physical mobile device audio/touch (HG-06..HG-10) remains REQUIRES_HARDWARE_DEVICE."
+}

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useRouterState } from "@tanstack/react-router";
-import { HelpCircle, Link2, RefreshCw, ShieldCheck, Smartphone, X } from "lucide-react";
+import { GripHorizontal, HelpCircle, Link2, RefreshCw, RotateCcw, ShieldAlert, ShieldCheck, Smartphone, X } from "lucide-react";
+import { useMovableFloating } from "@/components/mind/use-movable-floating";
 import {
   INITIAL_GATEWAY_PROBE,
   INITIAL_PHONE_PAIRING,
@@ -36,6 +37,17 @@ export function SilentEdgeRouter() {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelId = useId();
   const visible = shouldRenderSilentRouter(pathname);
+  const movable = useMovableFloating(rootRef, {
+    id: "nyx-router",
+    allowInteractiveOrigin: true,
+  });
+
+  useEffect(() => {
+    if (movable.moved) {
+      const id = requestAnimationFrame(() => movable.reclamp());
+      return () => cancelAnimationFrame(id);
+    }
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -205,8 +217,31 @@ export function SilentEdgeRouter() {
     }
   };
 
+  const gatewayBadgeText = probing
+    ? "Checking"
+    : gateway.status === "ready"
+      ? "Online"
+      : gateway.status === "degraded"
+        ? "Degraded"
+        : "Standby";
+
+  const gatewayBadgeTone =
+    gateway.status === "ready"
+      ? "ready"
+      : gateway.status === "degraded"
+        ? "warn"
+        : "muted";
+
+  const pairingPaired = pairing.state === "manifest-ready" && /paired/i.test(deviceStatus ?? pairing.label) && !/unpaired/i.test(deviceStatus ?? pairing.label);
+
   return (
-    <div ref={rootRef} className="mind-silent-router" data-testid="silent-edge-router">
+    <div
+      ref={rootRef}
+      className={`mind-silent-router mind-movable-widget${movable.dragging ? " is-dragging" : ""}${open ? " is-open" : ""}`}
+      data-testid="silent-edge-router"
+      data-moved={movable.moved ? "true" : "false"}
+      style={movable.moved ? movable.positionStyle : undefined}
+    >
       {open ? (
         <div
           id={panelId}
@@ -215,23 +250,53 @@ export function SilentEdgeRouter() {
           aria-label="Nyx router and Phone Control App"
           className="mind-silent-router__panel"
         >
-          <div className="mind-silent-router__header">
-            <span className="mind-silent-router__title">Nyx · Module Router</span>
-            <button
-              type="button"
-              className="mind-silent-router__close"
-              aria-label="Close router panel"
-              onClick={() => {
-                setOpen(false);
-                triggerRef.current?.focus();
-              }}
-            >
-              <X size={14} aria-hidden="true" />
-            </button>
+          <div
+            className="mind-silent-router__header mind-drag-bar"
+            data-drag-handle
+            title="Drag anywhere to move · Double-click to reset"
+            {...movable.dragHandlers}
+          >
+            <span className="mind-silent-router__brand">
+              <span className="mind-silent-router__crest" aria-hidden="true">
+                <span className={dotClass} />
+              </span>
+              <span className="mind-silent-router__title-group">
+                <span className="mind-silent-router__title">Nyx · Module Router</span>
+                <span className="mind-silent-router__subtitle">Drag to move</span>
+              </span>
+            </span>
+            <span className="mind-silent-router__header-actions">
+              <GripHorizontal size={14} aria-hidden="true" className="mind-drag-grip" />
+              {movable.moved ? (
+                <button
+                  type="button"
+                  className="mind-silent-router__icon-btn"
+                  aria-label="Reset Nyx panel position"
+                  title="Reset position"
+                  onClick={movable.resetPosition}
+                >
+                  <RotateCcw size={13} aria-hidden="true" />
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="mind-silent-router__close"
+                aria-label="Close router panel"
+                onClick={() => {
+                  setOpen(false);
+                  triggerRef.current?.focus();
+                }}
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            </span>
           </div>
 
-          <div className="mind-silent-router__section">
-            <p className="mind-silent-router__label">Active Free Route</p>
+          <div className="mind-silent-router__card">
+            <div className="mind-silent-router__card-head">
+              <p className="mind-silent-router__label">Active Free Route</p>
+              <span className={`mind-nyx-badge mind-nyx-badge--${gatewayBadgeTone}`}>{gatewayBadgeText}</span>
+            </div>
             <p className="mind-silent-router__value" data-testid="silent-router-status">
               {probing ? "Checking…" : gateway.activeRouteLabel}
             </p>
@@ -240,21 +305,28 @@ export function SilentEdgeRouter() {
             ) : (
               <p className="mind-silent-router__hint">Free-first policy · zero paid fallback.</p>
             )}
-            <p className="mind-silent-router__hint" data-testid="silent-router-contract">
-              {SILENT_ROUTER_CONTRACT_LABEL}
-            </p>
+            <div className="mind-silent-router__meta-row">
+              <span className="mind-nyx-mono-chip" data-testid="silent-router-contract">
+                {SILENT_ROUTER_CONTRACT_LABEL}
+              </span>
+            </div>
             {updateNotice ? (
-              <p className="mind-silent-router__hint" role="status" data-testid="silent-router-update-notice">
+              <p className="mind-silent-router__notice" role="status" data-testid="silent-router-update-notice">
                 {updateNotice}
               </p>
             ) : null}
           </div>
 
-          <div className="mind-silent-router__section">
-            <p className="mind-silent-router__label">
-              <Smartphone size={12} aria-hidden="true" className="inline-block mr-1 align-[-1px]" />
-              Phone Control App
-            </p>
+          <div className="mind-silent-router__card">
+            <div className="mind-silent-router__card-head">
+              <p className="mind-silent-router__label">
+                <Smartphone size={12} aria-hidden="true" className="inline-block mr-1 align-[-1px]" />
+                Phone Control App
+              </p>
+              <span className={`mind-nyx-badge mind-nyx-badge--${pairingPaired ? "ready" : "muted"}`}>
+                {pairingPaired ? "Paired" : "Unpaired"}
+              </span>
+            </div>
             <p className="mind-silent-router__value">{pairing.label}</p>
             {deviceStatus ? (
               <p className="mind-silent-router__hint" data-testid="silent-router-device-status">
@@ -262,52 +334,55 @@ export function SilentEdgeRouter() {
               </p>
             ) : null}
             <p className="mind-silent-router__hint">{pairing.platformHint}</p>
-            <p className="mind-silent-router__hint">
-              <ShieldCheck size={12} aria-hidden="true" className="inline-block mr-1 align-[-1px]" />
-              3 safety tiers + local emergency stop. Mind OS never taps your phone directly.
+            <p className="mind-silent-router__safety">
+              <ShieldCheck size={13} aria-hidden="true" />
+              <span>3 safety tiers + local stop. Mind OS never taps your phone directly.</span>
             </p>
             {stopNotice ? (
-              <p className="mind-silent-router__hint" role="status" data-testid="silent-router-stop-notice">
+              <p className="mind-silent-router__notice" role="status" data-testid="silent-router-stop-notice">
                 {stopNotice}
               </p>
             ) : null}
-            <div className="mind-silent-router__actions">
-              <button
-                type="button"
-                className="mind-silent-router__action"
-                disabled={checkingPairing}
-                onClick={() => void checkPairing()}
-              >
-                <RefreshCw size={12} aria-hidden="true" />
-                {checkingPairing ? "Checking…" : "Check pairing manifest"}
-              </button>
-              <button
-                type="button"
-                className="mind-silent-router__action"
-                data-testid="silent-router-check-updates"
-                disabled={checkingUpdates}
-                onClick={() => void checkUpdates()}
-              >
-                {checkingUpdates ? "Checking updates…" : "Check updates"}
-              </button>
-              <button
-                type="button"
-                className="mind-silent-router__action"
-                data-testid="silent-router-emergency-stop"
-                disabled={stopping}
-                onClick={() => void sendEmergencyStop()}
-              >
-                {stopping ? "Stopping…" : "Emergency stop"}
-              </button>
-              <a
-                href="/?section=connected"
-                className="mind-silent-router__action"
-                onClick={() => setOpen(false)}
-              >
-                <Link2 size={12} aria-hidden="true" />
-                Connections
-              </a>
-            </div>
+          </div>
+
+          <div className="mind-silent-router__actions">
+            <button
+              type="button"
+              className="mind-silent-router__action"
+              disabled={checkingPairing}
+              onClick={() => void checkPairing()}
+            >
+              <RefreshCw size={13} aria-hidden="true" />
+              <span>{checkingPairing ? "Checking…" : "Pairing check"}</span>
+            </button>
+            <button
+              type="button"
+              className="mind-silent-router__action"
+              data-testid="silent-router-check-updates"
+              disabled={checkingUpdates}
+              onClick={() => void checkUpdates()}
+            >
+              <RefreshCw size={13} aria-hidden="true" />
+              <span>{checkingUpdates ? "Checking…" : "Check updates"}</span>
+            </button>
+            <button
+              type="button"
+              className="mind-silent-router__action mind-silent-router__action--danger"
+              data-testid="silent-router-emergency-stop"
+              disabled={stopping}
+              onClick={() => void sendEmergencyStop()}
+            >
+              <ShieldAlert size={13} aria-hidden="true" />
+              <span>{stopping ? "Stopping…" : "Emergency stop"}</span>
+            </button>
+            <a
+              href="/?section=connected"
+              className="mind-silent-router__action"
+              onClick={() => setOpen(false)}
+            >
+              <Link2 size={13} aria-hidden="true" />
+              <span>Connections</span>
+            </a>
           </div>
 
           <div className="mind-silent-router__footer">
@@ -318,7 +393,7 @@ export function SilentEdgeRouter() {
               onClick={openGuide}
             >
               <HelpCircle size={13} aria-hidden="true" />
-              How does this part work?
+              <span>How does this part work?</span>
             </button>
           </div>
         </div>
@@ -330,12 +405,18 @@ export function SilentEdgeRouter() {
         className="mind-silent-router__pill"
         aria-expanded={open}
         aria-controls={panelId}
-        aria-label="Open quiet Nyx router and Phone Control App panel"
+        aria-label="Open quiet Nyx router and Phone Control App panel (drag to move)"
+        title="Tap to open Nyx · Drag to move · Double-click to reset"
         data-testid="silent-edge-router-trigger"
-        onClick={() => setOpen((prev) => !prev)}
+        {...movable.dragHandlers}
+        onClick={() => {
+          if (movable.consumeDraggedClick()) return;
+          setOpen((prev) => !prev);
+        }}
       >
         <span className={dotClass} aria-hidden="true" />
-        <span>Nyx · Phone</span>
+        <span className="mind-silent-router__pill-label">Nyx · Phone</span>
+        <GripHorizontal size={12} aria-hidden="true" className="mind-silent-router__pill-grip" />
       </button>
       <ComposerTriggerMenu />
       <LiveMicAutoDetect />

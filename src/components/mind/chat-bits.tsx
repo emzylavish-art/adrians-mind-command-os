@@ -1,7 +1,9 @@
 import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
+import { GripVertical } from "lucide-react";
 import { BITS_KEY, bitImage, bitName, defaultBits, gallery, readBits, type BitPreferences } from "@/lib/mind/chat-bits";
 import { useAccountPreferences } from "./account-preferences-context";
+import { useMovableFloating } from "./use-movable-floating";
 
 type NativeBits = { configure: (bits: { image: string; visible: boolean; corner: string; name: string }) => Promise<boolean>; onActivate: (listener: () => void) => () => void };
 declare global { interface Window { adrianBits?: NativeBits } }
@@ -20,6 +22,11 @@ export function ChatBits({ panel, chats, onActivate, generate, blockGeneration }
   const [bits, setBits] = useState<BitPreferences>(defaultBits), [loaded,setLoaded] = useState(false);
   const [status,setStatus]=useState(""), [prompt,setPrompt]=useState(""), [working,setWorking]=useState(false);
   const file = useRef<HTMLInputElement>(null);
+  const petRef = useRef<HTMLButtonElement>(null);
+  const petMovable = useMovableFloating(petRef, {
+    id: "chat-bits-pet",
+    allowInteractiveOrigin: true,
+  });
   const latest = useRef(bits); latest.current=bits;
   const owner = useRef(storage); owner.current=storage;
   const activate = useRef<()=>void>(()=>{}); activate.current=()=>onActivate(bits.chat);
@@ -52,7 +59,21 @@ export function ChatBits({ panel, chats, onActivate, generate, blockGeneration }
     finally {if(owner.current===scope)setWorking(false);}
   }
   return <>
-    {bits.visible && !panel && <button className="fixed bottom-20 z-30 rounded-full border border-line bg-surface p-1 shadow-panel" style={{[bits.corner]:16}} type="button" onClick={()=>activate.current()} aria-label={`Open Adrian Chat with ${bitName(bits)}`}><img src={bitImage(bits)} alt="" width={48} height={48}/></button>}
+    {bits.visible && !panel && <button
+      ref={petRef}
+      data-testid="chat-bits-pet"
+      data-moved={petMovable.moved ? "true" : "false"}
+      className={`mind-chat-bit-pet mind-movable-widget fixed bottom-20 z-30 rounded-full border border-line bg-surface p-1 shadow-panel${petMovable.dragging ? " is-dragging" : ""}`}
+      style={petMovable.moved ? petMovable.positionStyle : { [bits.corner]: 16 }}
+      type="button"
+      title={`Tap to open Chat · Drag to move ${bitName(bits)} · Double-click to reset`}
+      aria-label={`Open Adrian Chat with ${bitName(bits)} (drag to move)`}
+      {...petMovable.dragHandlers}
+      onClick={() => { if (!petMovable.consumeDraggedClick()) activate.current(); }}
+    >
+      <img src={bitImage(bits)} alt="" width={48} height={48} draggable={false} />
+      <span className="mind-chat-bit-pet__grip" aria-hidden="true"><GripVertical size={11} /></span>
+    </button>}
     {panel && createPortal(<section className="settings-card rounded-panel p-4 space-y-4 text-sm"><h3>Chat Bits</h3>
       <div className="flex items-center gap-3"><img width={76} height={76} src={bitImage(bits)} alt="Selected companion"/><div><strong>{bitName(bits)}</strong><p className="text-muted">Tap your companion to open Chat.</p></div></div>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{[...gallery,...(bits.image?[{id:"custom",name:bits.name,description:"Your own companion."}]:[])].map((pet)=><button type="button" key={pet.id} className={control+" flex items-center gap-2 text-left py-2"} aria-pressed={bits.selected===pet.id} onClick={()=>save({...bits,selected:pet.id})}><img width={40} height={40} src={pet.id==="custom"?bits.image:`/chat-bits/${pet.id}.png`} alt=""/><span>{pet.name}{bits.selected===pet.id&&" ✓"}</span></button>)}</div>

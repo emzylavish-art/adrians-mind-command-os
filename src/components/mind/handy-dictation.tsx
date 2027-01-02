@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Mic } from "lucide-react";
+import { GripVertical, Mic } from "lucide-react";
+import { useMovableFloating } from "@/components/mind/use-movable-floating";
 import { ActionOverlay } from "@/components/mind/conversation-menu";
 import {
   HANDY_SOURCE,
@@ -213,13 +214,27 @@ export function HandyDictation({ freeOnly = false, ownerId }: { freeOnly?: boole
     });
   }
 
+  const handyRef = useRef<HTMLDivElement>(null);
+  const handyMovable = useMovableFloating(handyRef, { id: "handy-dictation" });
+  const movedRef = useRef(false);
+  movedRef.current = handyMovable.moved;
+
   function pinRow(node: HTMLDivElement | null) {
+    handyRef.current = node;
     if (!node) return;
     node.style.setProperty("position", "fixed", "important");
-    node.style.setProperty("z-index", "4", "important");
-    node.style.setProperty("left", "50%", "important");
-    node.style.setProperty("bottom", "5.5rem", "important");
-    node.style.setProperty("transform", "translateX(-50%)", "important");
+    node.style.setProperty("z-index", "30", "important");
+    if (!movedRef.current) {
+      node.style.setProperty("left", "50%", "important");
+      node.style.setProperty("top", "auto", "important");
+      node.style.setProperty("right", "auto", "important");
+      node.style.setProperty("bottom", "5.5rem", "important");
+      node.style.setProperty("transform", "translateX(-50%)", "important");
+    } else {
+      node.style.removeProperty("bottom");
+      node.style.removeProperty("right");
+      node.style.setProperty("transform", "none", "important");
+    }
     node.style.setProperty("width", "auto", "important");
     node.style.setProperty("max-width", "min(22rem, calc(100% - 1.5rem))", "important");
     node.style.setProperty("background", light ? "#f7f7f8" : "#07080c", "important");
@@ -237,9 +252,20 @@ export function HandyDictation({ freeOnly = false, ownerId }: { freeOnly?: boole
   return (
     <div
       ref={pinRow}
-      className="flex w-auto flex-wrap items-center gap-2 rounded-3xl border border-line px-3 py-2 shadow-lg"
-      style={{ position: "fixed", zIndex: 30, left: "50%", bottom: "5.5rem", transform: "translateX(-50%)", width: "auto", maxWidth: "min(22rem, calc(100% - 1.5rem))", background: light ? "#f7f7f8" : "#07080c", color: light ? "#000" : "#fafafa" }}
+      className={`mind-movable-widget flex w-auto flex-wrap items-center gap-2 rounded-3xl border border-line px-3 py-2 shadow-lg${handyMovable.dragging ? " is-dragging" : ""}`}
+      style={{
+        position: "fixed",
+        zIndex: 30,
+        ...(handyMovable.moved
+          ? handyMovable.positionStyle
+          : { left: "50%", bottom: "5.5rem", transform: "translateX(-50%)" }),
+        width: "auto",
+        maxWidth: "min(22rem, calc(100% - 1.5rem))",
+        background: light ? "#f7f7f8" : "#07080c",
+        color: light ? "#000" : "#fafafa",
+      }}
       data-testid="handy-dictation"
+      data-moved={handyMovable.moved ? "true" : "false"}
       data-phase={phase}
       data-field={label}
       data-source={HANDY_SOURCE}
@@ -251,7 +277,7 @@ export function HandyDictation({ freeOnly = false, ownerId }: { freeOnly?: boole
       data-google="false"
       data-speak="separate"
       onPointerDown={(event) => {
-        if ((event.target as HTMLElement).closest("button, select, label")) return;
+        if ((event.target as HTMLElement).closest("button, select, label, [data-drag-handle]")) return;
         const timer = window.setTimeout(() => setActionsOpen(true), 550);
         event.currentTarget.dataset.hold = String(timer);
       }}
@@ -259,6 +285,16 @@ export function HandyDictation({ freeOnly = false, ownerId }: { freeOnly?: boole
       onPointerLeave={(event) => window.clearTimeout(Number(event.currentTarget.dataset.hold))}
       onPointerCancel={(event) => window.clearTimeout(Number(event.currentTarget.dataset.hold))}
     >
+      <button
+        type="button"
+        data-drag-handle
+        className="mind-drag-handle-btn"
+        aria-label="Move dictation bar (drag, arrows, or double-click to reset)"
+        title="Drag to move · Double-click to reset"
+        {...handyMovable.dragHandlers}
+      >
+        <GripVertical size={14} aria-hidden="true" />
+      </button>
       {phase !== "speak" && fieldAvailable && !hasInlineMic ? (
         <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-3 text-sm" data-testid="handy-mic-start" aria-label={`Dictate into ${label || "the focused field"}`} title="Dictate into this field. Nothing is sent automatically." onClick={() => { void start(); }}>
           <Mic className="size-4" /> Mic

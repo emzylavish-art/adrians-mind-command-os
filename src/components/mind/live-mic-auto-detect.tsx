@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Mic, MicOff, Pause, Play, Square } from "lucide-react";
+import { GripVertical, Mic, MicOff, Pause, Play, Square } from "lucide-react";
 import { getBearerToken } from "@/lib/auth/client";
+import { useMovableFloating } from "@/components/mind/use-movable-floating";
 import {
   blobToBase64,
   createDictationRecorder,
@@ -121,6 +122,8 @@ export function LiveMicAutoDetect() {
   const backendRef = useRef<"speech" | "recorder" | null>(null);
   const committedTextRef = useRef("");
   const latestPreviewRef = useRef("");
+  const micBarRef = useRef<HTMLDivElement>(null);
+  const micMovable = useMovableFloating(micBarRef, { id: "live-mic-bar" });
 
   useEffect(() => {
     modeRef.current = mode;
@@ -527,12 +530,25 @@ export function LiveMicAutoDetect() {
 
   const bar = (
     <div
-      className={`mind-live-mic-bar${isError ? " is-error" : ""}`}
+      ref={micBarRef}
+      className={`mind-live-mic-bar mind-movable-widget${isError ? " is-error" : ""}${micMovable.dragging ? " is-dragging" : ""}`}
       data-testid="live-mic-auto-bar"
       data-mode={mode}
+      data-moved={micMovable.moved ? "true" : "false"}
+      style={micMovable.moved ? micMovable.positionStyle : undefined}
       role="status"
       aria-live="polite"
     >
+      <button
+        type="button"
+        data-drag-handle
+        className="mind-drag-handle-btn"
+        aria-label="Move microphone bar (drag, arrows, or double-click to reset)"
+        title="Drag to move · Double-click to reset"
+        {...micMovable.dragHandlers}
+      >
+        <GripVertical size={14} aria-hidden="true" />
+      </button>
       <span className="mind-live-mic-bar__icon" aria-hidden="true">
         {isError ? <MicOff size={15} /> : <Mic size={15} />}
       </span>

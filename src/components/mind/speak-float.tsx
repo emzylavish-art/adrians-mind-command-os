@@ -1,35 +1,26 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useMovableFloating } from "./use-movable-floating";
 
 type PictureWindow = Window & { documentPictureInPicture?: { requestWindow(options: { width: number; height: number }): Promise<Window> } };
-type Position = { left: number; top: number };
 
 export function SpeakFloat(props: { status: string; reply: string; onRestore: () => void; controls: ReactNode }) {
-  const [position, setPosition] = useState<Position | null>(null);
   const [popout, setPopout] = useState<Window | null>(null);
   const [error, setError] = useState("");
   const popoutRef = useRef<Window | null>(null);
   const mounted = useRef(true);
   const root = useRef<HTMLElement>(null);
-  const drag = useRef<{ startX: number; startY: number } | null>(null);
   const host = window as PictureWindow;
-
-  function move(left: number, top: number) {
-    const panel = root.current;
-    if (!panel) return;
-    setPosition({ left: Math.max(0, Math.min(left, window.innerWidth - panel.offsetWidth)), top: Math.max(0, Math.min(top, window.innerHeight - panel.offsetHeight)) });
-  }
+  const movable = useMovableFloating(root, {
+    id: "speak-float",
+    disabled: Boolean(popout),
+    allowInteractiveOrigin: true,
+  });
 
   useEffect(() => {
     mounted.current = true;
-    const clamp = () => {
-      const rect = root.current?.getBoundingClientRect();
-      if (rect && drag.current === null) move(rect.left, rect.top);
-    };
-    window.addEventListener("resize", clamp);
     return () => {
       mounted.current = false;
-      window.removeEventListener("resize", clamp);
       popoutRef.current?.close();
       delete document.documentElement.dataset.speakPopout;
     };
@@ -65,27 +56,28 @@ export function SpeakFloat(props: { status: string; reply: string; onRestore: ()
     <div className="speak-float__buttons">{props.controls}<button type="button" onClick={props.onRestore}>Expand Speak</button></div>
   </>;
   if (popout) return createPortal(<section aria-label="Floating Speak"><header>Adrian Mind OS</header>{body}</section>, popout.document.body);
-  return <section ref={root} className="speak-float" aria-label="Floating Speak" style={position ? { ...position, right: "auto", bottom: "auto", transform: "none" } : undefined}>
-    <button type="button" className="speak-float__handle" aria-label="Move Speak" onPointerDown={event => {
-      const rect = root.current?.getBoundingClientRect();
-      if (!rect) return;
-      event.currentTarget.setPointerCapture(event.pointerId);
-      drag.current = { startX: event.clientX - rect.left, startY: event.clientY - rect.top };
-    }} onPointerMove={event => {
-      if (drag.current) move(event.clientX - drag.current.startX, event.clientY - drag.current.startY);
-    }} onLostPointerCapture={() => { drag.current = null; }} onKeyDown={event => {
-      const rect = root.current?.getBoundingClientRect();
-      const step = ({ ArrowLeft: [-16, 0], ArrowRight: [16, 0], ArrowUp: [0, -16], ArrowDown: [0, 16] })[event.key];
-      if (!rect || !step) return;
-      event.preventDefault();
-      move(rect.left + step[0], rect.top + step[1]);
-    }}>Speak <span aria-hidden="true">⠿</span></button>
+  return <section
+    ref={root}
+    className={`speak-float mind-movable-widget${movable.dragging ? " is-dragging" : ""}`}
+    data-moved={movable.moved ? "true" : "false"}
+    aria-label="Floating Speak"
+    style={movable.moved ? movable.positionStyle : undefined}
+  >
+    <button
+      type="button"
+      data-drag-handle
+      className="speak-float__handle"
+      aria-label="Move Speak (drag, arrows, or double-click to reset)"
+      title="Drag to move · Double-click to reset"
+      {...movable.dragHandlers}
+    >Speak <span aria-hidden="true">⠿</span></button>
     <span className="speak-float__status" role="status" title={props.status}>{props.status}</span>
     {props.reply && <span className="sr-only">{props.reply}</span>}
     <button type="button" className="speak-float__expand" onClick={props.onRestore}>Expand</button>
     <details className="speak-float__more">
       <summary aria-label="Speak controls" title="Speak controls">•••</summary>
       <div className="speak-float__menu">{props.controls}
+        {movable.moved && <button type="button" onClick={movable.resetPosition}>Reset position</button>}
         {host.documentPictureInPicture && <button type="button" onClick={() => void openPopout()}>Pop out</button>}
       </div>
     </details>

@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouterState } from "@tanstack/react-router";
-import { Compass, X } from "lucide-react";
+import { Compass, GripVertical, X } from "lucide-react";
+import { useMovableFloating } from "@/components/mind/use-movable-floating";
 import {
   dismissGuidedTour,
   GUIDED_NEON_UPDATE_EVENT,
@@ -34,6 +35,10 @@ export function GuidedOnboardingHost() {
   const [tipVisible, setTipVisible] = useState(false);
   const [manifest, setManifest] = useState<GuidedOnboardingManifest>(() => resolveGuidedManifest());
   const visible = shouldRenderSilentRouter(pathname);
+  const cardRef = useRef<HTMLElement>(null);
+  const tipRef = useRef<HTMLElement>(null);
+  const cardMovable = useMovableFloating(cardRef, { id: "guided-card" });
+  const tipMovable = useMovableFloating(tipRef, { id: "guided-tip" });
 
   const persist = (next: GuidedOnboardingState) => {
     setState(next);
@@ -116,15 +121,24 @@ export function GuidedOnboardingHost() {
   if (state.tourOpen) {
     return (
       <section
+        ref={cardRef}
         role="region"
         aria-live="polite"
         aria-label="Guided tour"
         data-testid="guided-onboarding-card"
         data-source={manifest.source}
-        className="mind-guided-card"
+        data-moved={cardMovable.moved ? "true" : "false"}
+        className={`mind-guided-card mind-movable-widget${cardMovable.dragging ? " is-dragging" : ""}`}
+        style={cardMovable.moved ? cardMovable.positionStyle : undefined}
       >
-        <div className="mind-guided-card__top">
+        <div
+          className="mind-guided-card__top mind-drag-bar"
+          data-drag-handle
+          title="Drag to move · Double-click to reset"
+          {...cardMovable.dragHandlers}
+        >
           <span className="mind-guided-card__meta">
+            <GripVertical size={13} aria-hidden="true" className="mind-drag-grip" />
             <Compass size={13} aria-hidden="true" />
             <span>{currentStep.area} · {safeIndex + 1} of {manifest.steps.length}</span>
           </span>
@@ -171,11 +185,25 @@ export function GuidedOnboardingHost() {
 
   return (
     <aside
+      ref={tipRef}
       role="status"
       aria-live="polite"
       data-testid="guided-onboarding-tip"
-      className="mind-guided-tip"
+      data-moved={tipMovable.moved ? "true" : "false"}
+      className={`mind-guided-tip mind-movable-widget${tipMovable.dragging ? " is-dragging" : ""}`}
+      style={tipMovable.moved ? tipMovable.positionStyle : undefined}
     >
+      <span
+        className="mind-drag-handle-btn"
+        data-drag-handle
+        role="button"
+        tabIndex={0}
+        aria-label="Move tip (drag, arrows, or double-click to reset)"
+        title="Drag to move · Double-click to reset"
+        {...tipMovable.dragHandlers}
+      >
+        <GripVertical size={13} aria-hidden="true" />
+      </span>
       <span className="mind-guided-tip__text">
         Tip: Hold Send (or press Alt+Enter) to queue your next message.
       </span>
