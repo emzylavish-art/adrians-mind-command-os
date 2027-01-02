@@ -4,6 +4,7 @@ import ts from "typescript";
 import { splitBlocks } from "../../lib/mind/blocks.ts";
 import { parseMarkdownBlocks } from "../../lib/mind/markdown-safe.ts";
 import * as copyCode from "../../lib/mind/copy-code-action.ts";
+import * as inlineConnectCards from "../../lib/mind/inline-connect-cards.ts";
 
 
 type Element = { type: unknown; props: Record<string, unknown>; key?: string };
@@ -41,6 +42,8 @@ export function renderer(sourceOverride?: string) {
     "@/components/mind/markdown-prose": { MarkdownProse: ({ text }: { text: string }) => { counts.markdown++; return jsx("prose", { children: JSON.stringify(parseMarkdownBlocks(text)) }); } },
     "@/components/mind/run-activity": {},
     "@/components/mind/media/inline-image": { InlineImage: (props: Record<string, unknown>) => jsx("image-actions", props) },
+    "@/components/mind/inline-connect-card": { InlineConnectCard: (props: Record<string, unknown>) => jsx("inline-connect-card", props) },
+    "@/lib/mind/inline-connect-cards": inlineConnectCards,
     "@/lib/mind/copy-code-action": copyCode,
   };
   const source = ts.transpileModule(sourceOverride ?? readFileSync(new URL("./message-body.tsx", import.meta.url), "utf8"), {

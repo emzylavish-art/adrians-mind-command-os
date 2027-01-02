@@ -62,7 +62,8 @@ test("C1/AA009: fresh context excludes history and copied bot knowledge; ordinar
 });
 
 test("explicit project-document permission is independent of personal memory and denied in temporary chats", () => {
-  const made = createChat(emptyWorkspace(), { memory: "off", temporary: false, projectId: "p", autonomy: "ask" });
+  const owner = { ...emptyWorkspace(), projects: [{ id: "p", name: "Fixture project", description: "", createdAt: "2026-01-01T00:00:00.000Z" }] };
+  const made = createChat(owner, { memory: "off", temporary: false, projectId: "p", autonomy: "ask" });
   const workspace = { ...made.ws, files: [{ id: "file", name: "plan.txt", text: "project plan", bytes: 12, projectId: "p", createdAt: "2026-01-01T00:00:00.000Z" }] };
   const permitted = { ...made.chat, contextPolicy: { projectDocuments: true } };
   assert.equal(workspaceForChat(workspace, permitted).files.length, 1);

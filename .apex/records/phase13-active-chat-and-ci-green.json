@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "task": "phase13-active-chat-and-ci-green",
+  "objective": "Fix all 5 active-chat (#chat-thread) UI defects reported in Adrien mobile screenshot and close all 7 GitHub Actions CI failures from run 53217191072 plus the hidden shard-2 provider-response holdback failure, without touching command-app.tsx or chat-pane.tsx.",
+  "constraints": "Do not modify command-app.tsx (191/61/93/213) or chat-pane.tsx (28). Preserve Zero-Deletion Law, Evolved-Route Protection, Nyx v0.13.9 64-char SSE secret-redaction holdback, strict $0 free-first routing, and zero secrets.",
+  "sourceOfTruth": "src/styles/mind-os-phase3-selective3d.css, src/lib/auth/client.ts, .github/workflows/phone-ios-cloud-build.yml, and the 7 CI test/fixture files.",
+  "scope": "Active chat route-bar flex-shrink overlap fix, compact Find in conversation trigger, single-row turn actions/browser-activity/follow-up chips, seamless borderless thread textarea inside unified glass composer card, deterministic toolbar order (More, Queue, Mic, Speak, Send rightmost), Daylight SVG/label contrast, crisp code-block borders, mobile Nyx dot relocation, non-overlapping onboarding tip dock, and 8 CI test/workflow fixes.",
+  "acceptanceCriteria": [
+    "All 7 previously failing CI test suites plus provider-response.test.ts pass locally.",
+    "CSS parse check, visual:css (0 errors), typecheck, Vite build, architecture ceilings, Blood 31/31 + self-check, and version contracts (22 checks) pass.",
+    "Populated active-chat Playwright audit passes 4/4 (Obsidian & Daylight at 390x844 and 1440x900) with zero overflow, zero route overlap, 0px textarea border, Send rightmost & clickable, and zero Nyx/tip overlap.",
+    "command-app.tsx and chat-pane.tsx remain completely untouched."
+  ],
+  "implementation": {
+    "summary": "Fixed active-chat UI in mind-os-phase3-selective3d.css (Obsidian & Daylight, desktop & mobile) and fixed 8 CI test/workflow defects (message-rendering relative resolver + import.meta.env guard in client.ts, message-rendering.fixture InlineConnectCard stub, speak-lifecycle localListening/toggleLocalMic stubs, migration-plan 0048-0050 entries, phone-ios-cloud-build actions/checkout immutable SHA pin, dispatch-policy active project fixture, usage-ledger withUserScope stub, provider-response SSE holdback delta length).",
+    "files": [
+      ".github/workflows/phone-ios-cloud-build.yml",
+      "scripts/adrian-audit-speak-lifecycle.test.mjs",
+      "scripts/migration-plan.test.mjs",
+      "src/components/mind/message-rendering.fixture.ts",
+      "src/components/mind/message-rendering.test.ts",
+      "src/lib/auth/client.ts",
+      "src/lib/mind/memory/dispatch-policy.test.ts",
+      "src/lib/mind/provider-response.test.ts",
+      "src/lib/mind/usage-ledger.test.ts",
+      "src/styles/mind-os-phase3-selective3d.css"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test (7 CI test suites) -> 100/100 PASS (0 fail, 0 skipped).",
+    "node scripts/run-tests-shard.mjs 2 4 -> 1281/1284 passed before fixing provider-response.test.ts (hidden by CI cancellation); provider-response.test.ts now passes in 72ms.",
+    "bash scripts/fast-gate.sh --build --blood -> CSS_PARSE_CHECK_PASS, visual:css 0 errors, TYPECHECK PASS, ARCH exact (191/61/93/213, 28), BUILD PASS (7.75s), BLOOD 31/31 + self-check ok.",
+    "node scripts/check-version-contracts.mjs -> PASS (22 checks).",
+    "phase13-chat-audit.mjs -> PHASE13_CHAT_AUDIT_PASS: 4 (Dark/Daylight, 390x844 & 1440x900; visually inspected all 4 PNGs)."
+  ],
+  "risks": "Direct git push from this VM remains blocked (HTTP 403); bundle + patch uploaded to Google Drive materials with round-trip SHA-256 verification. Physical mobile hardware audio/touch (HG-06..HG-10), Supabase 30-day GPT failure research access (remote MCP requires new conversation or Drive export), Notion auth, PR #352 closure, and migrating the remaining 65 raw getSql() callers before FORCE ROW LEVEL SECURITY remain outside this commit."
+}

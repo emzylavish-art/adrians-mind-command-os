@@ -17,6 +17,13 @@ const hooks = registerHooks({
       const target = [".ts", ".tsx", "/index.ts", ""].map((extension) => new URL(root.href + extension)).find((url) => existsSync(fileURLToPath(url)));
       if (target) return next(target.href, context);
     }
+    if ((specifier.startsWith("./") || specifier.startsWith("../")) && context.parentURL?.startsWith(base.href + "src/")) {
+      const root = new URL(specifier, context.parentURL);
+      if (!/\.(?:[cm]?js|[cm]?ts|tsx|json)$/i.test(root.pathname)) {
+        const target = [".ts", ".tsx", "/index.ts", ""].map((extension) => new URL(root.href + extension)).find((url) => existsSync(fileURLToPath(url)));
+        if (target) return next(target.href, context);
+      }
+    }
     return next(specifier, context);
   },
   load(url, context, next) {

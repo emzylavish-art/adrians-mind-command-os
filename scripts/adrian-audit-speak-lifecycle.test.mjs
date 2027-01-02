@@ -612,7 +612,7 @@ test("unconfirmed interruption blocks new Speak dispatches and mic unmute but pe
   const context = { line: "question", props: { onAsk: () => { actions++; }, signedIn: true, halted: false, freeOnly: false, live: false, selectedBusy: false, recording: false, onMicMute: () => { actions++; } }, asking: false, connecting: false, recordingPending: false, speechCutRef: { current: true }, setNotice: () => {} };
   await callback(stageSource, "ask", context)(); await callback(stageSource, "startLive", context)(); await callback(stageSource, "startRecording", context)(); assert.equal(actions, 0);
   const variable = find(stageSource, node => ts.isVariableDeclaration(node) && node.name.getText(stageSource) === "micProps");
-  const micProps = bind(variable.initializer, stageSource, { ...context, activation: "default" });
+  const micProps = bind(variable.initializer, stageSource, { ...context, activation: "default", localListening: false, toggleLocalMic: () => {} });
   micProps.onMute(false); assert.equal(actions, 0); micProps.onMute(true); assert.equal(actions, 1);
 });
 

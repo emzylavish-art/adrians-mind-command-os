@@ -37,7 +37,7 @@ export const authClient = createAuthClient({
  * are actually ready after checking mode-specific credentials, durable storage,
  * and the live auth schema; this flag alone never proves sign-in is configured.
  */
-export const authEnabled = import.meta.env.VITE_AUTH_ENABLED !== "false";
+export const authEnabled = (typeof import.meta.env === "object" && import.meta.env ? import.meta.env.VITE_AUTH_ENABLED : undefined) !== "false";
 
 /** The upstream providers to render sign-in buttons for. */
 export { GROK_PROVIDERS };

@@ -160,7 +160,7 @@ test("C5 actual usage HTTP handler requires exact owner confirmation and blocks 
   let deletes = 0, reads = 0;
   runInNewContext(executable, {
     exports: exported, Response, URL, Number, Date, decideRequestIsolation, readBearerToken, sessionErrorStatus, SessionResolutionError, readJsonObjectBody, usageRetentionCutoff,
-    requireUserId: async () => "owner-A", getSql: async () => ({}),
+    requireUserId: async () => "owner-A", getSql: async () => ({}), withUserScope: async (_owner: string, fn: (tx: unknown) => unknown) => fn({}),
     previewUsageRetention: async () => ({ matching: 3 }),
     readUsageLedger: async () => { reads++; return { entries: [] }; },
     deleteUsageBefore: async (_sql: unknown, owner: string, before: string, confirmation: string) => { assert.equal(owner, "owner-A"); assert.equal(before, "2026-02-01"); assert.equal(confirmation, "DELETE_USAGE_BEFORE:2026-02-01T00:00:00.000Z"); deletes++; return { deleted: 3, remaining: 0 }; },
