@@ -206,7 +206,7 @@ test("C5 actual orchestration records two helpers and one primary without losing
     runInNewContext(code, {
       exports: exported, Response, Error, Date, crypto, DEV_USER_ID: "dev-user",
       nativeReadRequest: () => null, savedReadIntent: () => null,
-      require: (specifier: string) => { if (specifier === "./github-turn.ts") return githubTurn; assert.equal(specifier, "./halt.server.ts"); return { readHaltState: async () => "off", haltIsOn: async () => false }; },
+      require: (specifier: string) => { if (specifier === "./github-turn.ts") return githubTurn; if (specifier === "./tool-awareness.server.ts") return { buildOwnerToolAwarenessContext: async () => "" }; assert.equal(specifier, "./halt.server.ts"); return { readHaltState: async () => "off", haltIsOn: async () => false }; },
       consumeSharedMindRateLimit: async () => true, randomUUID: () => operationId,
       process: { env: {} }, ADRIAN_MIND_IDENTITY: "fixture coordinator",
       resolveTurnInstructions: async () => [], instructionContext: () => "", recordLoadedInstructions: async () => {},

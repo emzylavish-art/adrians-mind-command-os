@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "task": "ci-repair-nav-usage-dispatch-20270102",
+  "objective": "Repair two pre-existing CI failures surfaced on main @08cf64a after the Phases 13+14 deployment: the navigation-drawer send-button regex and the usage-dispatch C5 orchestration fixture 503.",
+  "constraints": "Test-only changes. Do not modify command-app.tsx (191/61/93/213) or chat-pane.tsx (28). Preserve production behavior exactly; no secrets; keep FORCE ROW LEVEL SECURITY OFF.",
+  "sourceOfTruth": "scripts/navigation-drawer.test.mjs, src/lib/mind/usage-dispatch.test.ts, src/components/mind/chat-pane.tsx (ComposerHoldToQueueButton), src/lib/mind/turn.server.ts (dispatchMindTurn).",
+  "scope": "Make the navigation-drawer assertion tolerate send-button attributes split across lines, and stub ./tool-awareness.server.ts in the C5 vm fixture sandbox so the phase10 dynamic import resolves to an empty tool-awareness context instead of throwing into the 503 guard.",
+  "acceptanceCriteria": [
+    "scripts/navigation-drawer.test.mjs passes (9/9).",
+    "src/lib/mind/usage-dispatch.test.ts passes (4/4) with no production-code changes.",
+    "npm run typecheck passes and the APEX guard passes against base 08cf64a.",
+    "GitHub Actions production verification on main completes with repo-gates, script-tests, and unit-tests (0) green."
+  ],
+  "implementation": {
+    "summary": "navigation-drawer.test.mjs: replaced single-line regex with a whitespace-tolerant one ([\\s\\S]*? between type={busy...} and onClick={busy ? onStop...}) because ComposerHoldToQueueButton attributes now span multiple lines in chat-pane.tsx. usage-dispatch.test.ts: added ./tool-awareness.server.ts branch to the C5 fixture require() returning { buildOwnerToolAwarenessContext: async () => \"\" }, matching the fixture's existing isolation pattern for ./github-turn.ts and ./halt.server.ts. Both failures pre-date Phases 13+14 (files untouched by 6237a19..08cf64a; the dynamic import landed in phase10 commit 08287c7e).",
+    "files": [
+      "scripts/navigation-drawer.test.mjs",
+      "src/lib/mind/usage-dispatch.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/usage-dispatch.test.ts scripts/navigation-drawer.test.mjs -> 13/13 PASS (local, 2027-01-02).",
+    "npm run typecheck -> PASS.",
+    "node scripts/apex-guard.mjs --base 08cf64ac382758aa44e300827a6cfab9637b79a2 -> PASS (exit 0).",
+    "C5 503 root cause confirmed by instrumenting the fixture: response body was 'Owner-reviewed skill assignments could not be verified' (turn.server.ts line 603 guard) because the sandbox require() assert rejected ./tool-awareness.server.ts."
+  ],
+  "risks": "Test-only change; production bundle unaffected except for a new deployment of identical app code. Remaining pending items are unchanged: owner authenticated visual check (Dark/Daylight, 390x844 and 1440x900), Supabase direct checks, HG-06..HG-10 hardware, Nyx Blood 0.0.28 standalone rebuild, and 22/22 version contracts requiring the Antigravity sibling Blood path."
+}

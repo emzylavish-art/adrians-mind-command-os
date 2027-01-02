@@ -57,7 +57,7 @@ describe("composer send guards", () => {
   });
 
   it("keeps Stop actionable during generation and guards empty Chat submissions", () => {
-    assert.match(chatPane, /type=\{busy \? "button" : "submit"\} onClick=\{busy \? onStop : undefined\}/);
+    assert.match(chatPane, /type=\{busy \? "button" : "submit"\}[\s\S]*?onClick=\{busy \? onStop : undefined\}/);
     assert.match(chatPane, /disabled=\{halted \|\| \(!busy && !draft\.trim\(\) && pendingImages\.length === 0 && !stagedName\)\}/);
   });
 });
